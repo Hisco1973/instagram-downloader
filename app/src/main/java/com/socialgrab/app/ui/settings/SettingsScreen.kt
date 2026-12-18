@@ -148,13 +148,15 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                 val scope = rememberCoroutineScope()
                 TextButton(onClick = {
                     scope.launch {
-                        val update = withContext(Dispatchers.IO) {
+                        when (val result = withContext(Dispatchers.IO) {
                             UpdateChecker.check(BuildConfig.VERSION_NAME)
-                        }
-                        if (update != null) {
-                            UpdateBus.available.value = update
-                        } else {
-                            snackbar.showSnackbar("Nessun aggiornamento disponibile")
+                        }) {
+                            is UpdateChecker.CheckResult.Available ->
+                                UpdateBus.available.value = result.update
+                            is UpdateChecker.CheckResult.UpToDate ->
+                                snackbar.showSnackbar("Sei gia' aggiornato (v${'$'}{result.current})")
+                            is UpdateChecker.CheckResult.Failed ->
+                                snackbar.showSnackbar("Controllo non riuscito: ${'$'}{result.reason}")
                         }
                     }
                 }) { Text("Controlla aggiornamenti") }

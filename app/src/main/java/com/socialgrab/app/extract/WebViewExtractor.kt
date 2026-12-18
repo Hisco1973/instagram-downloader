@@ -195,6 +195,58 @@ class WebViewExtractor(private val context: Context) {
     private fun urlWidth(url: String): Int =
         Regex("""/s(\d+)x\d+/""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 640
 
+    /** Estrae un post Threads (testo, foto e video) dalla pagina reale. */
+    suspend fun extractThreads(url: String): ExtractedContent = withContext(Dispatchers.IO) {
+        captured.clear()
+        val result = loadAndCapture(url, 25)
+            ?: throw ExtractionException("Impossibile caricare la pagina Threads")
+        val media = mutableListOf<MediaItem>()
+        val html = result.html
+
+        Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
+            media.add(MediaItem(it, MediaKind.VIDEO))
+        }
+        Regex(""""image_versions2":\{"candidates":\[\{"width":\d+,"height":\d+,"url":"([^"]+)"""")
+            .findAll(html).forEach {
+                media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            }
+        result.mediaUrls
+            .filter { !it.lowercase().contains(".mp4") && !it.contains("s150x150") && !it.contains("s320x320") }
+            .sortedByDescending { urlWidth(it) }
+            .forEach { media.add(MediaItem(it, MediaKind.PHOTO)) }
+
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) {
+            throw ExtractionException("Nessun media trovato nella pagina Threads")
+        }
+        val videos = distinct.filter { it.kind == MediaKind.VIDEO }
+        val photos = distinct.filter { it.kind == MediaKind.PHOTO }
+        val finalMedia: List<MediaItem> = when {
+            videos.isNotEmpty() && photos.size <= 2 -> listOf(videos.first())
+            videos.isNotEmpty() -> videos
+            else -> photos
+        }
+
+        val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: ""
+        val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+
+        val hasVideo = finalMedia.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            hasVideo && finalMedia.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            finalMedia.size > 1 -> ContentType.ALBUM
+            else -> ContentType.PHOTO
+        }
+        return@withContext ExtractedContent(finalMedia, caption, author, "", 0, type)
+    }
+
     /** Estrae un video TikTok dalla pagina reale (fallback). */
     suspend fun extractTikTok(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         captured.clear()

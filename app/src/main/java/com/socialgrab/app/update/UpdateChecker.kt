@@ -23,34 +23,53 @@ object UpdateChecker {
 
     data class Update(val version: String, val current: String, val apkUrl: String, val apkName: String)
 
-    suspend fun check(currentVersion: String): Update? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(REPO_LATEST)
-            .header("User-Agent", "SocialGrab-Android")
-            .header("Accept", "application/vnd.github+json")
-            .build()
-        runCatching {
+    sealed class CheckResult {
+        data class Available(val update: Update) : CheckResult()
+        data class UpToDate(val current: String) : CheckResult()
+        data class Failed(val reason: String) : CheckResult()
+    }
+
+    suspend fun check(currentVersion: String): CheckResult = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(REPO_LATEST)
+                .header("User-Agent", "SocialGrab-Android")
+                .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache")
+                .build()
             StealthHttpClient.client().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val json = JSONObject(response.body?.string().orEmpty())
+                if (!response.isSuccessful) {
+                    return@withContext CheckResult.Failed(
+                        "GitHub ha risposto ${response.code} (API rate limit? Riprova tra poco)"
+                    )
+                }
+                val json = runCatching {
+                    JSONObject(response.body?.string().orEmpty())
+                }.getOrElse { return@withContext CheckResult.Failed("risposta non valida da GitHub") }
                 val tag = json.optString("tag_name").removePrefix("v")
-                if (tag.isBlank() || !isNewer(tag, currentVersion)) return@use null
-                val assets = json.optJSONArray("assets") ?: return@use null
+                if (tag.isBlank()) return@withContext CheckResult.Failed("nessuna release trovata")
+                if (!isNewer(tag, currentVersion)) return@withContext CheckResult.UpToDate(currentVersion)
+                val assets = json.optJSONArray("assets")
+                    ?: return@withContext CheckResult.Failed("release senza allegati APK")
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name")
                     if (name.endsWith(".apk")) {
-                        return@use Update(
-                            version = tag,
-                            current = currentVersion,
-                            apkUrl = asset.optString("browser_download_url"),
-                            apkName = name
+                        return@withContext CheckResult.Available(
+                            Update(
+                                version = tag,
+                                current = currentVersion,
+                                apkUrl = asset.optString("browser_download_url"),
+                                apkName = name
+                            )
                         )
                     }
                 }
-                null
+                CheckResult.Failed("nessun APK trovato nella release v$tag")
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            CheckResult.Failed(e.message ?: "errore di rete")
+        }
     }
 
     fun isNewer(candidate: String, current: String): Boolean {

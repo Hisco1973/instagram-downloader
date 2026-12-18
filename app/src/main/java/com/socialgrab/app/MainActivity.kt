@@ -136,8 +136,10 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        val update = withContext(Dispatchers.IO) { UpdateChecker.check(BuildConfig.VERSION_NAME) }
-        UpdateBus.available.value = update
+        val result = withContext(Dispatchers.IO) { UpdateChecker.check(BuildConfig.VERSION_NAME) }
+        if (result is UpdateChecker.CheckResult.Available) {
+            UpdateBus.available.value = result.update
+        }
     }
 
     updateAvailable?.let { update ->

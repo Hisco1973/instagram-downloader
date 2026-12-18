@@ -12,7 +12,7 @@ import com.socialgrab.app.net.InstagramSession
 class ExtractionEngine(context: Context) {
 
     private val instagram = InstagramExtractor(context, InstagramSession.get(context))
-    private val threads = ThreadsExtractor()
+    private val threads = ThreadsExtractor(context)
     private val tiktok = TikTokExtractor(context)
     private val cobalt = CobaltClient()
 

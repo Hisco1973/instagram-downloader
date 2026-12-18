@@ -8,7 +8,9 @@ import okhttp3.Request
  * Estrattore Threads: usa la pagina pubblica del post e il JSON incorporato
  * dal client web di threads.net (immagini multiple e video inclusi).
  */
-class ThreadsExtractor {
+class ThreadsExtractor(private val context: android.content.Context) {
+
+    private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
     suspend fun extract(url: String): ExtractedContent {
             val request = Request.Builder()
@@ -30,7 +32,10 @@ class ThreadsExtractor {
             Regex(""""image_versions2":\{"candidates":\[\{"width":\d+,"height":\d+,"url":"([^"]+)"""").findAll(html).forEach {
                 items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
             }
-            if (items.isEmpty()) throw PrivateContentException("Nessun media trovato: il post potrebbe essere privato o rimosso")
+            if (items.isEmpty()) {
+                // Fallback con WebView headless: browser reale, aggira i blocchi
+                return webViewExtractor.extractThreads(url)
+            }
 
             val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
