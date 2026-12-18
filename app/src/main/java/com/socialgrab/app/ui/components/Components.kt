@@ -1,0 +1,149 @@
+package com.socialgrab.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.socialgrab.app.data.ContentEntity
+import com.socialgrab.app.data.ContentStatus
+import com.socialgrab.app.data.ContentType
+import com.socialgrab.app.data.Platform
+
+@Composable
+fun GradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xFF7C3AED), Color(0xFF06B6D4))
+                )
+            )
+    ) {
+        Text(text, color = Color.White, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun PlatformLabel(platform: Platform): String = when (platform) {
+    Platform.INSTAGRAM -> "Instagram"
+    Platform.THREADS -> "Threads"
+    Platform.TIKTOK -> "TikTok"
+    Platform.UNKNOWN -> "Sconosciuta"
+}
+
+@Composable
+fun TypeIcon(contentType: ContentType) {
+    val icon = when (contentType) {
+        ContentType.VIDEO -> Icons.Filled.Videocam
+        ContentType.STORY -> Icons.Filled.CloudDownload
+        ContentType.CAROUSEL, ContentType.ALBUM -> Icons.Filled.Collections
+        else -> Icons.Filled.PhotoLibrary
+    }
+    Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+}
+
+@Composable
+fun StatusBadge(status: ContentStatus, viaExternal: Boolean) {
+    val (label, color) = when (status) {
+        ContentStatus.QUEUED -> "In coda" to Color(0xFF9E9EA8)
+        ContentStatus.EXTRACTING -> "Estrazione..." to Color(0xFF06B6D4)
+        ContentStatus.DOWNLOADING -> "Download..." to Color(0xFF06B6D4)
+        ContentStatus.SAVED_LOCALLY ->
+            if (viaExternal) "Archivio (via servizio esterno)" to Color(0xFF22C55E)
+            else "In archivio" to Color(0xFF22C55E)
+        ContentStatus.ERROR -> "Errore" to Color(0xFFEF4444)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(color.copy(alpha = 0.15f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+@Composable
+fun EmptyState(message: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(Icons.Filled.History, contentDescription = null, tint = Color(0xFF9E9EA8), modifier = Modifier.size(48.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9E9EA8), textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun ContentCardActions(
+    content: ContentEntity,
+    onSaveGallery: () -> Unit,
+    onSaveDownloads: () -> Unit,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRetryExternal: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        TextButton(onClick = onSaveGallery) {
+            Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(16.dp))
+            Text(" Galleria", style = MaterialTheme.typography.labelMedium)
+        }
+        TextButton(onClick = onSaveDownloads) {
+            Icon(Icons.Filled.Download, null, Modifier.size(16.dp))
+            Text(" Download", style = MaterialTheme.typography.labelMedium)
+        }
+        if (onRetryExternal != null) {
+            TextButton(onClick = onRetryExternal) {
+                Icon(Icons.Filled.ErrorOutline, null, Modifier.size(16.dp))
+                Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        TextButton(onClick = onOpen) {
+            Icon(Icons.Automirrored.Filled.Send, null, Modifier.size(16.dp))
+        }
+        TextButton(onClick = onDelete) {
+            Text("Elimina", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEF4444))
+        }
+    }
+}

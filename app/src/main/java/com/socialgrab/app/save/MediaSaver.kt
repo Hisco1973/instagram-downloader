@@ -103,4 +103,44 @@ object MediaSaver {
         "webm" -> "video/webm"
         else -> if (file.length() > 0) "video/mp4" else "application/octet-stream"
     }
+
+    fun existingInGallery(context: Context, displayName: String, isVideo: Boolean): Uri? {
+        val collection = if (Build.VERSION.SDK_INT >= 29) {
+            if (isVideo) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = if (isVideo)
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SocialGrab")
+            else
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SocialGrab")
+            return File(dir, displayName).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+        }
+        return context.contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { cursor -> if (cursor.moveToFirst()) Uri.withAppendedPath(collection, cursor.getLong(0).toString()) else null }
+    }
+
+    fun existingInDownloads(context: Context, displayName: String): Uri? {
+        if (Build.VERSION.SDK_INT < 29) {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            return File(dir, displayName).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+        }
+        return context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { cursor -> if (cursor.moveToFirst()) Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0).toString()) else null }
+    }
+
+    fun deleteByUri(context: Context, uri: Uri) {
+        runCatching { context.contentResolver.delete(uri, null, null) }
+    }
 }

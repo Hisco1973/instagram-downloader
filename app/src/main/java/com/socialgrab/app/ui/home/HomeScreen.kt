@@ -1,0 +1,375 @@
+package com.socialgrab.app.ui.home
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.socialgrab.app.data.ContentEntity
+import com.socialgrab.app.data.ContentStatus
+import com.socialgrab.app.data.ContentType
+import com.socialgrab.app.extract.LinkParser
+import com.socialgrab.app.ui.components.ContentCardActions
+import com.socialgrab.app.ui.components.EmptyState
+import com.socialgrab.app.ui.components.GradientButton
+import com.socialgrab.app.ui.components.PlatformLabel
+import com.socialgrab.app.ui.components.StatusBadge
+import com.socialgrab.app.ui.components.TypeIcon
+import java.io.File
+import kotlinx.coroutines.flow.collectLatest
+
+object PendingShareLink {
+    @Volatile
+    var url: String? = null
+}
+
+@Composable
+fun HomeScreen(onOpenHistory: () -> Unit) {
+    val viewModel: HomeViewModel = viewModel { HomeViewModel() }
+    val link by viewModel.link.collectAsState()
+    val recent by viewModel.recent.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    var showExternalDialog by remember { mutableStateOf<ContentEntity?>(null) }
+    var showDeleteDialog by remember { mutableStateOf<ContentEntity?>(null) }
+    var showDuplicateDialog by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        PendingShareLink.url?.let { shared ->
+            PendingShareLink.url = null
+            viewModel.onLinkChange(shared)
+            viewModel.startDownload()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest { event ->
+            when (event) {
+                is HomeEvent.Message -> snackbar.showSnackbar(event.text)
+                HomeEvent.RequestWritePermission ->
+                    permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                is HomeEvent.ConfirmDuplicate -> showDuplicateDialog = true
+                HomeEvent.ConfirmExternal -> showExternalDialog = viewModel.pendingExternalContent()
+                is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "SocialGrab",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    "Incolla un link di Instagram, Threads o TikTok",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+
+            item {
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = viewModel::onLinkChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("https://instagram.com/p/...") },
+                    leadingIcon = { Icon(Icons.Filled.Link, null, tint = MaterialTheme.colorScheme.primary) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            val text = clipboard.getText()?.text ?: ""
+                            LinkParser.firstUrlIn(text)?.let { viewModel.onLinkChange(it) }
+                        }) {
+                            Icon(Icons.Filled.ContentPaste, "Incolla", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                LinkValidationLabel(link)
+                Spacer(Modifier.height(8.dp))
+                GradientButton("Scarica", onClick = viewModel::startDownload, enabled = link.isNotBlank())
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Download recenti",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    TextButton(onClick = onOpenHistory) { Text("Cronologia") }
+                }
+            }
+
+            if (recent.isEmpty()) {
+                item { EmptyState("Nessun download ancora.\nIncolla un link qui sopra per iniziare.") }
+            } else {
+                items(recent, key = { it.id }) { content ->
+                    RecentCard(
+                        content = content,
+                        onSaveGallery = { viewModel.save(content, PendingSave.GALLERY) },
+                        onSaveDownloads = { viewModel.save(content, PendingSave.DOWNLOADS) },
+                        onOpen = { openLink(context, content.originalUrl) },
+                        onDelete = { viewModel.askDelete(content) },
+                        onRetryExternal = { viewModel.askExternal(content) }
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    showExternalDialog?.let { content ->
+        AlertDialog(
+            onDismissRequest = { showExternalDialog = null; viewModel.cancelExternalConfirm() },
+            title = { Text("Download diretto non riuscito") },
+            text = {
+                Text(
+                    "Vuoi riprovare usando un servizio esterno (es. cobalt.tools)? " +
+                        "Il link verrà inviato a un server di terze parti."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExternalDialog = null
+                    viewModel.retryWithExternal(content)
+                }) { Text("Sì, usa servizio esterno") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showExternalDialog = null
+                    viewModel.cancelExternalConfirm()
+                }) { Text("Annulla") }
+            }
+        )
+    }
+
+    showDeleteDialog?.let { content ->
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = null; viewModel.confirmDelete(false) },
+            title = { Text("Eliminare il contenuto?") },
+            text = { Text("Verranno rimossi i media in archivio locale e la voce dalla cronologia.") },
+            confirmButton = {
+                TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(true) }) {
+                    Text("Elimina", color = Color(0xFFEF4444))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(false) }) { Text("Annulla") }
+            }
+        )
+    }
+
+    if (showDuplicateDialog) {
+        AlertDialog(
+            onDismissRequest = { showDuplicateDialog = false; viewModel.confirmDuplicate(false) },
+            title = { Text("File già presente") },
+            text = { Text("Un file con lo stesso nome esiste già. Vuoi sovrascriverlo o saltare?") },
+            confirmButton = {
+                TextButton(onClick = { showDuplicateDialog = false; viewModel.confirmDuplicate(true) }) {
+                    Text("Sì, sovrascrivi")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDuplicateDialog = false; viewModel.confirmDuplicate(false) }) { Text("Salta") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LinkValidationLabel(link: String) {
+    val info = if (link.isBlank()) null else LinkParser.infoFor(link.trim())
+    val text = when {
+        link.isBlank() -> "Riconosco link di Instagram, Threads e TikTok"
+        info == null -> "Link non valido o piattaforma non supportata"
+        else -> buildString {
+            append(when (info.platform) {
+                com.socialgrab.app.data.Platform.INSTAGRAM -> "Instagram"
+                com.socialgrab.app.data.Platform.THREADS -> "Threads"
+                com.socialgrab.app.data.Platform.TIKTOK -> "TikTok"
+                else -> "?"
+            })
+            append(" · ")
+            append(when (info.contentType) {
+                ContentType.PHOTO -> "Post foto"
+                ContentType.VIDEO -> "Video / Reel"
+                ContentType.CAROUSEL -> "Carosello"
+                ContentType.STORY -> "Storia"
+                ContentType.ALBUM -> "Album foto"
+                ContentType.UNKNOWN -> "Contenuto"
+            })
+        }
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (info == null && link.isNotBlank()) Color(0xFFEF4444)
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+    )
+}
+
+@Composable
+private fun RecentCard(
+    content: ContentEntity,
+    onSaveGallery: () -> Unit,
+    onSaveDownloads: () -> Unit,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRetryExternal: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                val thumb = content.thumbnailPath
+                if (thumb != null && File(thumb).exists()) {
+                    AsyncImage(
+                        model = File(thumb),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (content.status == ContentStatus.EXTRACTING || content.status == ContentStatus.DOWNLOADING ||
+                    content.status == ContentStatus.QUEUED
+                ) {
+                    CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.primary)
+                } else {
+                    TypeIcon(content.contentType)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
+                    StatusBadge(content.status, content.viaExternal)
+                }
+                Text(
+                    content.originalUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (content.errorMessage != null) {
+                    Text(
+                        content.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFEF4444),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Column(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+            ContentCardActions(
+                content = content,
+                onSaveGallery = onSaveGallery,
+                onSaveDownloads = onSaveDownloads,
+                onOpen = onOpen,
+                onDelete = onDelete,
+                onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null
+            )
+        }
+    }
+}
+
+private fun openLink(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: ActivityNotFoundException) {
+    }
+}

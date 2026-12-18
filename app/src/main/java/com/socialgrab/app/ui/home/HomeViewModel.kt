@@ -1,0 +1,191 @@
+package com.socialgrab.app.ui.home
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.socialgrab.app.SocialGrabApp
+import com.socialgrab.app.data.ContentEntity
+import com.socialgrab.app.data.ContentStatus
+import com.socialgrab.app.extract.LinkParser
+import com.socialgrab.app.save.MediaSaver
+import com.socialgrab.app.work.DownloadScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+sealed class HomeEvent {
+    data class Message(val text: String) : HomeEvent()
+    data object RequestWritePermission : HomeEvent()
+    data class ConfirmDuplicate(val action: PendingSave, val fileName: String) : HomeEvent()
+    data object ConfirmExternal : HomeEvent()
+    data class ConfirmDelete(val content: ContentEntity) : HomeEvent()
+}
+
+enum class PendingSave { GALLERY, DOWNLOADS }
+
+class HomeViewModel : ViewModel() {
+
+    private val app = SocialGrabApp.get()
+    private val repo = app.repository
+
+    val link = MutableStateFlow("")
+
+    private val _events = MutableSharedFlow<HomeEvent>()
+    val events: SharedFlow<HomeEvent> = _events
+
+    private val pendingSave = MutableStateFlow<Pair<ContentEntity, PendingSave>?>(null)
+    private val pendingExternal = MutableStateFlow<ContentEntity?>(null)
+    private val pendingDelete = MutableStateFlow<ContentEntity?>(null)
+
+    val recent: StateFlow<List<ContentEntity>> =
+        repo.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun onLinkChange(value: String) { link.value = value }
+
+    fun linkInfo() = link.value.trim().let { LinkParser.infoFor(it) }
+
+    fun startDownload() {
+        val url = LinkParser.firstUrlIn(link.value) ?: run {
+            viewModelScope.launch { _events.emit(HomeEvent.Message("Incolla prima un link valido")) }
+            return
+        }
+        val info = LinkParser.infoFor(url) ?: run {
+            viewModelScope.launch { _events.emit(HomeEvent.Message("Link non supportato: usa Instagram, Threads o TikTok")) }
+            return
+        }
+        viewModelScope.launch {
+            val id = repo.createQueued(url, info.platform, info.contentType)
+            DownloadScheduler.enqueue(app, id, url, useExternal = false)
+            _events.emit(HomeEvent.Message("Download avviato"))
+        }
+    }
+
+    fun retryWithExternal(content: ContentEntity) {
+        pendingExternal.value = null
+        viewModelScope.launch {
+            val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
+            DownloadScheduler.enqueue(app, id, content.originalUrl, useExternal = true)
+            _events.emit(HomeEvent.Message("Riprova con servizio esterno avviata"))
+        }
+    }
+
+    fun askExternal(content: ContentEntity) {
+        viewModelScope.launch { _events.emit(HomeEvent.ConfirmExternal) }
+        pendingExternal.value = content
+    }
+
+    fun save(content: ContentEntity, target: PendingSave) {
+        if (content.status != ContentStatus.SAVED_LOCALLY || content.localPaths.isEmpty()) {
+            viewModelScope.launch { _events.emit(HomeEvent.Message("Il contenuto non e' ancora in archivio")) }
+            return
+        }
+        if (!MediaSaver.hasWritePermission(app)) {
+            viewModelScope.launch { _events.emit(HomeEvent.RequestWritePermission) }
+            return
+        }
+        pendingSave.value = content to target
+        checkDuplicates(content, target)
+    }
+
+    private fun checkDuplicates(content: ContentEntity, target: PendingSave) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pair = pendingSave.value ?: return@launch
+            val file = File(content.localPaths.first())
+            val displayName = buildDisplayName(content, file)
+            val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+            val duplicate = when (target) {
+                PendingSave.GALLERY -> MediaSaver.existingInGallery(app, displayName, isVideo) != null
+                PendingSave.DOWNLOADS -> MediaSaver.existingInDownloads(app, displayName) != null
+            }
+            if (duplicate) {
+                _events.emit(HomeEvent.ConfirmDuplicate(target, displayName))
+            } else {
+                performSave(content, target)
+            }
+        }
+    }
+
+    fun confirmDuplicate(overwrite: Boolean) {
+        val pair = pendingSave.value ?: return
+        pendingSave.value = null
+        if (overwrite) performSave(pair.first, pair.second)
+    }
+
+    private fun performSave(content: ContentEntity, target: PendingSave) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                var saved = 0
+                content.localPaths.filter { !it.endsWith("metadata.txt") }.forEachIndexed { index, path ->
+                    val file = File(path)
+                    val display = buildDisplayName(content, file, index)
+                    val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+                    if (target == PendingSave.GALLERY) MediaSaver.existingInGallery(app, display, isVideo)?.let { MediaSaver.deleteByUri(app, it) }
+                    if (target == PendingSave.DOWNLOADS) MediaSaver.existingInDownloads(app, display)?.let { MediaSaver.deleteByUri(app, it) }
+                    when (target) {
+                        PendingSave.GALLERY -> MediaSaver.saveToGallery(
+                            app, file,
+                            file.extension.equals("mp4", true) || file.extension.equals("webm", true),
+                            display
+                        )
+                        PendingSave.DOWNLOADS -> MediaSaver.saveToDownloads(app, file, display)
+                    }
+                    saved++
+                }
+                val metadataName = "metadata_${content.platform.name.lowercase()}_${content.author.ifBlank { "autore" }}.txt"
+                MediaSaver.saveMetadata(app, metadataText(content), metadataName)
+                when (target) {
+                    PendingSave.GALLERY -> repo.setSavedToGallery(content.id, true)
+                    PendingSave.DOWNLOADS -> repo.setSavedToDownloads(content.id, true)
+                }
+                _events.emit(
+                    HomeEvent.Message(
+                        if (target == PendingSave.GALLERY) "Salvati $saved media in Galleria"
+                        else "Salvati $saved media in Download"
+                    )
+                )
+            } catch (e: Exception) {
+                _events.emit(HomeEvent.Message("Salvataggio non riuscito: ${e.message ?: "errore"}"))
+            }
+        }
+    }
+
+    fun askDelete(content: ContentEntity) {
+        pendingDelete.value = content
+        viewModelScope.launch { _events.emit(HomeEvent.ConfirmDelete(content)) }
+    }
+
+    fun confirmDelete(confirmed: Boolean) {
+        val content = pendingDelete.value ?: return
+        pendingDelete.value = null
+        if (confirmed) viewModelScope.launch { repo.delete(content.id) }
+    }
+
+    fun cancelExternalConfirm() { pendingExternal.value = null }
+
+    fun pendingExternalContent(): ContentEntity? = pendingExternal.value
+
+    private fun metadataText(content: ContentEntity): String = buildString {
+        appendLine("URL originale: ${content.originalUrl}")
+        appendLine("Piattaforma: ${content.platform.name.lowercase()}")
+        appendLine("Autore: ${content.author}")
+        appendLine("Data del post: ${content.postedAt}")
+        appendLine("Like: ${content.likes}")
+        appendLine("Tipo: ${content.contentType.name.lowercase()}")
+        appendLine("Scaricato via servizio esterno: ${if (content.viaExternal) "si'" else "no"}")
+        appendLine("Didascalia:")
+        appendLine(content.caption)
+    }
+
+    private fun buildDisplayName(content: ContentEntity, file: File, index: Int = 0): String {
+        val platform = content.platform.name.lowercase()
+        val author = content.author.ifBlank { "autore" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val date = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ITALY).format(java.util.Date(content.createdAt))
+        val suffix = if (content.localPaths.size > 1) "_${index + 1}" else ""
+        return "${platform}_${author}_${date}${suffix}.${file.extension}"
+    }
+}
