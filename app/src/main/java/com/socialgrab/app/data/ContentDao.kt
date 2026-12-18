@@ -1,0 +1,41 @@
+package com.socialgrab.app.data
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ContentDao {
+    @Insert
+    suspend fun insert(content: ContentEntity): Long
+
+    @Update
+    suspend fun update(content: ContentEntity)
+
+    @Query("SELECT * FROM contents ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<ContentEntity>>
+
+    @Query("SELECT * FROM contents ORDER BY createdAt DESC LIMIT 10")
+    fun observeRecent(): Flow<List<ContentEntity>>
+
+    @Query("SELECT * FROM contents WHERE id = :id")
+    suspend fun getById(id: Long): ContentEntity?
+
+    @Query("UPDATE contents SET status = :status, errorMessage = :error, localPaths = :paths, thumbnailPath = :thumb, contentType = :type, caption = :caption, author = :author, postedAt = :postedAt, likes = :likes, viaExternal = :viaExternal WHERE id = :id")
+    suspend fun updateExtraction(id: Long, status: ContentStatus, error: String?, paths: List<String>, thumb: String?, type: ContentType, caption: String, author: String, postedAt: String, likes: Long, viaExternal: Boolean)
+
+    @Query("UPDATE contents SET savedToGallery = :saved WHERE id = :id")
+    suspend fun setSavedToGallery(id: Long, saved: Boolean)
+
+    @Query("UPDATE contents SET savedToDownloads = :saved WHERE id = :id")
+    suspend fun setSavedToDownloads(id: Long, saved: Boolean)
+
+    @Query("DELETE FROM contents WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM contents")
+    suspend fun clearAll()
+}

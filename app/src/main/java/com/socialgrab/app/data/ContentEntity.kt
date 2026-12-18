@@ -1,0 +1,30 @@
+package com.socialgrab.app.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+enum class Platform { INSTAGRAM, THREADS, TIKTOK, UNKNOWN }
+
+enum class ContentType { PHOTO, VIDEO, CAROUSEL, STORY, ALBUM, UNKNOWN }
+
+enum class ContentStatus { QUEUED, EXTRACTING, DOWNLOADING, SAVED_LOCALLY, ERROR }
+
+@Entity(tableName = "contents")
+data class ContentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val originalUrl: String,
+    val platform: Platform,
+    val contentType: ContentType,
+    val status: ContentStatus,
+    val caption: String = "",
+    val author: String = "",
+    val postedAt: String = "",
+    val likes: Long = 0,
+    val localPaths: List<String> = emptyList(),
+    val thumbnailPath: String? = null,
+    val savedToGallery: Boolean = false,
+    val savedToDownloads: Boolean = false,
+    val viaExternal: Boolean = false,
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)

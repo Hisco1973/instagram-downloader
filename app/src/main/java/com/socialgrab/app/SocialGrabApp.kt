@@ -1,0 +1,51 @@
+package com.socialgrab.app
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import com.socialgrab.app.data.ContentRepository
+
+class SocialGrabApp : Application() {
+
+    lateinit var repository: ContentRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        appInstance = this
+        repository = ContentRepository(this)
+        createNotificationChannels()
+    }
+
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            val downloads = NotificationChannel(
+                CHANNEL_DOWNLOADS,
+                "Download dei contenuti",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply { description = "Progresso e esito dei download" }
+            val saves = NotificationChannel(
+                CHANNEL_SAVES,
+                "Salvataggi in galleria",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Conferma del salvataggio in galleria o Download" }
+            manager.createNotificationChannel(downloads)
+            manager.createNotificationChannel(saves)
+        }
+    }
+
+    companion object {
+        const val CHANNEL_DOWNLOADS = "downloads"
+        const val CHANNEL_SAVES = "saves"
+        const val NOTIF_DOWNLOAD = 1001
+        const val NOTIF_SAVE = 1002
+
+        @Volatile
+        lateinit var appInstance: SocialGrabApp
+            private set
+
+        fun get(): SocialGrabApp = appInstance
+    }
+}
