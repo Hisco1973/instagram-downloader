@@ -10,34 +10,121 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Estrattore Instagram: post, reel, caroselli, IGTV (pubblici) via pagina
- * embed + GraphQL web; storie con sessione di login.
- * Tutte le richieste usano lo StealthHttpClient (header coerenti, delay umani).
+ * Estrattore Instagram: post, reel, caroselli, IGTV e storie.
+ *
+ * Per i contenuti pubblici NON serve il login: si usa l'endpoint
+ * i.instagram.com/api/v1/media/{id}/info/ (lo stesso dell'app ufficiale),
+ * dove l'id del media viene decodificato direttamente dallo shortcode.
+ * Come fallback restano GraphQL web e pagina embed (con sessione se attiva).
  */
 class InstagramExtractor(private val session: InstagramSession) {
 
     suspend fun extract(url: String): ExtractedContent {
         if (url.contains("/stories/")) return extractStory(url)
+
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
             ?: throw ExtractionException("Link Instagram non riconosciuto: manca il codice del post")
 
-        val gql = tryGql(shortcode, url)
-        if (gql != null) return gql
-
-        val embed = tryEmbed(shortcode)
-        if (embed != null) return embed
-
+        tryApiMediaInfo(shortcode)?.let { return it }
+        tryGql(shortcode, url)?.let { return it }
+        tryEmbed(shortcode)?.let { return it }
         if (session.isLoggedIn()) {
-            val embedLogged = tryEmbed(shortcode, withSession = true)
-            if (embedLogged != null) return embedLogged
+            tryEmbed(shortcode, withSession = true)?.let { return it }
+            tryGql(shortcode, url, withSession = true)?.let { return it }
         }
 
         throw PrivateContentException(
-            "Contenuto non accessibile senza login: potrebbe essere privato o rimosso"
+            "Contenuto non raggiungibile: potrebbe essere privato, rimosso o non piu' disponibile"
         )
     }
 
-    private fun tryGql(shortcode: String, originalUrl: String): ExtractedContent? {
+    /**
+     * Lo shortcode di Instagram e' il media id codificato in base64
+     * (alfabeto URL-safe). Decodificandolo si puo' interrogare l'endpoint
+     * pubblico dell'app ufficiale senza credenziali.
+     */
+    private fun mediaIdFromShortcode(shortcode: String): String? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var id = 0L
+        for (c in shortcode) {
+            val idx = alphabet.indexOf(c)
+            if (idx < 0) return null
+            id = id * 64 + idx
+            if (id < 0) return null
+        }
+        return id.toString()
+    }
+
+    private fun tryApiMediaInfo(shortcode: String): ExtractedContent? {
+        val mediaId = mediaIdFromShortcode(shortcode) ?: return null
+        val request = Request.Builder()
+            .url("https://i.instagram.com/api/v1/media/$mediaId/info/")
+            .header("User-Agent", StealthHttpClient.UA_INSTAGRAM_APP)
+            .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .build()
+        StealthHttpClient.client().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            val item = json.optJSONArray("items")?.optJSONObject(0) ?: return null
+            return runCatching { parseApiItem(item) }.getOrNull()
+        }
+    }
+
+    private fun parseApiItem(item: JSONObject): ExtractedContent {
+        val caption = item.optJSONObject("caption")?.optString("text").orEmpty()
+        val author = item.optJSONObject("user")?.optString("username").orEmpty()
+        val likes = item.optLong("like_count")
+        val takenAt = item.optLong("taken_at") * 1000
+        val postedAt = if (takenAt > 0) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
+            .format(Date(takenAt)) else ""
+
+        val media = mutableListOf<MediaItem>()
+        val carousel = item.optJSONArray("carousel_media")
+        if (carousel != null) {
+            for (i in 0 until carousel.length()) {
+                val node = carousel.optJSONObject(i) ?: continue
+                addApiMedia(media, node)
+            }
+        } else {
+            addApiMedia(media, item)
+        }
+        if (media.isEmpty()) throw ExtractionException("Nessun media trovato nel contenuto")
+
+        val hasVideo = media.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            carousel != null -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            else -> ContentType.PHOTO
+        }
+        return ExtractedContent(media, caption, author, postedAt, likes, type)
+    }
+
+    private fun addApiMedia(out: MutableList<MediaItem>, node: JSONObject) {
+        val videoUrl = node.optJSONArray("video_versions")?.optJSONObject(0)?.optString("url").orEmpty()
+        if (videoUrl.isNotBlank() && videoUrl != "null" && videoUrl.startsWith("http")) {
+            out.add(MediaItem(videoUrl, MediaKind.VIDEO))
+            return
+        }
+        val candidates = node.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return
+        var bestWidth = -1
+        var bestUrl: String? = null
+        for (i in 0 until candidates.length()) {
+            val c = candidates.optJSONObject(i) ?: continue
+            val w = c.optInt("width", 0)
+            val u = c.optString("url")
+            if (u.isNotBlank() && w > bestWidth) {
+                bestWidth = w
+                bestUrl = u
+            }
+        }
+        bestUrl?.let { out.add(MediaItem(it, MediaKind.PHOTO)) }
+    }
+
+    private fun tryGql(shortcode: String, originalUrl: String, withSession: Boolean = false): ExtractedContent? {
+        val client = if (withSession) session.client else StealthHttpClient.client()
         val variables = """{"shortcode":"$shortcode","fetch_tagged_user_data":false}"""
         val request = Request.Builder()
             .url(
@@ -49,15 +136,14 @@ class InstagramExtractor(private val session: InstagramSession) {
             .header("Accept", "*/*")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .header("Referer", originalUrl)
-            .header("X-ASBD-ID", "129477")
             .header("Origin", "https://www.instagram.com")
             .build()
-        StealthHttpClient.client().newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
             val media = json.optJSONObject("data")?.optJSONObject("shortcode_media") ?: return null
-            return parseShortcodeMedia(media)
+            return runCatching { parseShortcodeMedia(media) }.getOrNull()
         }
     }
 
@@ -86,9 +172,8 @@ class InstagramExtractor(private val session: InstagramSession) {
         }
         if (items.isEmpty()) throw ExtractionException("Nessun media trovato nel post")
         val type = when {
-            media.optBoolean("is_video") || items.any { it.kind == MediaKind.VIDEO } ->
-                if (carousel != null) ContentType.CAROUSEL else ContentType.VIDEO
             carousel != null -> ContentType.CAROUSEL
+            items.any { it.kind == MediaKind.VIDEO } -> ContentType.VIDEO
             else -> ContentType.PHOTO
         }
         return ExtractedContent(items, caption, author, postedAt, likes, type)
@@ -131,20 +216,34 @@ class InstagramExtractor(private val session: InstagramSession) {
                 }
             }
 
-            val videoUrls = Regex(""""video_url":"([^"]+)"""").findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
-            val imageUrls = Regex(""""display_url":"([^"]+)"""").findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
+            val items = mutableListOf<MediaItem>()
+            Regex(""""video_url":"([^"]+)"""").findAll(html).forEach {
+                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+            }
+            Regex(""""display_url":"([^"]+)"""").findAll(html).forEach {
+                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            }
+            Regex(""""display_resources":\[\{"src":"([^"]+)"""").findAll(html).forEach {
+                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            }
+            Regex("""class="EmbeddedMediaImage"[^>]*src="([^"]+)"""").findAll(html).forEach {
+                items.add(MediaItem(it.groupValues[1].replace("&amp;", "&"), MediaKind.PHOTO))
+            }
+            Regex(""""image_versions2":\{"candidates":\[\{"width":\d+,"height":\d+,"url":"([^"]+)"""")
+                .findAll(html).forEach {
+                    items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+                }
             val caption = Regex(""""edge_media_to_caption":\{"edges":\[\{"node":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
             val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-            if (videoUrls.isEmpty() && imageUrls.isEmpty()) return null
-            val items = videoUrls.map { MediaItem(it, MediaKind.VIDEO) } +
-                imageUrls.map { MediaItem(it, MediaKind.PHOTO) }
+            if (items.isEmpty()) return null
+            val distinct = items.distinctBy { it.url }
             val type = when {
-                items.size > 1 -> ContentType.CAROUSEL
-                items.first().kind == MediaKind.VIDEO -> ContentType.VIDEO
+                distinct.size > 1 -> ContentType.CAROUSEL
+                distinct.first().kind == MediaKind.VIDEO -> ContentType.VIDEO
                 else -> ContentType.PHOTO
             }
-            return ExtractedContent(items.distinctBy { it.url }, caption, author, "", 0, type)
+            return ExtractedContent(distinct, caption, author, "", 0, type)
         }
     }
 

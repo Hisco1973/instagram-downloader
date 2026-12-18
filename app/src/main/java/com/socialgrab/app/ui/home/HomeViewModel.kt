@@ -46,6 +46,17 @@ class HomeViewModel : ViewModel() {
     val recent: StateFlow<List<ContentEntity>> =
         repo.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        viewModelScope.launch {
+            SharedLinkBus.accepted.collect { url ->
+                if (!url.isNullOrBlank()) {
+                    link.value = url
+                    SharedLinkBus.accepted.value = null
+                }
+            }
+        }
+    }
+
     fun onLinkChange(value: String) { link.value = value }
 
     fun linkInfo() = link.value.trim().let { LinkParser.infoFor(it) }

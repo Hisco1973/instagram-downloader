@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
@@ -16,6 +17,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
-import com.socialgrab.app.ui.home.PendingShareLink
+import com.socialgrab.app.ui.home.SharedLinkBus
 import com.socialgrab.app.ui.settings.SettingsScreen
 import com.socialgrab.app.ui.theme.SocialGrabTheme
 import com.socialgrab.app.ui.theme.ThemeMode
@@ -62,11 +64,11 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-                LinkParser.firstUrlIn(text)?.let { PendingShareLink.url = it }
+                LinkParser.firstUrlIn(text)?.let { SharedLinkBus.incoming.value = it }
             }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
-                PendingShareLink.url = uri.toString()
+                SharedLinkBus.incoming.value = uri.toString()
             }
         }
     }
@@ -77,6 +79,7 @@ data class TabItem(val route: String, val label: String, val icon: androidx.comp
 @Composable
 private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val navController = rememberNavController()
+    val incomingLink by SharedLinkBus.incoming.collectAsState()
     val tabs = remember {
         listOf(
             TabItem("home", "Home", Icons.Filled.Download),
@@ -116,5 +119,26 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             composable("cronologia") { HistoryScreen() }
             composable("impostazioni") { SettingsScreen(onThemeChanged = onThemeChanged) }
         }
+    }
+
+    incomingLink?.let { url ->
+        AlertDialog(
+            onDismissRequest = { SharedLinkBus.incoming.value = null },
+            title = { Text("Link ricevuto") },
+            text = {
+                Text(
+                    "Hai condiviso un link da un'altra app:\n\n$url\n\nVuoi inserirlo nella casella di testo?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    SharedLinkBus.accepted.value = url
+                    SharedLinkBus.incoming.value = null
+                }) { Text("Sì") }
+            },
+            dismissButton = {
+                TextButton(onClick = { SharedLinkBus.incoming.value = null }) { Text("No") }
+            }
+        )
     }
 }

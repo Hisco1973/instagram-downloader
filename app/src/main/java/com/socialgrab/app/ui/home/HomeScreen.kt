@@ -67,11 +67,6 @@ import com.socialgrab.app.ui.components.TypeIcon
 import java.io.File
 import kotlinx.coroutines.flow.collectLatest
 
-object PendingShareLink {
-    @Volatile
-    var url: String? = null
-}
-
 @Composable
 fun HomeScreen(onOpenHistory: () -> Unit) {
     val viewModel: HomeViewModel = viewModel { HomeViewModel() }
@@ -96,11 +91,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        PendingShareLink.url?.let { shared ->
-            PendingShareLink.url = null
-            viewModel.onLinkChange(shared)
-            viewModel.startDownload()
         }
     }
 
