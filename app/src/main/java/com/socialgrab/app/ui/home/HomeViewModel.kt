@@ -166,6 +166,13 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    fun deleteSelected(ids: List<Long>) {
+        viewModelScope.launch {
+            ids.forEach { repo.delete(it) }
+            _events.emit(HomeEvent.Message("Eliminati ${ids.size} contenuti"))
+        }
+    }
+
     fun askDelete(content: ContentEntity) {
         pendingDelete.value = content
         viewModelScope.launch { _events.emit(HomeEvent.ConfirmDelete(content)) }

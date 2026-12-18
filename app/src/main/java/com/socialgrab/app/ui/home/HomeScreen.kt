@@ -6,11 +6,17 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +42,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.socialgrab.app.ui.theme.AccentCyan
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +87,9 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var showExternalDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showDeleteDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showDuplicateDialog by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<Long>() }
+    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -157,6 +168,44 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 GradientButton("Scarica", onClick = viewModel::startDownload, enabled = link.isNotBlank())
             }
 
+            if (selectionMode) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${selectedIds.size} selezionati",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row {
+                            IconButton(onClick = {
+                                if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
+                            }) {
+                                Icon(
+                                    Icons.Filled.Delete, "Elimina selezionati",
+                                    tint = androidx.compose.ui.graphics.Color(0xFFEF4444)
+                                )
+                            }
+                            IconButton(onClick = {
+                                selectionMode = false
+                                selectedIds.clear()
+                            }) {
+                                Icon(
+                                    Icons.Filled.Close, "Chiudi selezione",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -178,6 +227,17 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 items(recent, key = { it.id }) { content ->
                     RecentCard(
                         content = content,
+                        selected = selectedIds.contains(content.id),
+                        selectionMode = selectionMode,
+                        onToggleSelect = {
+                            if (selectedIds.contains(content.id)) selectedIds.remove(content.id)
+                            else selectedIds.add(content.id)
+                            if (selectedIds.isEmpty()) selectionMode = false
+                        },
+                        onLongClick = {
+                            selectionMode = true
+                            if (!selectedIds.contains(content.id)) selectedIds.add(content.id)
+                        },
                         onSaveGallery = { viewModel.save(content, PendingSave.GALLERY) },
                         onSaveDownloads = { viewModel.save(content, PendingSave.DOWNLOADS) },
                         onOpen = { openLink(context, content.originalUrl) },
@@ -227,6 +287,25 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(false) }) { Text("Annulla") }
+            }
+        )
+    }
+
+    if (showDeleteSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = { Text("Eliminare ${selectedIds.size} contenuti?") },
+            text = { Text("Verranno rimossi i media in archivio locale e le voci dalla cronologia.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteSelectedDialog = false
+                    viewModel.deleteSelected(selectedIds.toList())
+                    selectedIds.clear()
+                    selectionMode = false
+                }) { Text("Elimina", color = androidx.compose.ui.graphics.Color(0xFFEF4444)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
             }
         )
     }
@@ -281,17 +360,28 @@ private fun LinkValidationLabel(link: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RecentCard(
     content: ContentEntity,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onToggleSelect: () -> Unit,
+    onLongClick: () -> Unit,
     onSaveGallery: () -> Unit,
     onSaveDownloads: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetryExternal: () -> Unit
 ) {
+    val baseModifier = if (selected) Modifier.fillMaxWidth().border(
+        2.dp, AccentCyan, RoundedCornerShape(20.dp)
+    ) else Modifier.fillMaxWidth()
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = baseModifier.combinedClickable(
+            onClick = { if (selectionMode) onToggleSelect() },
+            onLongClick = onLongClick
+        ),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {

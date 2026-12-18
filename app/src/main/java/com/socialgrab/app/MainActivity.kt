@@ -1,6 +1,12 @@
 package com.socialgrab.app
 
 import android.content.Intent
+import com.socialgrab.app.BuildConfig
+import com.socialgrab.app.update.UpdateBus
+import com.socialgrab.app.update.UpdateChecker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,6 +30,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -81,6 +89,11 @@ data class TabItem(val route: String, val label: String, val icon: androidx.comp
 private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val navController = rememberNavController()
     val incomingLink by SharedLinkBus.incoming.collectAsState()
+    val updateAvailable by UpdateBus.available.collectAsState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var updateDownloading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var updateProgress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
     val tabs = remember {
         listOf(
             TabItem("home", "Home", Icons.Filled.Download),
@@ -120,6 +133,53 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             composable("cronologia") { HistoryScreen() }
             composable("impostazioni") { SettingsScreen(onThemeChanged = onThemeChanged) }
         }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val update = withContext(Dispatchers.IO) { UpdateChecker.check(BuildConfig.VERSION_NAME) }
+        UpdateBus.available.value = update
+    }
+
+    updateAvailable?.let { update ->
+        AlertDialog(
+            onDismissRequest = { if (!updateDownloading) UpdateBus.available.value = null },
+            title = { Text("Nuova versione ${update.version}") },
+            text = {
+                if (updateDownloading) {
+                    Text("Download dell'aggiornamento in corso... $updateProgress%")
+                } else {
+                    Text(
+                        "E' disponibile la versione ${update.version} (hai la ${update.current}).\n" +
+                            "Vuoi scaricare e installare l'aggiornamento? I tuoi dati e le sessioni restano intatti."
+                    )
+                }
+            },
+            confirmButton = {
+                if (!updateDownloading) {
+                    TextButton(onClick = {
+                        updateDownloading = true
+                        scope.launch {
+                            val ok = UpdateChecker.downloadAndInstall(context, update.apkUrl) { pct ->
+                                updateProgress = pct
+                            }
+                            updateDownloading = false
+                            if (!ok) {
+                                androidx.widget.Toast.makeText(
+                                    context,
+                                    "Download dell'aggiornamento non riuscito, riprova",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }) { Text("Aggiorna") }
+                }
+            },
+            dismissButton = {
+                if (!updateDownloading) {
+                    TextButton(onClick = { UpdateBus.available.value = null }) { Text("Più tardi") }
+                }
+            }
+        )
     }
 
     incomingLink?.let { url ->

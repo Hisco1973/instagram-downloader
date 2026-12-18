@@ -1,23 +1,13 @@
 # TODO — prossime modifiche richieste
 
-Da implementare alla prossima richiesta di modifica (NON ancora sviluppate):
+Completato (versione 1.1.0):
 
-1. **Pulsante elimina su ogni riquadro dei download recenti**
-   - Elimina il post con tutti i file dalla memoria, con dialog di conferma prima della cancellazione.
+1. **Pulsante elimina su ogni riquadro dei download recenti** — fatto: icona cestino rossa con dialog di conferma.
+2. **Selezione multipla con long-press** — fatto: long-press attiva la modalità selezione, i riquadri selezionati si evidenziano con bordo ciano, in alto compaiono contatore e cestino per eliminare tutti i selezionati (con conferma).
+3. **Aggiornamento in-app senza disinstallare** — fatto: all'avvio l'app controlla l'ultima Release GitHub; se c'è una versione nuova appare un dialog con pulsante "Aggiorna" che scarica l'APK e avvia l'installazione sopra la versione esistente (i dati restano intatti). Al primo utilizzo Android chiede di abilitare "Installa app sconosciute" per SocialGrab (una volta sola). Pulsante "Controlla aggiornamenti" anche in Impostazioni.
+4. **Nome dell'APK di release** — fatto: l'asset della Release si chiama `SocialGrab_v1.x.x.apk`.
 
-2. **Selezione multipla con long-press**
-   - Tenendo premuto su un riquadro scaricato si attiva la modalità selezione; tap sugli altri riquadri li seleziona/evidenzia.
-   - In alto compare un pulsante col cestino che elimina in un colpo solo tutti i post selezionati (con conferma).
-
-3. **Aggiornamento in-app senza disinstallare**
-   - Quando esce una nuova versione (APK dalla Release GitHub), l'app la rileva all'apertura.
-   - Pulsante "Aggiorna": scarica l'APK e lancia l'installazione in-place (PackageInstaller / intent ACTION_INSTALL_PACKAGE), mantenendo dati e sessioni — niente più disinstallare/reinstallare.
-   - Nota tecnica: l'aggiornamento diretto funziona solo se l'APK è firmato con la stessa chiave della versione installata (la CI firma con la chiave debug, quindi va mantenuta coerente).
-
-4. **Nome dell'APK di release**
-   - L'asset pubblicato nella Release non deve chiamarsi `app-release.apk` ma con il nome reale dell'app e la versione: `SocialGrab_v1.x.x.apk` (es. `SocialGrab_v1.0.3.apk`).
-   - Va modificato il workflow `.github/workflows/build.yml` (rinominare l'APK dopo la build prima dell'upload nella Release).
-
-## Roadmap facoltativa
+## Note per il futuro
 
 - Verificare periodicamente gli endpoint dei social (Instagram/Threads/TikTok cambiano le API) e aggiornare gli estrattori in `app/src/main/java/com/socialgrab/app/extract/`.
+- L'aggiornamento in-app richiede che le release successive siano firmate con la stessa chiave della CI (firma debug): non cambiare la configurazione di signing.

@@ -42,9 +42,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: Rinomina APK con nome app e versione
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cp app/build/outputs/apk/release/app-release.apk "SocialGrab_v${GITHUB_REF_NAME#v}.apk"
+
       - name: Crea Release con APK
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/app-release.apk
+          files: SocialGrab_v*.apk
           generate_release_notes: true

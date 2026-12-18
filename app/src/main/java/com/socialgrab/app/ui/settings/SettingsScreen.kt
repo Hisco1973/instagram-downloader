@@ -35,6 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.socialgrab.app.BuildConfig
+import com.socialgrab.app.update.UpdateBus
+import com.socialgrab.app.update.UpdateChecker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import com.socialgrab.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.collectLatest
 
@@ -130,6 +137,27 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            SettingsCard("Aggiornamenti") {
+                Text(
+                    "Versione installata: ${BuildConfig.VERSION_NAME}. L'app controlla automaticamente le nuove versioni all'avvio; da qui puoi forzare la verifica.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val scope = rememberCoroutineScope()
+                TextButton(onClick = {
+                    scope.launch {
+                        val update = withContext(Dispatchers.IO) {
+                            UpdateChecker.check(BuildConfig.VERSION_NAME)
+                        }
+                        if (update != null) {
+                            UpdateBus.available.value = update
+                        } else {
+                            snackbar.showSnackbar("Nessun aggiornamento disponibile")
+                        }
+                    }
+                }) { Text("Controlla aggiornamenti") }
             }
 
             SettingsCard("Dati") {

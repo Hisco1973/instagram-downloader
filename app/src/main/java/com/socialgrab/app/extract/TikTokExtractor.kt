@@ -3,10 +3,12 @@ package com.socialgrab.app.extract
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.net.StealthHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 
 /**
  * Estrattore TikTok: risolve i link corti (vm./vt.tiktok.com), scarica la
- * pagina del video e ricava playAddr in qualita' massima; per i post
+ * pagina del video e ricava playAddr in qualita' massima dal JSON
+ * __UNIVERSAL_DATA_FOR_REHYDRATION__ (con fallback a regex); per i post
  * foto-mode scarica tutte le immagini.
  */
 class TikTokExtractor {
@@ -27,6 +29,9 @@ class TikTokExtractor {
             }
             val html = response.body?.string().orEmpty()
 
+            parseUniversalJson(html)?.let { return it }
+
+            // Fallback con regex dirette sulla pagina
             val caption = Regex(""""desc":"((?:[^"\\]|\\.)*)"""")
                 .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
             val author = Regex(""""uniqueId":"([^"]+)"""").find(html)?.groupValues?.get(1)
@@ -34,33 +39,65 @@ class TikTokExtractor {
                 ?: ""
             val likes = Regex(""""diggCount":(\d+)"""").find(html)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
 
-            val isPhotoMode = html.contains("imagePost") || html.contains("photo_mode")
-
-            if (isPhotoMode) {
-                val images = Regex(""""urlList":\["(https://[^"]+)"""")
-                    .findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
-                    .filter { it.contains("tiktok") || it.contains("byteoversea") || it.contains("musical") }
-                if (images.isNotEmpty()) {
-                    return ExtractedContent(
-                        images.map { MediaItem(it, MediaKind.PHOTO) }.distinct(),
-                        caption, author, "", likes, ContentType.ALBUM
-                    )
-                }
-            }
-
             val playAddrs = Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""")
                 .findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
-            val backup = Regex(""""playAddr":"(https:[^"]+)"""")
-                .findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
-            val videoUrls = (playAddrs + backup).filter { it.startsWith("http") }
-            if (videoUrls.isEmpty()) {
-                throw PrivateContentException("Video non trovato: potrebbe essere privato o rimosso")
+                .filter { it.startsWith("http") }
+            if (playAddrs.isNotEmpty()) {
+                return ExtractedContent(
+                    listOf(MediaItem(playAddrs.first(), MediaKind.VIDEO)),
+                    caption, author, "", likes, ContentType.VIDEO
+                )
             }
+            throw PrivateContentException("Video non trovato: potrebbe essere privato o rimosso")
+        }
+    }
+
+    private fun parseUniversalJson(html: String): ExtractedContent? {
+        val marker = """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">"""
+        val start = html.indexOf(marker)
+        if (start < 0) return null
+        val jsonStart = start + marker.length
+        val jsonEnd = html.indexOf("</script>", jsonStart)
+        if (jsonEnd < 0) return null
+        val json = runCatching { JSONObject(html.substring(jsonStart, jsonEnd)) }.getOrNull() ?: return null
+        val scopes = json.optJSONObject("__DEFAULT_SCOPE__") ?: return null
+        val itemStruct = scopes.optJSONObject("webapp.video-detail")
+            ?.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
+            ?: scopes.optJSONObject("webapp.post-detail")?.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
+            ?: return null
+
+        val caption = itemStruct.optString("desc")
+        val author = itemStruct.optJSONObject("author")?.optString("uniqueId").orEmpty()
+        val likes = itemStruct.optJSONObject("stats")?.optLong("diggCount") ?: 0L
+
+        val photoImages = itemStruct.optJSONObject("imagePost")?.optJSONArray("images")
+        if (photoImages != null && photoImages.length() > 0) {
+            val urls = mutableListOf<String>()
+            for (i in 0 until photoImages.length()) {
+                val img = photoImages.optJSONObject(i) ?: continue
+                val imageUrl = img.optJSONObject("imageUrl")
+                val urlList = imageUrl?.optJSONArray("urlList")
+                val url = (0 until (urlList?.length() ?: 0))
+                    .mapNotNull { urlList!!.optString(it) }
+                    .firstOrNull { it.startsWith("http") }
+                if (url != null) urls.add(url)
+            }
+            if (urls.isNotEmpty()) {
+                return ExtractedContent(
+                    urls.map { MediaItem(it, MediaKind.PHOTO) }.distinct(),
+                    caption, author, "", likes, ContentType.ALBUM
+                )
+            }
+        }
+
+        val playAddr = itemStruct.optJSONObject("video")?.optString("playAddr")
+        if (!playAddr.isNullOrBlank() && playAddr.startsWith("http")) {
             return ExtractedContent(
-                listOf(MediaItem(videoUrls.first(), MediaKind.VIDEO)),
+                listOf(MediaItem(playAddr, MediaKind.VIDEO)),
                 caption, author, "", likes, ContentType.VIDEO
             )
         }
+        return null
     }
 
     private fun resolveShortLink(url: String): String {

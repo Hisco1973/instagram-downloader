@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -143,7 +144,8 @@ fun ContentCardActions(
             Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
         }
         TextButton(onClick = onDelete) {
-            Text("Elimina", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEF4444))
+            Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = Color(0xFFEF4444))
+            Text(" Elimina", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEF4444))
         }
     }
 }

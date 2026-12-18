@@ -57,9 +57,16 @@ I social cambiano spesso le proprie API interne. L'architettura è isolata per p
 
 Eventuali malfunzionamenti di un estrattore si manifestano come errore pulito in cronologia (con messaggio specifico) e la dialog di fallback — mai come crash.
 
+## Aggiornamenti in-app
+
+L'app controlla automaticamente la Release più recente su GitHub all'avvio (e da **Impostazioni → Aggiornamenti → Controlla aggiornamenti**). Se c'è una nuova versione compare un dialog: premi **Aggiorna** e l'APK viene scaricato e installato *sopra* la versione esistente, **senza disinstallare nulla** — cronologia, archivio e sessione Instagram restano intatti.
+
+Al primo aggiornamento Android chiede una volta sola di abilitare *"Installa app sconosciute"* per SocialGrab (serve perché l'APK non arriva dal Play Store). Nota: l'aggiornamento diretto funziona finché gli APK sono firmati con la stessa chiave della CI (firma debug) — non cambiare la configurazione di signing.
+
 ## Permessi
 
 - `INTERNET`, `ACCESS_NETWORK_STATE`: rete.
+- `REQUEST_INSTALL_PACKAGES`: per l'aggiornamento in-app (chiesto con conferma di sistema, una volta sola).
 - `POST_NOTIFICATIONS` (Android 13+): notifiche di download, richiesto a runtime con spiegazione.
 - `WRITE_EXTERNAL_STORAGE` **solo** su Android 8–9 e solo al momento del primo salvataggio in galleria/Download; da Android 10 in poi si usa MediaStore senza permessi di storage.
 
