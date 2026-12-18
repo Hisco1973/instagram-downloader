@@ -11,7 +11,9 @@ import org.json.JSONObject
  * __UNIVERSAL_DATA_FOR_REHYDRATION__ (con fallback a regex); per i post
  * foto-mode scarica tutte le immagini.
  */
-class TikTokExtractor {
+class TikTokExtractor(private val context: android.content.Context) {
+
+    private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
     suspend fun extract(url: String): ExtractedContent {
         val resolved = resolveShortLink(url)
@@ -48,7 +50,8 @@ class TikTokExtractor {
                     caption, author, "", likes, ContentType.VIDEO
                 )
             }
-            throw PrivateContentException("Video non trovato: potrebbe essere privato o rimosso")
+            // Fallback con WebView headless: browser reale, aggira i blocchi
+            return webViewExtractor.extractTikTok(resolved)
         }
     }
 

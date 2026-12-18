@@ -20,7 +20,12 @@ import java.util.Locale
  * JSON RelayPrefetchedStreamCache incorporato nella pagina e pagina embed.
  * Storie e contenuti privati richiedono la sessione di login.
  */
-class InstagramExtractor(private val session: InstagramSession) {
+class InstagramExtractor(
+    private val context: android.content.Context,
+    private val session: InstagramSession
+) {
+
+    private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
     private val apiHeaders = mapOf(
         "X-IG-App-ID" to StealthHttpClient.IG_APP_ID,
@@ -53,6 +58,9 @@ class InstagramExtractor(private val session: InstagramSession) {
         // 4. Pagina embed (fallback storico)
         tryEmbed(shortcode)?.let { return it }
         if (session.isLoggedIn()) tryEmbed(shortcode, withSession = true)?.let { return it }
+
+        // 5. Estrazione con WebView headless: browser reale, aggira i blocchi anti-bot
+        webViewExtractor.extractInstagram(url).let { return it }
 
         throw PrivateContentException(
             "Contenuto non raggiungibile: potrebbe essere privato, rimosso o temporaneamente bloccato. Riprova tra poco."

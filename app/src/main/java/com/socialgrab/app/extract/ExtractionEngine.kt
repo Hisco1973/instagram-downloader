@@ -1,7 +1,6 @@
 package com.socialgrab.app.extract
 
 import android.content.Context
-import com.socialgrab.app.data.Platform
 import com.socialgrab.app.net.InstagramSession
 
 /**
@@ -11,9 +10,9 @@ import com.socialgrab.app.net.InstagramSession
  */
 class ExtractionEngine(context: Context) {
 
-    private val instagram = InstagramExtractor(InstagramSession.get(context))
+    private val instagram = InstagramExtractor(context, InstagramSession.get(context))
     private val threads = ThreadsExtractor()
-    private val tiktok = TikTokExtractor()
+    private val tiktok = TikTokExtractor(context)
     private val cobalt = CobaltClient()
 
     suspend fun extractDirect(url: String): ExtractedContent {
@@ -27,7 +26,6 @@ class ExtractionEngine(context: Context) {
     }
 
     suspend fun extractWithFallback(url: String): ExtractedContent {
-        val platform = LinkParser.platformOf(url)
-        return cobalt.extract(url, platform)
+        return cobalt.extract(url)
     }
 }
