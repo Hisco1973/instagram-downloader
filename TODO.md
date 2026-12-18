@@ -14,6 +14,10 @@ Da implementare alla prossima richiesta di modifica (NON ancora sviluppate):
    - Pulsante "Aggiorna": scarica l'APK e lancia l'installazione in-place (PackageInstaller / intent ACTION_INSTALL_PACKAGE), mantenendo dati e sessioni — niente più disinstallare/reinstallare.
    - Nota tecnica: l'aggiornamento diretto funziona solo se l'APK è firmato con la stessa chiave della versione installata (la CI firma con la chiave debug, quindi va mantenuta coerente).
 
+4. **Nome dell'APK di release**
+   - L'asset pubblicato nella Release non deve chiamarsi `app-release.apk` ma con il nome reale dell'app e la versione: `SocialGrab_v1.x.x.apk` (es. `SocialGrab_v1.0.3.apk`).
+   - Va modificato il workflow `.github/workflows/build.yml` (rinominare l'APK dopo la build prima dell'upload nella Release).
+
 ## Roadmap facoltativa
 
 - Verificare periodicamente gli endpoint dei social (Instagram/Threads/TikTok cambiano le API) e aggiornare gli estrattori in `app/src/main/java/com/socialgrab/app/extract/`.
