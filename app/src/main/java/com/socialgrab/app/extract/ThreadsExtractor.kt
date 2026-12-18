@@ -11,7 +11,7 @@ import okhttp3.Request
 class ThreadsExtractor {
 
     suspend fun extract(url: String): ExtractedContent {
-                val request = Request.Builder()
+            val request = Request.Builder()
             .url(url)
             .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
