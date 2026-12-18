@@ -63,8 +63,7 @@ class InstagramExtractor(private val session: InstagramSession) {
 
     private fun parseShortcodeMedia(media: JSONObject): ExtractedContent {
         val caption = media.optJSONObject("edge_media_to_caption")
-            ?.optJSONObject("edges")
-            ?.optJSONArray(0)
+            ?.optJSONArray("edges")
             ?.optJSONObject(0)
             ?.optJSONObject("node")
             ?.optString("text").orEmpty()

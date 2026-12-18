@@ -140,7 +140,7 @@ fun ContentCardActions(
             }
         }
         TextButton(onClick = onOpen) {
-            Icon(Icons.Automirrored.Filled.Send, null, Modifier.size(16.dp))
+            Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
         }
         TextButton(onClick = onDelete) {
             Text("Elimina", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEF4444))

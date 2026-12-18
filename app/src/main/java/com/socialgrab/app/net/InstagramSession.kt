@@ -139,7 +139,11 @@ class InstagramSession(context: Context) {
     private fun urlEncode(value: String): String =
         java.net.URLEncoder.encode(value, "UTF-8")
 
-    enum class LoginResult { Success, NeedTwoFactor, Error }
+    sealed class LoginResult {
+        object Success : LoginResult()
+        object NeedTwoFactor : LoginResult()
+        data class Error(val message: String) : LoginResult()
+    }
 
     companion object {
         private const val KEY_COOKIES = "ig_cookies"
