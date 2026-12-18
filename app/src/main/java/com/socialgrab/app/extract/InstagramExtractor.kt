@@ -190,25 +190,28 @@ class InstagramExtractor(private val session: InstagramSession) {
             "https://i.instagram.com/api/v1/media/$mediaId/info/"
         )
         for (baseUrl in urls) {
-            val client = if (withSession) session.client else StealthHttpClient.client()
-            val request = Request.Builder().url(baseUrl)
-                .header("User-Agent", if (baseUrl.contains("i.instagram.com"))
-                    StealthHttpClient.UA_INSTAGRAM_APP else StealthHttpClient.UA_CHROME_MOBILE)
-                .header("Accept", "*/*")
-                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-            apiHeaders.forEach { (k, v) -> request.header(k, v) }
-            client.newCall(request.build()).execute().use { response ->
-                if (!response.isSuccessful) continue
-                val body = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(body) }.getOrNull() ?: continue
-                val item = json.optJSONArray("items")?.optJSONObject(0)
-                    ?: json.optJSONObject("item")
-                if (item != null) {
-                    runCatching { parseProductInfo(item) }.getOrNull()?.let { return it }
-                }
-            }
+            fetchMediaInfo(baseUrl, withSession)?.let { return it }
         }
         return null
+    }
+
+    private fun fetchMediaInfo(baseUrl: String, withSession: Boolean): ExtractedContent? {
+        val client = if (withSession) session.client else StealthHttpClient.client()
+        val request = Request.Builder().url(baseUrl)
+            .header("User-Agent", if (baseUrl.contains("i.instagram.com"))
+                StealthHttpClient.UA_INSTAGRAM_APP else StealthHttpClient.UA_CHROME_MOBILE)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+        apiHeaders.forEach { (k, v) -> request.header(k, v) }
+        client.newCall(request.build()).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            val item = json.optJSONArray("items")?.optJSONObject(0)
+                ?: json.optJSONObject("item")
+                ?: return null
+            return runCatching { parseProductInfo(item) }.getOrNull()
+        }
     }
 
     /** Converte il "product info" (struttura app: video_versions, image_versions2, carousel_media). */

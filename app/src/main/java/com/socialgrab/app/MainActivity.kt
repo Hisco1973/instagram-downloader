@@ -164,7 +164,7 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                             }
                             updateDownloading = false
                             if (!ok) {
-                                androidx.widget.Toast.makeText(
+                                android.widget.Toast.makeText(
                                     context,
                                     "Download dell'aggiornamento non riuscito, riprova",
                                     android.widget.Toast.LENGTH_LONG
