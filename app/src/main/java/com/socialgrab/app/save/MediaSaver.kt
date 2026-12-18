@@ -1,0 +1,106 @@
+package com.socialgrab.app.save
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
+import java.io.IOException
+
+/**
+ * Salvataggio in Galleria e in Download tramite MediaStore, senza permessi
+ * di storage su Android 10+; su Android 8-9 scrive nella cartella pubblica
+ * (richiede il permesso WRITE_EXTERNAL_STORAGE concesso a runtime).
+ */
+object MediaSaver {
+
+    fun hasWritePermission(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= 29 ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    fun saveToGallery(context: Context, file: File, isVideo: Boolean, displayName: String): Uri {
+        val mime = if (isVideo) "video/mp4" else mimeFor(file)
+        if (Build.VERSION.SDK_INT >= 29) {
+            val collection = if (isVideo)
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    if (isVideo) Environment.DIRECTORY_MOVIES + "/SocialGrab"
+                    else Environment.DIRECTORY_PICTURES + "/SocialGrab")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(collection, values) ?: throw IOException("Impossibile creare il file in galleria")
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("Impossibile scrivere il file in galleria")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = if (isVideo)
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SocialGrab")
+            else
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SocialGrab")
+            dir.mkdirs()
+            val dest = File(dir, displayName)
+            file.copyTo(dest, overwrite = true)
+            return Uri.fromFile(dest)
+        }
+    }
+
+    fun saveToDownloads(context: Context, file: File, displayName: String): Uri {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeFor(file))
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SocialGrab")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Impossibile creare il file in Download")
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("Impossibile scrivere il file in Download")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            val dest = File(dir, displayName)
+            file.copyTo(dest, overwrite = true)
+            return Uri.fromFile(dest)
+        }
+    }
+
+    /** Esporta i metadata come file di testo accanto ai media salvati. */
+    fun saveMetadata(context: Context, text: String, displayName: String): Uri? {
+        val tmp = File(context.cacheDir, displayName)
+        tmp.writeText(text, Charsets.UTF_8)
+        return try {
+            saveToDownloads(context, tmp, displayName)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun mimeFor(file: File): String = when (file.extension.lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "webm" -> "video/webm"
+        else -> if (file.length() > 0) "video/mp4" else "application/octet-stream"
+    }
+}
