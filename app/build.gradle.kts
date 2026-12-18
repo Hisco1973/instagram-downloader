@@ -16,11 +16,28 @@ android {
         versionName = "1.1.0"
     }
 
+    val pinnedKeystore = file("signing.p12")
+    if (pinnedKeystore.exists()) {
+        signingConfigs {
+            create("pinned") {
+                storeFile = pinnedKeystore
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "socialgrab"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (pinnedKeystore.exists()) signingConfig = signingConfigs.getByName("pinned")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (pinnedKeystore.exists())
+                signingConfigs.getByName("pinned") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {

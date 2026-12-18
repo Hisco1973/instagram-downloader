@@ -11,3 +11,4 @@ app/build/
 *.keystore
 *.jks
 !debug.keystore
+!signing.p12
