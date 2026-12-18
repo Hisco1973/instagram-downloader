@@ -38,7 +38,7 @@ class SettingsViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val result = session.login(user, password, twoFactor)
             when (result) {
-                InstagramSession.LoginResult.Success -> {
+                is InstagramSession.LoginResult.Success -> {
                     loggedIn.value = true
                     username.value = session.username()
                     _events.emit("Accesso a Instagram riuscito")
@@ -46,7 +46,7 @@ class SettingsViewModel : ViewModel() {
                 }
                 InstagramSession.LoginResult.NeedTwoFactor ->
                     onResult(false, "2fa")
-                InstagramSession.LoginResult.Error -> {
+                is InstagramSession.LoginResult.Error -> {
                     _events.emit("Accesso non riuscito")
                     onResult(false, "errore")
                 }
