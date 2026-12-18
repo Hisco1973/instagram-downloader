@@ -41,7 +41,7 @@ class CobaltClient {
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .post(body.toRequestBody("application/json".toMediaType()))
-        StealthHttpClient.client().newCall(request).execute().use { response ->
+        StealthHttpClient.client().newCall(request.build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse {
                 throw ExtractionException("risposta non valida (HTTP ${response.code})")

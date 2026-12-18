@@ -1,6 +1,7 @@
 package com.socialgrab.app.extract
 
 import android.content.Context
+import com.socialgrab.app.data.Platform
 import com.socialgrab.app.net.InstagramSession
 
 /**
