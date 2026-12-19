@@ -2,29 +2,36 @@ package com.socialgrab.app.extract
 
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.net.StealthHttpClient
+import okhttp3.FormBody
 import okhttp3.Request
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 /**
- * Estrattore TikTok: risolve i link corti (vm./vt.tiktok.com), scarica la
- * pagina del video e ricava playAddr in qualita' massima dal JSON
- * __UNIVERSAL_DATA_FOR_REHYDRATION__ (con fallback a regex); per i post
- * foto-mode scarica tutte le immagini.
+ * Estrattore TikTok.
+ *
+ * Metodo PRIMARIO: API mobile dell'app ufficiale (aweme/v1/multi/aweme/detail)
+ * con la ricetta ESATTA usata da yt-dlp: aid=0 (universal), UA dell'app
+ * musically, device_id a 19 cifre nel range dei device reali, cookie odin_tt
+ * e TUTTI i parametri device nella query. La versione precedente usava una
+ * ricetta sbagliata (aid=1233, UA diverso, body JSON, device_id fuori range)
+ * e l'endpoint rispondeva HTTP 200 con body VUOTO.
+ * Gli URL play_addr del CDN dell'app si scaricano senza i cookie della pagina.
+ *
+ * Fallback: pagina web (JSON __UNIVERSAL_DATA_FOR_REHYDRATION__ e regex),
+ * poi WebView headless. I cookie della pagina web restano nel CookieJar
+ * condiviso di StealthHttpClient (matching di dominio) e il download del
+ * video li riusa: senza, il CDN v16-webapp-prime risponde 403.
  */
 class TikTokExtractor(private val context: android.content.Context) {
 
     private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
+    // UA dell'app TikTok, identico a quello usato da yt-dlp (verificato)
     private val UA_APP =
-        "com.zhiliaoapp.musically/2023501030 (Linux; U; Android 14; en; Pixel 8; Build/AP2A.2409; Cronet/TTNetStream)"
+        "com.zhiliaoapp.musically/2023501030 (Linux; U; Android 13; en_US; Pixel 7; Build/TD1A.220804.031; Cronet/58.0.2991.0)"
 
-    /**
-     * Metodo PRIMARIO: API mobile di TikTok (come l'app ufficiale). Gli URL
-     * del CDN dell'app si scaricano senza i cookie della pagina web, che era
-     * il motivo dei 403. Fallback: metodo web (universal JSON).
-     */
+    private fun log(msg: String) = com.socialgrab.app.core.AppLogger.log("TIKTOK", msg)
+
     suspend fun extract(url: String): ExtractedContent {
         val resolved = resolveShortLink(url)
         extractViaMobileApi(resolved)?.let { return it }
@@ -41,9 +48,7 @@ class TikTokExtractor(private val context: android.content.Context) {
                 throw ExtractionException("Contenuto TikTok non raggiungibile (codice ${response.code})")
             }
             val html = response.body?.string().orEmpty()
-            com.socialgrab.app.core.AppLogger.log(
-                "TIKTOK", "Pagina: HTTP ${response.code}, ${html.length} byte"
-            )
+            log("Pagina: HTTP ${response.code}, ${html.length} byte")
 
             parseUniversalJson(html)?.let { return it }
 
@@ -68,70 +73,118 @@ class TikTokExtractor(private val context: android.content.Context) {
             if (html.contains("sec_validate") || html.contains("secsdk") ||
                 html.contains("verify", ignoreCase = true)
             ) {
-                com.socialgrab.app.core.AppLogger.log(
-                    "TIKTOK", "TikTok ha servito la pagina di verifica (estrazione fallita)"
-                )
+                log("TikTok ha servito la pagina di verifica (estrazione fallita)")
             }
             // Fallback con WebView headless: browser reale, aggira i blocchi
             return webViewExtractor.extractTikTok(resolved)
         }
     }
 
-    /** Estrazione via API mobile TikTok (aweme detail). */
+    /**
+     * API mobile TikTok (aweme detail), ricetta yt-dlp. Correzioni chiave
+     * rispetto alla versione che rispondeva 200 con 0 byte:
+     * - aid=0 (non 1233) e app_name=musical_ly, app_version=35.1.3
+     * - UA Pixel 7 / Android 13 / Cronet/58 di musically 2023501030
+     * - body aweme_ids=[{id}] (solo il numero, non JSON con aweme_id)
+     * - device_id nel range reale 7250000000000000000..7325099899999994577
+     * - tutti i parametri device in query (channel, resolution, os, region...)
+     * - header Accept: application/json, X-Argus vuoto, cookie odin_tt
+     */
     private fun extractViaMobileApi(url: String): ExtractedContent? {
         val id = Regex("""/(?:video|photo)/(\d+)""").find(url)?.groupValues?.get(1)
             ?: Regex("""/v/(\d+)""").find(url)?.groupValues?.get(1)
         if (id == null) {
-            com.socialgrab.app.core.AppLogger.log("TIKTOK", "API mobile: id video non trovato in $url")
+            log("API mobile: id video non trovato in $url")
             return null
         }
-        com.socialgrab.app.core.AppLogger.log("TIKTOK", "API mobile: id=$id")
-        val random = java.security.SecureRandom()
-        val deviceId = (1..19).map { random.nextInt(10) }.joinToString("")
-        val openudid = (1 until 16).map { "0123456789abcdef"[random.nextInt(16)] }.joinToString("")
-        val odinTt = (1 until 160).map { "0123456789abcdef"[random.nextInt(16)] }.joinToString("")
-        val ts = System.currentTimeMillis() / 1000
+        log("API mobile: id=$id")
+        val rnd = java.security.SecureRandom()
+        val deviceId = (7250000000000000000L + (rnd.nextLong().ushr(1) % 75_099_899_999_994_577L)).toString()
+        val openudid = (1 until 16).map { "0123456789abcdef"[rnd.nextInt(16)] }.joinToString("")
+        val odinTt = (1 until 160).map { "0123456789abcdef"[rnd.nextInt(16)] }.joinToString("")
+        val now = System.currentTimeMillis()
+        val ts = now / 1000
+        val lastInstall = ts - (86400 + rnd.nextInt(1123200 - 86400))
 
-        val query = "device_id=$deviceId&openudid=$openudid&aid=1233&app_name=musical_ly" +
-            "&app_version=35.1.3&manifest_app_version=2023501030&region=US&ts=$ts"
-        val endpoint = "https://api16-normal-c-useast1a.tiktokv.com/aweme/v1/multi/aweme/detail/?$query"
-        val body = "aweme_ids=[{\"aweme_id\":\"$id\"}]&request_source=0"
+        val query = linkedMapOf(
+            "device_platform" to "android", "os" to "android", "ssmix" to "a",
+            "_rticket" to now.toString(),
+            "cdid" to java.util.UUID.randomUUID().toString(),
+            "channel" to "googleplay",
+            "aid" to "0", "app_name" to "musical_ly",
+            "version_code" to "350103", "version_name" to "35.1.3",
+            "manifest_version_code" to "2023501030", "update_version_code" to "2023501030",
+            "ab_version" to "35.1.3",
+            "resolution" to "1080*2400", "dpi" to "420",
+            "device_type" to "Pixel 7", "device_brand" to "Google",
+            "language" to "en", "os_api" to "29", "os_version" to "13",
+            "ac" to "wifi", "is_pad" to "0", "current_region" to "US",
+            "app_type" to "normal", "sys_region" to "US",
+            "last_install_time" to lastInstall.toString(),
+            "timezone_name" to "America/New_York", "residence" to "US",
+            "app_language" to "en", "timezone_offset" to "-14400",
+            "host_abi" to "armeabi-v7a", "locale" to "en", "ac2" to "wifi5g",
+            "uoo" to "1", "carrier_region" to "US", "op_region" to "US",
+            "build_number" to "35.1.3", "region" to "US",
+            "ts" to ts.toString(),
+            "device_id" to deviceId, "openudid" to openudid
+        )
+        val endpoint = "https://api16-normal-c-useast1a.tiktokv.com/aweme/v1/multi/aweme/detail/?" +
+            query.entries.joinToString("&") { (k, v) ->
+                k + "=" + java.net.URLEncoder.encode(v, "UTF-8")
+            }
+        val body = FormBody.Builder()
+            .add("aweme_ids", "[$id]")
+            .add("request_source", "0")
+            .build()
 
         return runCatching {
-            val request = okhttp3.Request.Builder()
+            val request = Request.Builder()
                 .url(endpoint)
                 .header("User-Agent", UA_APP)
+                .header("Accept", "application/json")
                 .header("X-Argus", "")
                 .header("Cookie", "odin_tt=$odinTt")
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .post(body.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+                .post(body)
                 .build()
-            com.socialgrab.app.net.StealthHttpClient.client().newCall(request).execute().use { response ->
+            StealthHttpClient.client().newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
-                com.socialgrab.app.core.AppLogger.log(
-                    "TIKTOK", "API mobile: HTTP ${response.code}, ${text.length} byte"
+                log(
+                    "API mobile: HTTP ${response.code}, ${text.length} byte" +
+                        if (text.isBlank()) " (body VUOTO)" else ", body=${text.take(200)}"
                 )
-                if (!response.isSuccessful) return null
-                val json = org.json.JSONObject(text)
+                if (!response.isSuccessful || text.isBlank()) return null
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
                 val detail = json.optJSONArray("aweme_details")?.optJSONObject(0) ?: run {
-                    com.socialgrab.app.core.AppLogger.log("TIKTOK", "API mobile: nessun aweme_details nel body")
+                    log("API mobile: nessun aweme_details nel body")
                     return null
                 }
-                val playUrl = detail.optJSONObject("video")
-                    ?.optJSONObject("play_addr")
-                    ?.optJSONArray("url_list")
+                var playUrl = detail.optJSONObject("video")
+                    ?.optJSONObject("play_addr")?.optJSONArray("url_list")
                     ?.optString(0).orEmpty()
                 if (!playUrl.startsWith("http")) {
-                    com.socialgrab.app.core.AppLogger.log("TIKTOK", "API mobile: play_addr assente")
+                    // varianti bit_rate come fallback
+                    val bitRates = detail.optJSONObject("video")?.optJSONArray("bit_rate")
+                    for (i in 0 until (bitRates?.length() ?: 0)) {
+                        val u = bitRates!!.optJSONObject(i)?.optJSONObject("play_addr")
+                            ?.optJSONArray("url_list")?.optString(0).orEmpty()
+                        if (u.startsWith("http")) {
+                            playUrl = u
+                            break
+                        }
+                    }
+                }
+                if (!playUrl.startsWith("http")) {
+                    log("API mobile: play_addr assente")
                     return null
                 }
                 val desc = detail.optString("desc")
                 val author = detail.optJSONObject("author")?.optString("uniqueId").orEmpty()
                 val likes = detail.optJSONObject("statistics")?.optLong("digg_count") ?: 0L
-                com.socialgrab.app.core.AppLogger.log("TIKTOK", "API mobile: video trovato via play_addr")
+                log("API mobile: video trovato via play_addr")
                 return ExtractedContent(
                     listOf(MediaItem(playUrl, MediaKind.VIDEO)),
-                    desc, author, "", likes, com.socialgrab.app.data.ContentType.VIDEO
+                    desc, author, "", likes, ContentType.VIDEO
                 )
             }
         }.getOrNull()

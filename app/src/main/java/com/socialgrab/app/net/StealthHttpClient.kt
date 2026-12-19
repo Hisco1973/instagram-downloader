@@ -11,7 +11,13 @@ import java.util.concurrent.TimeUnit
 /**
  * OkHttp client "stealth": User-Agent realistici, header completi,
  * rate limiting per dominio e backoff esponenziale con jitter su 429/403.
- * Tutte le richieste verso lo stesso dominio restano coerenti tra loro.
+ *
+ * Cookie jar condiviso CON MATCHING DI DOMINIO (stile browser): i cookie
+ * lasciati dalla pagina www.tiktok.com (dominio .tiktok.com) vengono
+ * riusati dal download su v16-webapp-prime.tiktok.com, altrimenti il CDN
+ * del video risponde 403. Vale anche per instagram.com <-> i.instagram.com.
+ * La versione precedente salvava i cookie per HOST ESATTO: non matchavano
+ * mai e i cookie finivano nel nulla.
  */
 object StealthHttpClient {
 
@@ -24,24 +30,34 @@ object StealthHttpClient {
     private val random = SecureRandom()
 
     /**
-     * Cookie jar condiviso in memoria: la pagina TikTok scaricata lascia i
-     * suoi cookie (tt_webid_v2, ecc.) e il download del video li RIUSA,
-     * altrimenti il CDN risponde 403.
+     * Cookie jar condiviso in memoria: un cookie con dominio tiktok.com
+     * viene inviato a tutti gli host *.tiktok.com (come farebbe un browser
+     * vero), uno di instagram.com anche a i.instagram.com.
      */
     private val cookieStore = HashMap<String, List<okhttp3.Cookie>>()
 
     private val sharedCookieJar = object : okhttp3.CookieJar {
         override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
             synchronized(cookieStore) {
-                val host = url.host
-                val existing = cookieStore[host].orEmpty()
-                cookieStore[host] = existing.filter { old -> cookies.none { it.name == old.name } } + cookies
+                for (cookie in cookies) {
+                    val key = cookie.domain.removePrefix(".")
+                    val existing = cookieStore[key].orEmpty()
+                    cookieStore[key] = existing.filter { it.name != cookie.name } + cookie
+                }
             }
         }
 
         override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
             synchronized(cookieStore) {
-                return cookieStore[url.host].orEmpty().filter { it.expiresAt == 0L || it.expiresAt > System.currentTimeMillis() }
+                val host = url.host
+                val now = System.currentTimeMillis()
+                return cookieStore.values.flatten()
+                    .filter { c ->
+                        (host == c.domain || host.endsWith("." + c.domain)) &&
+                            (c.expiresAt == 0L || c.expiresAt > now) &&
+                            url.encodedPath.startsWith(c.path)
+                    }
+                    .distinctBy { it.name }
             }
         }
     }
