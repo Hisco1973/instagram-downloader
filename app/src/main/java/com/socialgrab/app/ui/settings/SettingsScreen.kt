@@ -249,4 +249,4 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
-}\n
+}
