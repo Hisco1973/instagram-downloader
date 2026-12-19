@@ -3,6 +3,8 @@ package com.socialgrab.app.extract
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.net.StealthHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 /**
@@ -102,7 +104,7 @@ class TikTokExtractor(private val context: android.content.Context) {
                 .header("X-Argus", "")
                 .header("Cookie", "odin_tt=$odinTt")
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .post(okhttp3.RequestBody.Companion.toRequestBody(body, null))
+                .post(body.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
                 .build()
             com.socialgrab.app.net.StealthHttpClient.client().newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()

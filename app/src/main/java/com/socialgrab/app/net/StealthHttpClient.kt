@@ -28,14 +28,23 @@ object StealthHttpClient {
      * suoi cookie (tt_webid_v2, ecc.) e il download del video li RIUSA,
      * altrimenti il CDN risponde 403.
      */
-    private val sharedCookieJar = okhttp3.CookieJar { url, cookies ->
-        synchronized(cookieStore) {
-            val host = url.host
-            val existing = cookieStore[host].orEmpty()
-            cookieStore[host] = existing.filter { old -> cookies.none { it.name == old.name } } + cookies
+    private val cookieStore = HashMap<String, List<okhttp3.Cookie>>()
+
+    private val sharedCookieJar = object : okhttp3.CookieJar {
+        override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+            synchronized(cookieStore) {
+                val host = url.host
+                val existing = cookieStore[host].orEmpty()
+                cookieStore[host] = existing.filter { old -> cookies.none { it.name == old.name } } + cookies
+            }
+        }
+
+        override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+            synchronized(cookieStore) {
+                return cookieStore[url.host].orEmpty().filter { !it.hasExpired() }
+            }
         }
     }
-    private val cookieStore = HashMap<String, List<okhttp3.Cookie>>()
 
     private val baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
