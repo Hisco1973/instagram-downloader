@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -14,6 +15,9 @@ import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -23,11 +27,23 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Estrattore headless basato su WebView: carica la pagina del contenuto con
- * un browser Android REALE (TLS, JavaScript e cookie autentici) e intercetta
- * gli URL dei media richiesti dalla pagina, oltre a quelli incorporati
- * nell'HTML finale. Il WebView gira sul main thread (unica configurazione
- * affidabile su tutti i dispositivi); il chiamante resta bloccato sul suo
- * thread in attesa del risultato.
+ * un browser Android REALE (TLS, JavaScript e cookie autentici) e cattura i
+ * media in tre modi, in ordine di affidabilita':
+ *
+ *  1. HOOK fetch/XHR iniettato NELLA pagina: le web app di Threads e
+ *     Instagram caricano i media via POST /api/graphql, che non si possono
+ *     intercettare da fuori (il body della POST non e' accessibile ad
+ *     Android); ma le RISPOSTE si leggono dall'interno della pagina. L'hook
+ *     viene PREPENDUTO al primo bundle JS della pagina (o iniettato durante
+ *     il caricamento), wrappa fetch e XMLHttpRequest PRIMA che la web app
+ *     li usi e salva in window.__sgMedia i body che contengono i media.
+ *
+ *  2. URL media richiesti dalla pagina (shouldInterceptRequest).
+ *
+ *  3. HTML/DOM renderizzato (regex sul JSON + tag img/video del DOM).
+ *
+ * Il WebView gira sul main thread (unica configurazione affidabile su tutti
+ * i dispositivi); il chiamante resta bloccato sul suo thread in attesa.
  */
 class WebViewExtractor(private val context: Context) {
 
@@ -36,28 +52,56 @@ class WebViewExtractor(private val context: Context) {
         val html: String,
         val title: String?,
         val finalUrl: String = "",
-        val pageUrls: List<String> = emptyList()
+        val pageUrls: List<String> = emptyList(),
+        val apiMedia: List<MediaItem> = emptyList(),
+        val apiRaw: List<String> = emptyList()
     )
 
-    private val captured = Collections.synchronizedSet(LinkedHashSet<String>())
-    /** Media catturati dallo sniffer delle risposte /api/graphql. */
-    private val apiCapturedMedia = Collections.synchronizedList(mutableListOf<MediaItem>())
+    /**
+     * Hook JS iniettato nella pagina: wrappa fetch e XMLHttpRequest prima
+     * che la web app li usi e salva in window.__sgMedia le risposte che
+     * contengono i media (video_versions / image_versions2). Idempotente:
+     * installarlo due volte non fa niente.
+     */
+    private val HOOK_JS =
+        "if(!window.__sgHookInstalled){window.__sgHookInstalled=1;window.__sgMedia=window.__sgMedia||[];" +
+            "try{var of=window.fetch;" +
+            "if(of){window.fetch=function(){var p=of.apply(this,arguments);" +
+            "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){" +
+            "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
+            "{window.__sgMedia.push(t)}}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
+            "return p};}}catch(e){}" +
+            "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
+            "XMLHttpRequest.prototype.open=function(){return oo.apply(this,arguments)};" +
+            "XMLHttpRequest.prototype.send=function(){var x=this;" +
+            "try{x.addEventListener('load',function(){try{var t=x.responseText;" +
+            "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
+            "{window.__sgMedia.push(t)}}catch(e){}})}catch(e){}" +
+            "return os.apply(this,arguments)};}catch(e){}}"
 
-    /** Legge l'HTML della pagina via JavaScript; se e' la pagina vera, chiude l'attesa. */
+    /** Legge l'HTML della pagina via JavaScript; se ci sono media, chiude l'attesa. */
     private fun evaluateAndCapture(
         view: WebView,
         finishedUrl: String,
         latch: CountDownLatch,
         resultRef: AtomicReference<CaptureResult?>,
         done: AtomicBoolean,
-        pageUrls: MutableList<String>
+        pageUrls: MutableList<String>,
+        captured: MutableSet<String>,
+        apiMedia: MutableList<MediaItem>,
+        apiRaw: MutableList<String>,
+        requireMedia: Boolean,
+        wantCode: String?,
+        finishCount: AtomicInteger
     ) {
         if (done.get()) return
         view.evaluateJavascript(
             "(function(){var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''};" +
+                "var sg='';try{sg=(window.__sgMedia||[]).slice(0,24).join('\\u0001')}catch(e){}" +
                 "return JSON.stringify({html:document.documentElement.outerHTML,title:document.title," +
-                "ogdesc:m('og:description'),ogtitle:m('og:title'),ogvideo:m('og:video'),ogimage:m('og:image')})})()"
+                "ogdesc:m('og:description'),ogtitle:m('og:title'),ogvideo:m('og:video'),ogimage:m('og:image'),sg:sg})})()"
         ) { raw ->
+            if (done.get()) return@evaluateJavascript
             // evaluateJavascript restituisce il valore CODIFICATO in JSON:
             // va decodificato DUE volte (stringa JSON -> oggetto JSON)
             val decoded = if (raw.isNullOrBlank() || raw == "null") "" else {
@@ -69,18 +113,41 @@ class WebViewExtractor(private val context: Context) {
             }
             val html = payload?.optString("html") ?: ""
             val title = payload?.optString("title") ?: ""
+            val sg = payload?.optString("sg").orEmpty()
+            if (sg.isNotBlank()) {
+                val texts = sg.split('\u0001').filter { it.isNotBlank() }
+                var added = 0
+                for (t in texts) {
+                    apiRaw.add(t)
+                    val found = walkCapturedText(t, wantCode)
+                    found.forEach { apiMedia.add(it) }
+                    added += found.size
+                }
+                AppLogger.log(
+                    "WEBVIEW",
+                    "Hook API: ${texts.size} risposte catturate, $added media estratti (totale ${apiMedia.size})"
+                )
+            }
             AppLogger.log(
                 "WEBVIEW",
-                "Lettura HTML: ${html.length} caratteri, titolo='$title', media intercettati=${captured.size}"
+                "Lettura HTML: ${html.length} caratteri, titolo='$title', media intercettati=${captured.size}, media API=${apiMedia.size}"
             )
             if (title.contains("non è disponibile") || title.contains("non e' disponibile") ||
                 title.contains("not available", ignoreCase = true)
             ) {
                 AppLogger.log("WEBVIEW", "Instagram/Threads sta mostrando il muro anonimo (titolo='$title')")
             }
-            if (html.length > 20000 || captured.isNotEmpty()) {
+            val mediaFound = captured.isNotEmpty() || apiMedia.isNotEmpty()
+            val htmlEnough = html.length > 20000 &&
+                (!requireMedia || finishCount.incrementAndGet() >= 2)
+            if (mediaFound || htmlEnough) {
                 if (done.compareAndSet(false, true)) {
-                    resultRef.set(CaptureResult(captured.toList(), html, title, finishedUrl, pageUrls.toList()))
+                    resultRef.set(
+                        CaptureResult(
+                            captured.toList(), html, title, finishedUrl,
+                            pageUrls.toList(), apiMedia.toList(), apiRaw.toList()
+                        )
+                    )
                     latch.countDown()
                 }
             }
@@ -91,15 +158,21 @@ class WebViewExtractor(private val context: Context) {
     private fun loadAndCapture(
         url: String,
         timeoutSeconds: Long,
-        stopAtUrl: ((String) -> Boolean)? = null
+        stopAtUrl: ((String) -> Boolean)? = null,
+        requireMedia: Boolean = false,
+        wantCode: String? = null
     ): CaptureResult {
         AppLogger.log("WEBVIEW", "Avvio caricamento pagina: $url")
-        captured.clear()
+        val captured = Collections.synchronizedSet(LinkedHashSet<String>())
+        val apiMedia = Collections.synchronizedList(mutableListOf<MediaItem>())
+        val apiRaw = Collections.synchronizedList(mutableListOf<String>())
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<CaptureResult?>()
         val done = AtomicBoolean(false)
         val finishCount = AtomicInteger(0)
         val consentTries = AtomicInteger(0)
+        val hookInjected = AtomicBoolean(false)
+        val progressHook = AtomicBoolean(false)
         val pageUrls = Collections.synchronizedList(mutableListOf<String>())
         val webViewRef = AtomicReference<WebView?>()
         val mainHandler = Handler(Looper.getMainLooper())
@@ -121,6 +194,17 @@ class WebViewExtractor(private val context: Context) {
                     cookies.setAcceptCookie(true)
                     cookies.setAcceptThirdPartyCookies(webView, true)
                 }
+                webView.webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
+                        // Backup: se l'iniezione nel bundle JS non e' riuscita,
+                        // inietta l'hook appena la pagina inizia a girare
+                        if (newProgress in 10..99 && !progressHook.get()) {
+                            progressHook.set(true)
+                            view.evaluateJavascript(HOOK_JS) { }
+                            AppLogger.log("WEBVIEW", "Hook fetch/XHR iniettato (progress $newProgress%)")
+                        }
+                    }
+                }
                 webView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
@@ -139,10 +223,25 @@ class WebViewExtractor(private val context: Context) {
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val u = request.url.toString()
-                        // SNIFFER: le web app caricano i media via /api/graphql (POST con
-                        // body non accessibile; le GET le eseguiamo noi e leggiamo il body)
+                        // INIEZIONE DELL'HOOK: prepend al PRIMO bundle JS della
+                        // pagina, cosi' wrappa fetch/XHR prima che la web app
+                        // faccia le chiamate /api/graphql (POST: le risposte
+                        // si leggono solo dall'interno della pagina)
+                        val path = request.url.encodedPath.orEmpty()
+                        if (!hookInjected.get() && !request.isForMainFrame &&
+                            (path.endsWith(".js") || u.contains(".js?")) &&
+                            (u.contains("cdninstagram") || u.contains("instagram") ||
+                                u.contains("threads") || u.contains("tiktok"))
+                        ) {
+                            val injected = injectHookIntoBundle(request)
+                            if (injected != null) {
+                                hookInjected.set(true)
+                                AppLogger.log("WEBVIEW", "Hook fetch/XHR iniettato nel bundle $path")
+                                return injected
+                            }
+                        }
                         if (u.contains("/api/graphql") && request.method.equals("GET", ignoreCase = true)) {
-                            sniffApiBody(u)
+                            sniffApiBody(u, apiMedia, wantCode)
                         }
                         if (isMediaUrl(u)) {
                             AppLogger.log("WEBVIEW", "Media intercettato: $u")
@@ -190,7 +289,12 @@ class WebViewExtractor(private val context: Context) {
                             if (predicate(finishedUrl)) {
                                 AppLogger.log("WEBVIEW", "URL target raggiunto: $finishedUrl")
                                 if (done.compareAndSet(false, true)) {
-                                    resultRef.set(CaptureResult(captured.toList(), "", null, finishedUrl, pageUrls.toList()))
+                                    resultRef.set(
+                                        CaptureResult(
+                                            captured.toList(), "", null, finishedUrl,
+                                            pageUrls.toList(), apiMedia.toList(), apiRaw.toList()
+                                        )
+                                    )
                                     latch.countDown()
                                 }
                                 return
@@ -199,7 +303,12 @@ class WebViewExtractor(private val context: Context) {
                         // Piu' tentativi di lettura: la pagina vera puo' arrivare dopo
                         // redirect e l'HTML puo' rendersi in ritardo (SPA)
                         for (delay in longArrayOf(4000, 9000, 15000, 21000)) {
-                            mainHandler.postDelayed({ evaluateAndCapture(view, finishedUrl, latch, resultRef, done, pageUrls) }, delay)
+                            mainHandler.postDelayed({
+                                evaluateAndCapture(
+                                    view, finishedUrl, latch, resultRef, done, pageUrls,
+                                    captured, apiMedia, apiRaw, requireMedia, wantCode, finishCount
+                                )
+                            }, delay)
                         }
                         // Piano B: scroll per forzare il lazy-load dei media
                         mainHandler.postDelayed({
@@ -237,7 +346,7 @@ class WebViewExtractor(private val context: Context) {
             AppLogger.log(
                 "WEBVIEW",
                 "Timeout dopo ${timeoutSeconds}s (html=${resultRef.get()?.html?.length ?: 0} caratteri, " +
-                    "media=${captured.size})"
+                    "media=${captured.size}, mediaAPI=${apiMedia.size})"
             )
         }
         mainHandler.post {
@@ -246,7 +355,9 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return resultRef.get() ?: CaptureResult(captured.toList(), "", null, url, pageUrls.toList())
+        return resultRef.get() ?: CaptureResult(
+            captured.toList(), "", null, url, pageUrls.toList(), apiMedia.toList(), apiRaw.toList()
+        )
     }
 
     /**
@@ -265,8 +376,43 @@ class WebViewExtractor(private val context: Context) {
         result.pageUrls.firstOrNull(match)
     }
 
+    /**
+     * Scarica il bundle JS con OkHttp e gli PREPARA davanti l'hook: cosi'
+     * l'hook gira come prima istruzione del bundle, prima che la web app
+     * definisca le sue chiamate fetch/XHR. Se qualcosa va storto restituisce
+     * null e il WebView carica il bundle originale.
+     */
+    private fun injectHookIntoBundle(request: WebResourceRequest): WebResourceResponse? {
+        return runCatching {
+            val rb = okhttp3.Request.Builder().url(request.url.toString())
+            for ((k, v) in request.requestHeaders) {
+                val lk = k.lowercase()
+                if (lk == "accept-encoding" || lk == "host" || lk == "connection" ||
+                    lk == "content-length" || lk == "cookie"
+                ) continue
+                rb.header(k, v)
+            }
+            StealthHttpClient.client().newCall(rb.build()).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank() || body.length > 6_000_000) return null
+                val ins = ByteArrayInputStream((HOOK_JS + "\n;" + body).toByteArray(Charsets.UTF_8))
+                val wrr = WebResourceResponse("application/javascript", "utf-8", ins)
+                val headers = mutableMapOf<String, String>()
+                for (name in listOf(
+                    "Access-Control-Allow-Origin", "Access-Control-Allow-Credentials",
+                    "Cache-Control", "ETag", "Vary", "Timing-Allow-Origin"
+                )) {
+                    response.header(name)?.let { headers[name] = it }
+                }
+                wrr.responseHeaders = headers
+                return wrr
+            }
+        }.getOrNull()
+    }
+
     /** Sniffer: esegue una GET /api/graphql con OkHttp e cattura i media nel body. */
-    private fun sniffApiBody(url: String) {
+    private fun sniffApiBody(url: String, apiMedia: MutableList<MediaItem>, wantCode: String?) {
         Thread {
             runCatching {
                 val request = okhttp3.Request.Builder()
@@ -280,19 +426,98 @@ class WebViewExtractor(private val context: Context) {
                     val body = response.body?.string().orEmpty()
                     AppLogger.log(
                         "WEBVIEW",
-                        "Sniffer /api/graphql: HTTP ${response.code}, ${body.length} byte, media prima=${apiCapturedMedia.size}"
+                        "Sniffer /api/graphql GET: HTTP ${response.code}, ${body.length} byte"
                     )
-                    extractMediaFromText(body).forEach { apiCapturedMedia.add(it) }
-                    AppLogger.log(
-                        "WEBVIEW",
-                        "Sniffer: dopo estrazione media=${apiCapturedMedia.size}"
-                    )
+                    extractMediaFromText(body).forEach { apiMedia.add(it) }
+                    walkCapturedText(body, wantCode).forEach { apiMedia.add(it) }
                 }
             }
         }.start()
     }
 
-    /** Estrae URL media (video e foto) da un testo JSON/HTML qualsiasi. */
+    /**
+     * Estrae i media da una risposta API catturata dall'hook (o sniffata):
+     * attraversa RICORSIVAMENTE il JSON cercando gli oggetti con
+     * video_versions / image_versions2 (caroselli inclusi). Se wantCode e'
+     * impostato (il codice del post nell'URL), i media del post GIUSTO hanno
+     * la priorita' su quelli di risposte/quote di altri post.
+     */
+    private fun walkCapturedText(text: String, wantCode: String?): List<MediaItem> {
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        val priority = mutableListOf<MediaItem>()
+        val all = mutableListOf<MediaItem>()
+        walkJsonNode(json, priority, all, wantCode, 0)
+        val chosen = if (wantCode != null && priority.isNotEmpty()) priority else all
+        return chosen.distinctBy { it.url }
+    }
+
+    private fun walkJsonNode(
+        node: Any?,
+        priority: MutableList<MediaItem>,
+        all: MutableList<MediaItem>,
+        wantCode: String?,
+        depth: Int
+    ) {
+        if (depth > 24) return
+        when (node) {
+            is JSONObject -> {
+                if (node.has("video_versions") || node.has("image_versions2")) {
+                    val items = mutableListOf<MediaItem>()
+                    addNodeMedia(items, node)
+                    all.addAll(items)
+                    if (wantCode != null && node.optString("code") == wantCode) {
+                        priority.addAll(items)
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    walkJsonNode(node.opt(keys.next()), priority, all, wantCode, depth + 1)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    walkJsonNode(node.opt(i), priority, all, wantCode, depth + 1)
+                }
+            }
+        }
+    }
+
+    /** Dal nodo media: il video a larghezza massima, altrimenti la foto migliore (>=200px). */
+    private fun addNodeMedia(out: MutableList<MediaItem>, node: JSONObject) {
+        val videos = node.optJSONArray("video_versions")
+        var bestWidth = -1
+        var bestUrl: String? = null
+        for (i in 0 until (videos?.length() ?: 0)) {
+            val v = videos!!.optJSONObject(i) ?: continue
+            val w = v.optInt("width", 0)
+            val u = v.optString("url")
+            if (u.startsWith("http") && w > bestWidth) {
+                bestWidth = w
+                bestUrl = u
+            }
+        }
+        if (bestUrl != null) {
+            out.add(MediaItem(bestUrl, MediaKind.VIDEO))
+            return
+        }
+        val candidates = node.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return
+        var bestImgWidth = -1
+        var bestImgUrl: String? = null
+        for (i in 0 until candidates.length()) {
+            val c = candidates.optJSONObject(i) ?: continue
+            val w = c.optInt("width", 0)
+            val u = c.optString("url")
+            if (u.startsWith("http") && w > bestImgWidth) {
+                bestImgWidth = w
+                bestImgUrl = u
+            }
+        }
+        if (bestImgUrl != null && bestImgWidth >= 200) {
+            out.add(MediaItem(bestImgUrl, MediaKind.PHOTO))
+        }
+    }
+
+    /** Estrae URL media (video e foto) da un testo JSON/HTML qualsiasi (regex, ultima spiaggia). */
     private fun extractMediaFromText(text: String): List<MediaItem> {
         val media = mutableListOf<MediaItem>()
         Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(text).forEach {
@@ -312,7 +537,8 @@ class WebViewExtractor(private val context: Context) {
     private fun diag(result: CaptureResult?): String {
         if (result == null) return "WebView: pagina non caricata (timeout o errore)"
         return "WebView: urlFinale=${result.finalUrl.ifBlank { "-" }}, titolo=${result.title ?: "-"}, " +
-            "html=${result.html.length} caratteri, richiesteMedia=${result.mediaUrls.size}"
+            "html=${result.html.length} caratteri, richiesteMedia=${result.mediaUrls.size}, " +
+            "mediaAPI=${result.apiMedia.size}"
     }
 
     private fun isMediaUrl(url: String): Boolean {
@@ -322,7 +548,7 @@ class WebViewExtractor(private val context: Context) {
             lower.contains("static.xx") || lower.contains("s150x150") || lower.contains("s320x320")
         ) return false
         val goodHost = lower.contains("scontent") || lower.contains("cdninstagr.am") ||
-            lower.contains("video.cdninstagram") || lower.contains("tiktokcdn") ||
+            lower.contains("cdninstagram") || lower.contains("tiktokcdn") ||
             lower.contains("tiktokv") || lower.contains("byteoversea") || lower.contains("muscdn")
         if (!goodHost) return false
         // I media Instagram a volte non hanno estensione: i media veri vivono
@@ -331,7 +557,7 @@ class WebViewExtractor(private val context: Context) {
         return lower.contains(".mp4") || lower.contains(".jpg") || lower.contains(".webp")
     }
 
-    /** Foto plausibili dall'HTML: solo candidate con larghezza >= 400 (no icone/loghi). */
+    /** Foto plausibili dall'HTML: solo candidate con larghezza >= 200 (no icone/loghi). */
     private fun htmlPhotoUrls(html: String): List<String> {
         val urls = mutableListOf<Pair<Int, String>>()
         Regex(""""display_url":"([^"]+)"""").findAll(html).forEach {
@@ -408,24 +634,26 @@ class WebViewExtractor(private val context: Context) {
         return distinct
     }
 
-    /** Estrae un contenuto Instagram (post, reel, carosello) dalla pagina reale. */
+    /** Estrae un contenuto Instagram (post, reel, carosello, storia) dalla pagina reale. */
     suspend fun extractInstagram(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         AppLogger.log("IG", "WebView: tentativo estrazione da $url")
-        apiCapturedMedia.clear()
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
 
-        var result = loadAndCapture(url, 30)
-        // Per primo: i media catturati dallo sniffer delle risposte API
-        if (apiCapturedMedia.isNotEmpty()) {
-            val apiMedia = apiCapturedMedia.distinctBy { it.url }
+        var result = loadAndCapture(url, 30, requireMedia = true, wantCode = shortcode)
+        // Per primo: i media catturati dall'hook nelle risposte API della pagina
+        if (result.apiMedia.isNotEmpty()) {
+            val apiMedia = result.apiMedia.distinctBy { it.url }
             AppLogger.log("IG", "Media catturati dalle API GraphQL: ${apiMedia.size}")
+            val raw = result.apiRaw.joinToString("").take(500000) + result.html
+            val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+            val author = Regex(""""username":"([^"]+)"""")
+                .find(raw)?.groupValues?.get(1).orEmpty()
             val hasVideo = apiMedia.any { it.kind == MediaKind.VIDEO }
             return@withContext ExtractedContent(
                 apiMedia,
-                Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                    .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty(),
-                Regex(""""username":"([^"]+)"""")
-                    .find(result.html)?.groupValues?.get(1).orEmpty(),
+                caption,
+                author,
                 "",
                 0,
                 when {
@@ -530,19 +758,25 @@ class WebViewExtractor(private val context: Context) {
     /** Estrae un post Threads (testo, foto e video) dalla pagina reale. */
     suspend fun extractThreads(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         AppLogger.log("THREADS", "WebView: tentativo estrazione da $url")
-        apiCapturedMedia.clear()
-        val result = loadAndCapture(url, 30)
-        // Per primo: i media catturati dallo sniffer delle risposte API
-        if (apiCapturedMedia.isNotEmpty()) {
-            val apiMedia = apiCapturedMedia.distinctBy { it.url }
+        val postCode = Regex("""/post/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
+        val result = loadAndCapture(url, 30, requireMedia = true, wantCode = postCode)
+        // Per primo: i media catturati dall'hook nelle risposte API della pagina
+        if (result.apiMedia.isNotEmpty()) {
+            val apiMedia = result.apiMedia.distinctBy { it.url }
             AppLogger.log("THREADS", "Media catturati dalle API GraphQL: ${apiMedia.size}")
+            val raw = result.apiRaw.joinToString("").take(500000) + result.html
+            val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                    .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                ?: ""
+            val author = Regex(""""username":"([^"]+)"""")
+                .find(raw)?.groupValues?.get(1).orEmpty()
             val hasVideo = apiMedia.any { it.kind == MediaKind.VIDEO }
             return@withContext ExtractedContent(
                 apiMedia,
-                Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
-                    .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty(),
-                Regex(""""username":"([^"]+)"""")
-                    .find(result.html)?.groupValues?.get(1).orEmpty(),
+                caption,
+                author,
                 "",
                 0,
                 when {
