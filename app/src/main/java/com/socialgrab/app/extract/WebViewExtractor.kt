@@ -138,8 +138,10 @@ class WebViewExtractor(private val context: Context) {
                 AppLogger.log("WEBVIEW", "Instagram/Threads sta mostrando il muro anonimo (titolo='$title')")
             }
             val mediaFound = captured.isNotEmpty() || apiMedia.isNotEmpty()
+            // FIX v1.1.13: con requireMedia aspetta la TERZA lettura prima di
+            // chiudere a vuoto: l'hook ha piu' tempo per catturare le API
             val htmlEnough = html.length > 20000 &&
-                (!requireMedia || finishCount.incrementAndGet() >= 2)
+                (!requireMedia || finishCount.incrementAndGet() >= 3)
             if (mediaFound || htmlEnough) {
                 if (done.compareAndSet(false, true)) {
                     resultRef.set(
@@ -517,6 +519,42 @@ class WebViewExtractor(private val context: Context) {
         }
     }
 
+    /**
+     * FIX v1.1.13: il JSON SSR di Threads (e Instagram) vive nei blob
+     * data-sjs con le virgolette HTML-escaped (&quot;video_versions&quot;):
+     * le regex con virgolette nude non matchavano NIENTE anche con la pagina
+     * caricata tutta (1.2MB). Questo riporta il testo a JSON scansionabile.
+     * NB: &amp; va sostituito per ULTIMO, come da regola HTML.
+     */
+    private fun htmlUnescaped(html: String): String {
+        if (!html.contains("&")) return html
+        return html
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
+
+    /**
+     * Media del post GIUSTO: nel JSON SSR della pagina ci sono anche i media
+     * dei post in risposta/di quote. Il nodo che contiene "code":"<codice>"
+     * ha i suoi media vicini (nello stesso oggetto): finestra di 8000
+     * caratteri attorno al code. Se il code non si trova, prende tutti i
+     * media trovati (comportamento di prima).
+     */
+    private fun mediaNearCode(text: String, code: String?): List<MediaItem> {
+        val all = extractMediaFromText(text)
+        if (code == null || all.isEmpty()) return all
+        val codeIdx = text.indexOf("\"code\":\"$code\"")
+        if (codeIdx < 0) return all
+        val from = maxOf(0, codeIdx - 8000)
+        val to = minOf(text.length, codeIdx + 8000)
+        val near = extractMediaFromText(text.substring(from, to))
+        return if (near.isNotEmpty()) near else all
+    }
+
     /** Estrae URL media (video e foto) da un testo JSON/HTML qualsiasi (regex, ultima spiaggia). */
     private fun extractMediaFromText(text: String): List<MediaItem> {
         val media = mutableListOf<MediaItem>()
@@ -530,6 +568,14 @@ class WebViewExtractor(private val context: Context) {
                     media.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
                 }
             }
+        // Fallback: se l'ordine width/height/url cambia nel JSON SSR, la regex
+        // sopra non matcha: prendi la prima candidate di ogni image_versions2
+        if (media.none { it.kind == MediaKind.PHOTO }) {
+            Regex(""""image_versions2":\{"candidates":\[\{[^}]*?"url":"([^"]+)"""")
+                .findAll(text).forEach {
+                    media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+                }
+        }
         return media.distinctBy { it.url }
     }
 
@@ -644,7 +690,7 @@ class WebViewExtractor(private val context: Context) {
         if (result.apiMedia.isNotEmpty()) {
             val apiMedia = result.apiMedia.distinctBy { it.url }
             AppLogger.log("IG", "Media catturati dalle API GraphQL: ${apiMedia.size}")
-            val raw = result.apiRaw.joinToString("").take(500000) + result.html
+            val raw = result.apiRaw.joinToString("").take(500000) + htmlUnescaped(result.html)
             val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
             val author = Regex(""""username":"([^"]+)"""")
@@ -690,9 +736,9 @@ class WebViewExtractor(private val context: Context) {
             }
             AppLogger.log("IG", "WebView DOM: ${domMedia.size} media estratti")
             val domCaption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+                .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
             val domAuthor = Regex(""""username":"([^"]+)"""")
-                .find(result.html)?.groupValues?.get(1).orEmpty()
+                .find(htmlUnescaped(result.html))?.groupValues?.get(1).orEmpty()
             return@withContext ExtractedContent(
                 domMedia,
                 domCaption,
@@ -709,7 +755,9 @@ class WebViewExtractor(private val context: Context) {
 
     private fun parseInstagramCapture(url: String, capture: CaptureResult, isEmbed: Boolean): ExtractedContent? {
         val media = mutableListOf<MediaItem>()
-        val html = capture.html
+        // FIX v1.1.13: anche i post Instagram nascondono il JSON nei blob
+        // data-sjs con le virgolette HTML-escaped
+        val html = htmlUnescaped(capture.html)
 
         Regex(""""video_url":"([^"]+)"""").findAll(html).forEach {
             media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
@@ -764,7 +812,7 @@ class WebViewExtractor(private val context: Context) {
         if (result.apiMedia.isNotEmpty()) {
             val apiMedia = result.apiMedia.distinctBy { it.url }
             AppLogger.log("THREADS", "Media catturati dalle API GraphQL: ${apiMedia.size}")
-            val raw = result.apiRaw.joinToString("").take(500000) + result.html
+            val raw = result.apiRaw.joinToString("").take(500000) + htmlUnescaped(result.html)
             val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
                 ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
@@ -789,14 +837,17 @@ class WebViewExtractor(private val context: Context) {
         }
         val media = mutableListOf<MediaItem>()
         val html = result.html
+        // FIX v1.1.13: il JSON SSR di Threads e' HTML-escaped nei blob data-sjs
+        // (&quot;video_versions&quot;): senza unescape le regex non trovavano
+        // nulla anche con la pagina caricata tutta
+        val htmlx = htmlUnescaped(html)
+        AppLogger.log("THREADS", "Scansione HTML: ${html.length} caratteri (${htmlx.length} dopo unescape)")
 
-        Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
-            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
-        }
+        media.addAll(mediaNearCode(htmlx, postCode))
         result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
             media.add(MediaItem(it, MediaKind.VIDEO))
         }
-        htmlPhotoUrls(html).forEach { media.add(MediaItem(it, MediaKind.PHOTO)) }
+        htmlPhotoUrls(htmlx).forEach { media.add(MediaItem(it, MediaKind.PHOTO)) }
         result.mediaUrls
             .filter { !it.lowercase().contains(".mp4") }
             .sortedByDescending { urlWidth(it) }
@@ -815,12 +866,12 @@ class WebViewExtractor(private val context: Context) {
                 }
                 AppLogger.log("THREADS", "WebView DOM: ${domMedia.size} media estratti")
                 val domCaption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
-                    .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
                     ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                        .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                        .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
                     ?: ""
                 val domAuthor = Regex(""""username":"([^"]+)"""")
-                    .find(result.html)?.groupValues?.get(1).orEmpty()
+                    .find(htmlUnescaped(result.html))?.groupValues?.get(1).orEmpty()
                 return@withContext ExtractedContent(
                     domMedia,
                     domCaption,
@@ -841,11 +892,11 @@ class WebViewExtractor(private val context: Context) {
         }
 
         val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
-            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
             ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
             ?: ""
-        val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+        val author = Regex(""""username":"([^"]+)"""").find(htmlx)?.groupValues?.get(1).orEmpty()
 
         AppLogger.log("THREADS", "WebView: estratti ${finalMedia.size} media")
         val hasVideo = finalMedia.any { it.kind == MediaKind.VIDEO }

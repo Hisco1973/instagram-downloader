@@ -70,10 +70,12 @@ class DownloadWorker(
             )
             val paths = mutableListOf<String>()
             content.media.forEachIndexed { index, item ->
-                val ext = MediaDownloader.extensionFor(item.url, null)
+                // FIX v1.1.13: passa anche il kind (VIDEO/PHOTO): gli URL dei CDN
+                // non hanno estensione e i video finivano salvati come .jpg
+                val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
                 val name = "${index + 1}.${ext}"
                 val dest = File(mediaDir, name)
-                AppLogger.log("WORKER", "Download media ${index + 1}/${content.media.size}: ${item.url.take(150)}")
+                AppLogger.log("WORKER", "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${item.url.take(150)}")
                 MediaDownloader.download(item.url, dest) { pct ->
                     showProgressNotification(
                         recordId.toInt(),

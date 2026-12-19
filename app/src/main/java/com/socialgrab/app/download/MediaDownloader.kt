@@ -1,5 +1,6 @@
 package com.socialgrab.app.download
 
+import com.socialgrab.app.extract.MediaKind
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,7 +59,14 @@ object MediaDownloader {
             destFile
         }
 
-    fun extensionFor(url: String, mimeType: String?): String {
+    fun extensionFor(url: String, mimeType: String?, kind: MediaKind? = null): String {
+        // FIX v1.1.13: gli URL dei CDN (TikTok in testa) non hanno estensione,
+        // e i video finivano salvati come 1.jpg. Per un VIDEO il tipo lo dice
+        // il kind: mp4 a meno che l'URL non dica esplicitamente webm.
+        if (kind == MediaKind.VIDEO) {
+            return Regex("""\.(mp4|webm)(?:\?|$)""").find(url)?.groupValues?.get(1)?.lowercase()
+                ?: "mp4"
+        }
         val fromMime = when (mimeType) {
             "image/jpeg" -> "jpg"
             "image/png" -> "png"
