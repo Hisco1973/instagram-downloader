@@ -42,25 +42,44 @@ class InstagramExtractor(
             ?: throw ExtractionException("Link Instagram non riconosciuto: manca il codice del post")
 
         // 1. Pagina del post: fornisce csrftoken, LSD e (a volte) i media incorporati
+        val steps = StringBuilder()
         val page = fetchPostPage(shortcode)
-        parsePolarisInHtml(page.html)?.let { return it }
+        val embedded = parsePolarisInHtml(page.html)
+        if (embedded != null) return embedded
+        steps.append("paginaPost: html=").append(page.html.length).append(" caratteri; ")
 
         // 2. GraphQL logged-out (metodo del client web ufficiale)
-        tryLoggedOutGraphql(shortcode, page)?.let { return it }
+        val gql = tryLoggedOutGraphql(shortcode, page)
+        if (gql != null) return gql
+        steps.append("graphql: nessun media; ")
 
         // 3. API media/info con header dell'app
         val mediaId = mediaIdFromShortcode(shortcode)
         if (mediaId != null) {
-            tryMediaInfo(mediaId)?.let { return it }
-            if (session.isLoggedIn()) tryMediaInfo(mediaId, withSession = true)?.let { return it }
+            val info = tryMediaInfo(mediaId)
+            if (info != null) return info
+            steps.append("mediaInfo: rifiutata; ")
+            if (session.isLoggedIn()) {
+                val infoLogged = tryMediaInfo(mediaId, withSession = true)
+                if (infoLogged != null) return infoLogged
+            }
         }
 
         // 4. Pagina embed (fallback storico)
-        tryEmbed(shortcode)?.let { return it }
-        if (session.isLoggedIn()) tryEmbed(shortcode, withSession = true)?.let { return it }
+        val embed = tryEmbed(shortcode)
+        if (embed != null) return embed
+        if (session.isLoggedIn()) {
+            val embedLogged = tryEmbed(shortcode, withSession = true)
+            if (embedLogged != null) return embedLogged
+        }
+        steps.append("embed: nessun media; ")
 
         // 5. Estrazione con WebView headless: browser reale, aggira i blocchi anti-bot
-        webViewExtractor.extractInstagram(url).let { return it }
+        try {
+            webViewExtractor.extractInstagram(url).let { return it }
+        } catch (e: ExtractionException) {
+            throw ExtractionException(e.message.toString() + " | " + steps)
+        }
 
         throw PrivateContentException(
             "Contenuto non raggiungibile: potrebbe essere privato, rimosso o temporaneamente bloccato. Riprova tra poco."

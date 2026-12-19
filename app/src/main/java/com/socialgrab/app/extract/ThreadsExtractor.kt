@@ -34,7 +34,13 @@ class ThreadsExtractor(private val context: android.content.Context) {
             }
             if (items.isEmpty()) {
                 // Fallback con WebView headless: browser reale, aggira i blocchi
-                return webViewExtractor.extractThreads(url)
+                return try {
+                    webViewExtractor.extractThreads(url)
+                } catch (e: ExtractionException) {
+                    throw ExtractionException(
+                        e.message + " | direct: html=" + html.length + " caratteri, nessun media nel JSON"
+                    )
+                }
             }
 
             val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")

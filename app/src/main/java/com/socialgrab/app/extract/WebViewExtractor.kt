@@ -34,7 +34,8 @@ class WebViewExtractor(private val context: Context) {
     private class CaptureResult(
         val mediaUrls: List<String>,
         val html: String,
-        val title: String?
+        val title: String?,
+        val finalUrl: String = ""
     )
 
     private val captured = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -46,6 +47,7 @@ class WebViewExtractor(private val context: Context) {
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<CaptureResult?>()
         val finishedOnce = AtomicBoolean(false)
+        val consentTries = java.util.concurrent.atomic.AtomicInteger(0)
         val webViewRef = AtomicReference<WebView?>()
 
         handler.post {
@@ -60,6 +62,11 @@ class WebViewExtractor(private val context: Context) {
                     cacheMode = WebSettings.LOAD_DEFAULT
                     userAgentString = StealthHttpClient.UA_CHROME_MOBILE
                 }
+                runCatching {
+                    val cookies = android.webkit.CookieManager.getInstance()
+                    cookies.setAcceptCookie(true)
+                    cookies.setAcceptThirdPartyCookies(webView, true)
+                }
                 webView.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
                         view: WebView,
@@ -71,6 +78,25 @@ class WebViewExtractor(private val context: Context) {
                     }
 
                     override fun onPageFinished(view: WebView, finishedUrl: String) {
+                        // Consenso cookie UE: Instagram/Threads rimandano alla pagina di
+                        // consenso quando non ci sono cookie; premi "Accetta tutti" e
+                        // attendi il caricamento della pagina vera.
+                        val lowerUrl = finishedUrl.lowercase()
+                        if ((lowerUrl.contains("consent") || lowerUrl.contains("privacy")) &&
+                            consentTries.incrementAndGet() <= 2
+                        ) {
+                            view.evaluateJavascript(
+                                "(function(){var bs=document.querySelectorAll('button,input[type=submit],a[role=button]');" +
+                                    "for(var i=0;i<bs.length;i++){var t=((bs[i].textContent||'')+' '+(bs[i].getAttribute('aria-label')||''));" +
+                                    "if(/accetta tutti|accept all|allow all|accetto|agree|va bene|ok/i.test(t)){" +
+                                    "bs[i].click();return '1'}}return '0'})()"
+                            ) { clicked ->
+                                if (clicked == "\"1\"") {
+                                    view.postDelayed({ latch.countDown() }, 12000)
+                                    return@evaluateJavascript
+                                }
+                            }
+                        }
                         if (!finishedOnce.compareAndSet(false, true)) return
                         view.postDelayed({
                             view.evaluateJavascript(
@@ -89,10 +115,12 @@ class WebViewExtractor(private val context: Context) {
                                 }
                                 val html = payload?.optString("html") ?: ""
                                 val title = payload?.optString("title") ?: ""
-                                resultRef.set(CaptureResult(captured.toList(), html, title))
+                                resultRef.set(
+                                    CaptureResult(captured.toList(), html, title, finishedUrl)
+                                )
                                 latch.countDown()
                             }
-                        }, 5000)
+                        }, 6000)
                     }
                 }
                 webView.loadUrl(url)
@@ -116,6 +144,13 @@ class WebViewExtractor(private val context: Context) {
         return resultRef.get() ?: CaptureResult(captured.toList(), "", null)
     }
 
+    /** Descrizione diagnostica del risultato WebView, inclusa negli errori. */
+    private fun diag(result: CaptureResult?): String {
+        if (result == null) return "WebView: pagina non caricata (timeout o errore)"
+        return "WebView: urlFinale=${result.finalUrl.ifBlank { "-" }}, titolo=${result.title ?: "-"}, " +
+            "html=${result.html.length} caratteri, richiesteMedia=${result.mediaUrls.size}"
+    }
+
     private fun isMediaUrl(url: String): Boolean {
         val lower = url.lowercase()
         val goodHost = lower.contains("cdninstagram.com") || lower.contains("cdninstagr.am") ||
@@ -131,7 +166,7 @@ class WebViewExtractor(private val context: Context) {
         captured.clear()
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
 
-        var result = loadAndCapture(url, 25)
+        var result = loadAndCapture(url, 30)
         if (result != null) {
             parseInstagramCapture(url, result, isEmbed = false)?.let { return@withContext it }
         }
@@ -143,7 +178,7 @@ class WebViewExtractor(private val context: Context) {
                 parseInstagramCapture(url, result, isEmbed = true)?.let { return@withContext it }
             }
         }
-        throw ExtractionException("Nessun media trovato nella pagina di Instagram")
+        throw ExtractionException("Nessun media trovato nella pagina di Instagram [${diag(result)}]")
     }
 
     private fun parseInstagramCapture(url: String, capture: CaptureResult, isEmbed: Boolean): ExtractedContent? {
@@ -208,7 +243,7 @@ class WebViewExtractor(private val context: Context) {
     /** Estrae un post Threads (testo, foto e video) dalla pagina reale. */
     suspend fun extractThreads(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         captured.clear()
-        val result = loadAndCapture(url, 25)
+        val result = loadAndCapture(url, 30)
             ?: throw ExtractionException("Impossibile caricare la pagina Threads")
         val media = mutableListOf<MediaItem>()
         val html = result.html
@@ -230,7 +265,7 @@ class WebViewExtractor(private val context: Context) {
 
         val distinct = media.distinctBy { it.url }
         if (distinct.isEmpty()) {
-            throw ExtractionException("Nessun media trovato nella pagina Threads")
+            throw ExtractionException("Nessun media trovato nella pagina Threads [${diag(result)}]")
         }
         val videos = distinct.filter { it.kind == MediaKind.VIDEO }
         val photos = distinct.filter { it.kind == MediaKind.PHOTO }
@@ -260,7 +295,7 @@ class WebViewExtractor(private val context: Context) {
     /** Estrae un video TikTok dalla pagina reale (fallback). */
     suspend fun extractTikTok(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         captured.clear()
-        val result = loadAndCapture(url, 25) ?: throw ExtractionException("Impossibile caricare la pagina TikTok")
+        val result = loadAndCapture(url, 30) ?: throw ExtractionException("Impossibile caricare la pagina TikTok")
         val media = mutableListOf<MediaItem>()
         val html = result.html
         Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""").findAll(html).forEach {
@@ -271,7 +306,7 @@ class WebViewExtractor(private val context: Context) {
             media.add(MediaItem("https://www.tiktok.com" + JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
         }
         val distinct = media.distinctBy { it.url }
-        if (distinct.isEmpty()) throw ExtractionException("Nessun video trovato nella pagina TikTok")
+        if (distinct.isEmpty()) throw ExtractionException("Nessun video trovato nella pagina TikTok [${diag(result)}]")
         val caption = Regex(""""desc":"((?:[^"\\]|\\.)*)"""")
             .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
         val author = Regex(""""uniqueId":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
