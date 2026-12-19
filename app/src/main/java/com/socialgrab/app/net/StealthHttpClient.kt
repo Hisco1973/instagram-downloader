@@ -41,7 +41,7 @@ object StealthHttpClient {
 
         override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
             synchronized(cookieStore) {
-                return cookieStore[url.host].orEmpty().filter { !it.hasExpired() }
+                return cookieStore[url.host].orEmpty().filter { it.expiresAt == 0L || it.expiresAt > System.currentTimeMillis() }
             }
         }
     }
