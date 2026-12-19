@@ -204,6 +204,9 @@ class WebViewExtractor(private val context: Context) {
             lower.contains("video.cdninstagram") || lower.contains("tiktokcdn") ||
             lower.contains("tiktokv") || lower.contains("byteoversea") || lower.contains("muscdn")
         if (!goodHost) return false
+        // I media Instagram a volte non hanno estensione: i media veri vivono
+        // sotto /v/t..., quindi accettali anche senza estensione
+        if (lower.contains("/v/t")) return true
         return lower.contains(".mp4") || lower.contains(".jpg") || lower.contains(".webp")
     }
 

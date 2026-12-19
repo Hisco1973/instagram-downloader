@@ -45,10 +45,26 @@ class InstagramExtractor(
         val steps = StringBuilder()
         com.socialgrab.app.core.AppLogger.log("IG", "Estrazione shortcode=$shortcode url=$url")
         val page = fetchPostPage(shortcode)
-        com.socialgrab.app.core.AppLogger.log("IG", "Pagina post: ${page.html.length} caratteri, csrf=${page.csrf != null}, lsd=${page.lsd != null}")
+        com.socialgrab.app.core.AppLogger.log("IG", "Metodo paginaPost: ${page.html.length} byte ricevuti, parse in corso")
         val embedded = parsePolarisInHtml(page.html)
-        if (embedded != null) return embedded
-        steps.append("paginaPost: html=").append(page.html.length).append(" caratteri; ")
+        if (embedded != null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/Polaris: OK, ${embedded.media.size} media")
+            return embedded
+        }
+        com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: marker Polaris assente, provo blob JSON")
+        val sjs = parseSjsBlobs(page.html)
+        if (sjs != null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/blobJSON: OK, ${sjs.media.size} media")
+            return sjs
+        }
+        com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: blob senza media, provo regex globale")
+        val global = parseGlobalRegex(page.html)
+        if (global != null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/regexGlobale: OK, ${global.media.size} media")
+            return global
+        }
+        com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: nessun media trovato in nessun parse")
+        steps.append("paginaPost: html=").append(page.html.length).append(" caratteri, nessun media; ")
 
         // 2. GraphQL logged-out (metodo del client web ufficiale)
         val gql = tryLoggedOutGraphql(shortcode, page)
@@ -99,6 +115,7 @@ class InstagramExtractor(
             .build()
         StealthHttpClient.client().newCall(request).execute().use { response ->
             val html = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log("IG", "GET pagina post -> HTTP ${response.code}, ${html.length} byte")
             val csrf = Regex("csrftoken=([A-Za-z0-9_-]+)").findAll(html)
                 .firstOrNull()?.groupValues?.get(1)
                 ?: response.headers("Set-Cookie")
@@ -197,6 +214,110 @@ class InstagramExtractor(
         }
     }
 
+    /** Contenitore per i metadata raccolti durante lo scan ricorsivo. */
+    private class MetaInfo {
+        var caption = ""
+        var author = ""
+        var likes = 0L
+        var takenAt = 0L
+    }
+
+    /**
+     * Scan robusto dei blob <script type="application/json"> della pagina:
+     * attraversa RICORSIVAMENTE ogni albero JSON cercando qualsiasi oggetto
+     * che contenga image_versions2 o video_versions, a prescindere dal
+     * percorso esatto in cui Instagram lo nasconde oggi.
+     */
+    private fun parseSjsBlobs(html: String): ExtractedContent? {
+        val blobs = Regex("""<script[^>]*type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html).map { it.groupValues[1] }.toList()
+        com.socialgrab.app.core.AppLogger.log("IG", "Blob JSON nella pagina: ${blobs.size}")
+        val media = mutableListOf<MediaItem>()
+        val meta = MetaInfo()
+        for (blob in blobs) {
+            val json = runCatching { JSONObject(blob) }.getOrNull() ?: continue
+            walkForMedia(json, media, meta, 0)
+        }
+        if (media.isEmpty()) return null
+        val distinct = media.distinctBy { it.url }
+        com.socialgrab.app.core.AppLogger.log("IG", "Blob JSON: trovati ${distinct.size} media unici")
+        val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            distinct.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            else -> ContentType.PHOTO
+        }
+        val postedAt = if (meta.takenAt > 0) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
+            .format(Date(meta.takenAt * 1000)) else ""
+        return ExtractedContent(distinct, meta.caption, meta.author, postedAt, meta.likes, type)
+    }
+
+    private fun walkForMedia(node: Any?, out: MutableList<MediaItem>, meta: MetaInfo, depth: Int) {
+        if (depth > 24) return
+        when (node) {
+            is JSONObject -> {
+                val hasMedia = node.has("image_versions2") || node.has("video_versions")
+                if (hasMedia) {
+                    addApiMedia(out, node)
+                    if (meta.caption.isBlank()) {
+                        node.optJSONObject("caption")?.optString("text")?.let {
+                            if (it.isNotBlank()) meta.caption = it
+                        }
+                    }
+                    if (meta.author.isBlank()) {
+                        node.optJSONObject("user")?.optString("username")?.let {
+                            if (it.isNotBlank()) meta.author = it
+                        }
+                    }
+                    if (meta.likes == 0L) node.optLong("like_count").let { if (it > 0) meta.likes = it }
+                    if (meta.takenAt == 0L) node.optLong("taken_at").let { if (it > 0) meta.takenAt = it }
+                }
+                for (key in node.keys()) {
+                    walkForMedia(node.opt(key), out, meta, depth + 1)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    walkForMedia(node.opt(i), out, meta, depth + 1)
+                }
+            }
+        }
+    }
+
+    /** Ultima spiaggia: regex globali sull'HTML totale della pagina. */
+    private fun parseGlobalRegex(html: String): ExtractedContent? {
+        val media = mutableListOf<MediaItem>()
+        Regex(""""video_url":"([^"]+)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        Regex(""""display_url":"([^"]+)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+        }
+        Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""")
+            .findAll(html).forEach {
+                val width = it.groupValues[1].toIntOrNull() ?: 0
+                if (width >= 200) {
+                    media.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
+                }
+            }
+        if (media.isEmpty()) return null
+        val distinct = media.distinctBy { it.url }
+        com.socialgrab.app.core.AppLogger.log("IG", "Regex globale: trovati ${distinct.size} media unici")
+        val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            distinct.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            else -> ContentType.PHOTO
+        }
+        val caption = Regex(""""edge_media_to_caption":\{"edges":\[\{"node":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+        val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+        return ExtractedContent(distinct, caption, author, "", 0, type)
+    }
+
     /**
      * Lo shortcode di Instagram e' il media id codificato in base64
      * (alfabeto URL-safe). Decodificandolo si puo' interrogare l'API dei media.
@@ -233,6 +354,7 @@ class InstagramExtractor(
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
         apiHeaders.forEach { (k, v) -> request.header(k, v) }
         client.newCall(request.build()).execute().use { response ->
+            com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo GET $baseUrl -> HTTP ${response.code}")
             if (!response.isSuccessful) return null
             val body = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
@@ -320,6 +442,7 @@ class InstagramExtractor(
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
         client.newCall(request).execute().use { response ->
+            com.socialgrab.app.core.AppLogger.log("IG", "embed: HTTP ${response.code}")
             if (!response.isSuccessful) return null
             val html = response.body?.string().orEmpty()
             if (html.contains("Page Not Found")) return null
@@ -349,6 +472,73 @@ class InstagramExtractor(
         }
     }
 
+    /**
+     * Storie con sessione attiva: pagina della storia per ricavare il pk
+     * dell'utente, poi /api/v1/feed/reels_media/?reel_ids={pk} (il metodo
+     * provato). Ogni item ha video_versions o image_versions2.
+     */
+    private fun extractStoryViaReelsMedia(url: String): ExtractedContent? {
+        com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: risolvo pk da $url")
+        val pageRequest = Request.Builder()
+            .url(url)
+            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("Accept", "text/html,*/*;q=0.8")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .build()
+        var pk: String? = null
+        session.client.newCall(pageRequest).execute().use { response ->
+            val html = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "Storia reels_media: pagina HTTP ${response.code}, ${html.length} byte"
+            )
+            pk = Regex(""""user":\{[^{]*?"pk":(\d+)""").find(html)?.groupValues?.get(1)
+                ?: Regex(""""pk":(\d{8,})""").find(html)?.groupValues?.get(1)
+        }
+        if (pk == null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: pk non trovato nella pagina")
+            return null
+        }
+        com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: pk=$pk, chiamo l'API")
+
+        val apiRequest = Request.Builder()
+            .url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$pk")
+            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+        apiHeaders.forEach { (k, v) -> apiRequest.header(k, v) }
+        session.client.newCall(apiRequest.build()).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "Storia reels_media: API HTTP ${response.code}, ${body.length} byte"
+            )
+            if (!response.isSuccessful) return null
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            val reels = json.optJSONObject("reels") ?: return null
+            val reelKey = reels.keys().nextOrNull() ?: return null
+            val items = reels.optJSONObject(reelKey)?.optJSONArray("items") ?: return null
+            val media = mutableListOf<MediaItem>()
+            var caption = ""
+            var author = ""
+            var takenAt = 0L
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                if (author.isBlank()) {
+                    author = item.optJSONObject("user")?.optString("username").orEmpty()
+                }
+                if (takenAt == 0L) takenAt = item.optLong("taken_at")
+                if (caption.isBlank()) {
+                    caption = item.optJSONObject("caption")?.optString("text").orEmpty()
+                }
+                addApiMedia(media, item)
+            }
+            if (media.isEmpty()) return null
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: ${media.size} item trovati")
+            val postedAt = if (takenAt > 0) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
+                .format(Date(takenAt * 1000)) else ""
+            return ExtractedContent(media.distinctBy { it.url }, caption, author, postedAt, 0, ContentType.STORY)
+        }
+    }
+
     private suspend fun extractStory(url: String): ExtractedContent {
         // Le storie pubbliche si provano prima senza login (WebView, come il browser)
         if (!session.isLoggedIn()) {
@@ -363,6 +553,13 @@ class InstagramExtractor(
                 )
             }
         }
+        // Metodo provato con sessione: reels_media (storie scadono in ~1h, download immediato)
+        try {
+            extractStoryViaReelsMedia(url)?.let { return it }
+        } catch (e: ExtractionException) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media non riuscita: ${e.message}")
+        }
+        // Fallback: regex sull'HTML della pagina della storia
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)

@@ -16,12 +16,21 @@ object MediaDownloader {
     suspend fun download(url: String, destFile: File, onProgress: (Int) -> Unit = {}): File =
         withContext(Dispatchers.IO) {
             destFile.parentFile?.mkdirs()
-            val request = Request.Builder()
+            val builder = Request.Builder()
                 .url(url)
                 .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.UA_CHROME_MOBILE)
                 .header("Accept", "*/*")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-                .build()
+            // Il CDN video di TikTok risponde 403 senza il Referer giusto
+            if (url.contains("tiktokcdn") || url.contains("tiktokv") ||
+                url.contains("byteoversea") || url.contains("muscdn")
+            ) {
+                builder.header("Referer", "https://www.tiktok.com/")
+            }
+            val request = builder.build()
+            com.socialgrab.app.core.AppLogger.log(
+                "DOWNLOAD", "GET ${url.take(120)} (referer=${request.header("Referer") != null})"
+            )
             StealthHttpClient.client().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Errore download: codice ${response.code}")
                 val body = response.body ?: throw IOException("Risposta vuota dal server")
