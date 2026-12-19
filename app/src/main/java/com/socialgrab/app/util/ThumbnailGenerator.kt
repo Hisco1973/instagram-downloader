@@ -26,8 +26,8 @@ object ThumbnailGenerator {
      */
     fun generate(source: File, dest: File, isVideo: Boolean): Boolean {
         return try {
-            val bitmap = if (isVideo) frameFromVideo(source) else decodeScaled(source)
-                ?: return false
+            val decoded = if (isVideo) frameFromVideo(source) else decodeScaled(source)
+            val bitmap = decoded ?: return false
             val maxSide = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
             val scale = MAX_SIDE.toFloat() / maxSide
             val scaled = if (scale < 1f) {

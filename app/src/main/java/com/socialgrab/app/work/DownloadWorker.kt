@@ -121,15 +121,17 @@ class DownloadWorker(
             // FIX v1.1.16: miniatura leggera della cover per la card in
             // cronologia (anche per i post foto, che prima mostravano
             // l'originale da 1+ MB in un box da 56dp)
-            runCatching {
-                val coverSrc = File(thumbnail)
-                if (coverSrc.exists() && coverSrc.length() > 0) {
-                    val coverThumb = File(
-                        File(File(app.filesDir, "thumbs"), recordId.toString()),
-                        "cover.jpg"
-                    )
-                    if (com.socialgrab.app.util.ThumbnailGenerator.generate(coverSrc, coverThumb, false)) {
-                        AppLogger.log("WORKER", "Miniatura cover generata (${coverThumb.length()} byte)")
+            thumbnail?.let { coverPath ->
+                runCatching {
+                    val coverSrc = File(coverPath)
+                    if (coverSrc.exists() && coverSrc.length() > 0) {
+                        val coverThumb = File(
+                            File(File(app.filesDir, "thumbs"), recordId.toString()),
+                            "cover.jpg"
+                        )
+                        if (com.socialgrab.app.util.ThumbnailGenerator.generate(coverSrc, coverThumb, false)) {
+                            AppLogger.log("WORKER", "Miniatura cover generata (${coverThumb.length()} byte)")
+                        }
                     }
                 }
             }
