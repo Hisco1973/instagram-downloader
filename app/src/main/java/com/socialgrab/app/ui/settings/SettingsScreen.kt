@@ -65,6 +65,20 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
     }
     LaunchedEffect(themeMode) { onThemeChanged(themeMode) }
 
+    if (showLogin) {
+        InstagramLoginScreen(
+            session = com.socialgrab.app.net.InstagramSession.get(
+                com.socialgrab.app.SocialGrabApp.get()
+            ),
+            onSuccess = {
+                viewModel.onWebLoginSuccess()
+                showLogin = false
+            },
+            onBack = { showLogin = false }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) }
@@ -204,19 +218,7 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
         }
     }
 
-    if (showLogin) {
-        InstagramLoginScreen(
-            session = com.socialgrab.app.net.InstagramSession.get(
-                com.socialgrab.app.SocialGrabApp.get()
-            ),
-            onSuccess = {
-                viewModel.onWebLoginSuccess()
-                showLogin = false
-            },
-            onBack = { showLogin = false }
-        )
-        return
-    }
+
 
     if (showClearDialog) {
         AlertDialog(

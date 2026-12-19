@@ -23,9 +23,24 @@ object StealthHttpClient {
 
     private val random = SecureRandom()
 
+    /**
+     * Cookie jar condiviso in memoria: la pagina TikTok scaricata lascia i
+     * suoi cookie (tt_webid_v2, ecc.) e il download del video li RIUSA,
+     * altrimenti il CDN risponde 403.
+     */
+    private val sharedCookieJar = okhttp3.CookieJar { url, cookies ->
+        synchronized(cookieStore) {
+            val host = url.host
+            val existing = cookieStore[host].orEmpty()
+            cookieStore[host] = existing.filter { old -> cookies.none { it.name == old.name } } + cookies
+        }
+    }
+    private val cookieStore = HashMap<String, List<okhttp3.Cookie>>()
+
     private val baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .cookieJar(sharedCookieJar)
         .addInterceptor(stealthInterceptor())
         .build()
 
