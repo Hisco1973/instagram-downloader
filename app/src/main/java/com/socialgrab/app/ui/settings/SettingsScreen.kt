@@ -36,6 +36,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.socialgrab.app.BuildConfig
+import com.socialgrab.app.SocialGrabApp
+import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.update.UpdateBus
 import com.socialgrab.app.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +139,34 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            SettingsCard("Log diagnostico") {
+                Text(
+                    "Ogni operazione dell'app (richieste, risposte dei server, media trovati, errori) viene registrata in un log progressivo. Esportalo in un file .txt nella cartella Download e invialo per diagnosticare i problemi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val scope2 = rememberCoroutineScope()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        scope2.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                AppLogger.exportToDownloads(SocialGrabApp.get())
+                            }
+                            snackbar.showSnackbar(
+                                if (ok) "Log esportato in Download/socialgrab_log.txt"
+                                else "Log vuoto o esportazione non riuscita"
+                            )
+                        }
+                    }) { Text("Esporta log (.txt)") }
+                    TextButton(onClick = {
+                        scope2.launch {
+                            withContext(Dispatchers.IO) { AppLogger.clear(SocialGrabApp.get()) }
+                            snackbar.showSnackbar("Log svuotato")
+                        }
+                    }) { Text("Svuota log") }
+                }
             }
 
             SettingsCard("Aggiornamenti") {

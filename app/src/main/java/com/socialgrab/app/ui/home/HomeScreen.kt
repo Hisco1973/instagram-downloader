@@ -68,6 +68,8 @@ import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.ui.components.ContentCardActions
 import com.socialgrab.app.ui.components.EmptyState
+import com.socialgrab.app.ui.components.MediaThumbnails
+import com.socialgrab.app.util.MediaViewer
 import com.socialgrab.app.ui.components.GradientButton
 import com.socialgrab.app.ui.components.PlatformLabel
 import com.socialgrab.app.ui.components.StatusBadge
@@ -165,7 +167,25 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 )
                 LinkValidationLabel(link)
                 Spacer(Modifier.height(8.dp))
-                GradientButton("Scarica", onClick = viewModel::startDownload, enabled = link.isNotBlank())
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GradientButton(
+                        "Scarica",
+                        onClick = viewModel::startDownload,
+                        modifier = Modifier.weight(1f),
+                        enabled = link.isNotBlank()
+                    )
+                    IconButton(onClick = { viewModel.clearLog(context) }) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "Svuota log diagnostico",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             if (selectionMode) {
@@ -242,7 +262,9 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onSaveDownloads = { viewModel.save(content, PendingSave.DOWNLOADS) },
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
-                        onRetryExternal = { viewModel.askExternal(content) }
+                        onRetryExternal = { viewModel.askExternal(content) },
+                        onOpenFile = { path -> MediaViewer.open(context, File(path)) },
+                        onSaveSingle = { path -> viewModel.saveSingleFile(content, path) }
                     )
                 }
             }
@@ -372,7 +394,9 @@ private fun RecentCard(
     onSaveDownloads: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onRetryExternal: () -> Unit
+    onRetryExternal: () -> Unit,
+    onOpenFile: (String) -> Unit,
+    onSaveSingle: (String) -> Unit
 ) {
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
@@ -385,33 +409,49 @@ private fun RecentCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                val thumb = content.thumbnailPath
-                if (thumb != null && File(thumb).exists()) {
-                    AsyncImage(
-                        model = File(thumb),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (content.status == ContentStatus.EXTRACTING || content.status == ContentStatus.DOWNLOADING ||
-                    content.status == ContentStatus.QUEUED
-                ) {
-                    CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.primary)
-                } else {
-                    TypeIcon(content.contentType)
-                }
+            val hasFiles = content.localPaths.any { File(it).exists() && !it.endsWith("metadata.txt") }
+            if (hasFiles) {
+                MediaThumbnails(
+                    content = content,
+                    onOpenFile = onOpenFile,
+                    onSaveSingle = onSaveSingle
+                )
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!hasFiles) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val thumb = content.thumbnailPath
+                        if (thumb != null && File(thumb).exists()) {
+                            AsyncImage(
+                                model = File(thumb),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (content.status == ContentStatus.QUEUED ||
+                            content.status == ContentStatus.EXTRACTING ||
+                            content.status == ContentStatus.DOWNLOADING
+                        ) {
+                            CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            TypeIcon(content.contentType)
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
                     StatusBadge(content.status, content.viaExternal)
@@ -443,6 +483,7 @@ private fun RecentCard(
                 onDelete = onDelete,
                 onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null
             )
+        }
         }
     }
 }

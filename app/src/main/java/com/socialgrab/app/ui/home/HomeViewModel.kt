@@ -62,6 +62,7 @@ class HomeViewModel : ViewModel() {
     fun linkInfo() = link.value.trim().let { LinkParser.infoFor(it) }
 
     fun startDownload() {
+        com.socialgrab.app.core.AppLogger.log("HOME", "Pulsante Scarica premuto, link='${link.value.take(200)}'")
         val url = LinkParser.firstUrlIn(link.value) ?: run {
             viewModelScope.launch { _events.emit(HomeEvent.Message("Incolla prima un link valido")) }
             return
@@ -162,6 +163,35 @@ class HomeViewModel : ViewModel() {
                 )
             } catch (e: Exception) {
                 _events.emit(HomeEvent.Message("Salvataggio non riuscito: ${e.message ?: "errore"}"))
+            }
+        }
+    }
+
+    fun clearLog(context: android.content.Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.socialgrab.app.core.AppLogger.clear(context)
+            _events.emit(HomeEvent.Message("Log diagnostico svuotato"))
+        }
+    }
+
+    /** Salva in Galleria un singolo file del contenuto. */
+    fun saveSingleFile(content: ContentEntity, path: String) {
+        if (!MediaSaver.hasWritePermission(app)) {
+            viewModelScope.launch { _events.emit(HomeEvent.RequestWritePermission) }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val file = java.io.File(path)
+                val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+                val display = buildDisplayName(content, file, content.localPaths.indexOf(path))
+                MediaSaver.existingInGallery(app, display, isVideo)?.let { MediaSaver.deleteByUri(app, it) }
+                MediaSaver.saveToGallery(app, file, isVideo, display)
+                _events.emit(HomeEvent.Message("File salvato in Galleria"))
+                com.socialgrab.app.core.AppLogger.log("HOME", "Singolo file salvato in galleria: $path")
+            } catch (e: Exception) {
+                com.socialgrab.app.core.AppLogger.log("HOME", "Salvataggio singolo fallito: ${e.message}")
+                _events.emit(HomeEvent.Message("Salvataggio non riuscito: ${e.message}"))
             }
         }
     }

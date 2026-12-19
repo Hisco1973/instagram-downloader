@@ -1,6 +1,11 @@
 package com.socialgrab.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +26,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,6 +104,64 @@ fun StatusBadge(status: ContentStatus, viaExternal: Boolean) {
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+@Composable
+fun MediaThumbnails(
+    content: ContentEntity,
+    onOpenFile: (String) -> Unit,
+    onSaveSingle: (String) -> Unit
+) {
+    val files = content.localPaths
+        .filter { !it.endsWith("metadata.txt") }
+        .map { java.io.File(it) }
+        .filter { it.exists() }
+    if (files.isEmpty()) return
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(files) { file ->
+            val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+            val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = { onOpenFile(file.absolutePath) })
+            ) {
+                if (isVideo) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Videocam, null,
+                            Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    AsyncImage(
+                        model = file,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                androidx.compose.material3.IconButton(
+                    onClick = { onSaveSingle(file.absolutePath) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(22.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Color(0xAA000000),
+                            RoundedCornerShape(11.dp)
+                        )
+                ) {
+                    Icon(
+                        Icons.Filled.Download, "Salva in galleria",
+                        Modifier.size(13.dp), tint = androidx.compose.ui.graphics.Color.White
+                    )
+                }
+            }
+        }
     }
 }
 

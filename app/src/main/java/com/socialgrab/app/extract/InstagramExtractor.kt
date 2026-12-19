@@ -43,7 +43,9 @@ class InstagramExtractor(
 
         // 1. Pagina del post: fornisce csrftoken, LSD e (a volte) i media incorporati
         val steps = StringBuilder()
+        com.socialgrab.app.core.AppLogger.log("IG", "Estrazione shortcode=$shortcode url=$url")
         val page = fetchPostPage(shortcode)
+        com.socialgrab.app.core.AppLogger.log("IG", "Pagina post: ${page.html.length} caratteri, csrf=${page.csrf != null}, lsd=${page.lsd != null}")
         val embedded = parsePolarisInHtml(page.html)
         if (embedded != null) return embedded
         steps.append("paginaPost: html=").append(page.html.length).append(" caratteri; ")
@@ -303,7 +305,10 @@ class InstagramExtractor(
                 bestImgUrl = u
             }
         }
-        bestImgUrl?.let { out.add(MediaItem(it, MediaKind.PHOTO)) }
+        // Escludi icone e loghi: solo immagini con larghezza plausibile
+        if (bestImgWidth >= 400 || bestImgWidth < 0) {
+            bestImgUrl?.let { out.add(MediaItem(it, MediaKind.PHOTO)) }
+        }
     }
 
     private fun tryEmbed(shortcode: String, withSession: Boolean = false): ExtractedContent? {

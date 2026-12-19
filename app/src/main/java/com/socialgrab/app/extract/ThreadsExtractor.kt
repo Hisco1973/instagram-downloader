@@ -29,8 +29,11 @@ class ThreadsExtractor(private val context: android.content.Context) {
             Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
                 items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
             }
-            Regex(""""image_versions2":\{"candidates":\[\{"width":\d+,"height":\d+,"url":"([^"]+)"""").findAll(html).forEach {
-                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""").findAll(html).forEach {
+                val width = it.groupValues[1].toIntOrNull() ?: 0
+                if (width >= 400) {
+                    items.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
+                }
             }
             if (items.isEmpty()) {
                 // Fallback con WebView headless: browser reale, aggira i blocchi

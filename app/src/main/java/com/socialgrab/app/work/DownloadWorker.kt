@@ -7,6 +7,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.socialgrab.app.MainActivity
+import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.R
 import com.socialgrab.app.SocialGrabApp
 import com.socialgrab.app.data.ContentStatus
@@ -42,6 +43,7 @@ class DownloadWorker(
         if (recordId < 0 || url.isBlank()) return@withContext Result.failure()
 
         val engine = ExtractionEngine(applicationContext)
+        AppLogger.log("WORKER", "=== Download #$recordId: $url (esterno=$useExternal) ===")
         try {
             showProgressNotification(recordId.toInt(), "Estrazione del contenuto in corso...")
             repo.updateExtraction(
@@ -50,6 +52,11 @@ class DownloadWorker(
             )
 
             val content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
+            AppLogger.log(
+                "WORKER",
+                "Estrazione riuscita: ${content.media.size} media, tipo=${content.contentType}, " +
+                    "autore='${content.author}', didascalia='${content.caption.take(80)}'"
+            )
 
             showProgressNotification(recordId.toInt(), "Download dei media in corso...")
             repo.updateExtraction(
@@ -66,12 +73,14 @@ class DownloadWorker(
                 val ext = MediaDownloader.extensionFor(item.url, null)
                 val name = "${index + 1}.${ext}"
                 val dest = File(mediaDir, name)
+                AppLogger.log("WORKER", "Download media ${index + 1}/${content.media.size}: ${item.url.take(150)}")
                 MediaDownloader.download(item.url, dest) { pct ->
                     showProgressNotification(
                         recordId.toInt(),
                         "Download ${index + 1}/${content.media.size}... $pct%"
                     )
                 }
+                AppLogger.log("WORKER", "Salvato in archivio: ${dest.absolutePath} (${dest.length()} byte)")
                 paths.add(dest.absolutePath)
             }
 
@@ -115,6 +124,7 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: Exception) {
+            AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal

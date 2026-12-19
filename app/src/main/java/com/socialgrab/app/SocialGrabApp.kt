@@ -15,6 +15,8 @@ class SocialGrabApp : Application() {
         super.onCreate()
         appInstance = this
         repository = ContentRepository(this)
+        com.socialgrab.app.core.AppLogger.init(this)
+        com.socialgrab.app.core.AppLogger.log("APP", "Avvio SocialGrab")
         createNotificationChannels()
     }
 
