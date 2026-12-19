@@ -349,7 +349,7 @@ class InstagramExtractor(
         }
     }
 
-    private fun extractStory(url: String): ExtractedContent {
+    private suspend fun extractStory(url: String): ExtractedContent {
         // Le storie pubbliche si provano prima senza login (WebView, come il browser)
         if (!session.isLoggedIn()) {
             com.socialgrab.app.core.AppLogger.log("IG", "Storia: tentativo senza login via WebView")
