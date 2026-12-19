@@ -17,6 +17,21 @@ class DomainRateLimiter(
     private val random = SecureRandom()
     private val lastRequestAt = HashMap<String, Long>()
     private val timestamps = HashMap<String, ArrayDeque<Long>>()
+    private val pausedUntil = HashMap<String, Long>()
+
+    /** Mette in pausa un dominio: le richieste verso di lui falliscono subito. */
+    @Synchronized
+    fun pause(domain: String, durationMs: Long) {
+        pausedUntil[domain] = System.currentTimeMillis() + durationMs
+    }
+
+    @Synchronized
+    fun isPaused(domain: String): Boolean =
+        (pausedUntil[domain] ?: 0L) > System.currentTimeMillis()
+
+    @Synchronized
+    fun remainingPauseMs(domain: String): Long =
+        ((pausedUntil[domain] ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0)
 
     @Synchronized
     fun awaitTurn(domain: String) {

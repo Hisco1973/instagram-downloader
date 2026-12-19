@@ -17,6 +17,9 @@ class ThreadsExtractor(private val context: android.content.Context) {
 
     private fun log(msg: String) = com.socialgrab.app.core.AppLogger.log("THREADS", msg)
 
+    private val UA_DESKTOP =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     suspend fun extract(url: String): ExtractedContent {
         var canonical = resolveCanonicalUrl(url) ?: url
         if (canonical != url) {
@@ -32,13 +35,40 @@ class ThreadsExtractor(private val context: android.content.Context) {
                 log("share non risolvibile nemmeno via WebView")
             }
         }
+        // threads.com serve la shell con redirect all'app; threads.net serve
+        // la web app con il JSON dei media. Prova entrambi i domini, con
+        // entrambi gli UA, loggando i marcatori dei media nel body.
+        val candidates = mutableListOf<String>()
+        if (canonical.contains("threads.com")) {
+            candidates.add(canonical.replace("threads.com", "threads.net"))
+        }
+        candidates.add(canonical)
+        val userAgents = listOf(StealthHttpClient.UA_CHROME_MOBILE, UA_DESKTOP)
+
+        var bestHtml: String? = null
+        var bestUrl: String = canonical
+        outer@ for (candidateUrl in candidates) {
+            for (ua in userAgents) {
+                val html = fetchPageWithUa(candidateUrl, ua) ?: continue
+                val hasVideo = html.contains(""""video_versions"""")
+                val hasImages = html.contains(""""image_versions2"""")
+                log("Pagine $candidateUrl (UA=${ua.take(30)}...): ${html.length} byte, video_versions=$hasVideo, image_versions2=$hasImages")
+                if (hasVideo || hasImages) {
+                    bestHtml = html
+                    bestUrl = candidateUrl
+                    break@outer
+                }
+                if (bestHtml == null || html.length > bestHtml.length) {
+                    bestHtml = html
+                    bestUrl = candidateUrl
+                }
+            }
+        }
+        val html = bestHtml ?: throw ExtractionException("Contenuto Threads non raggiungibile")
         val media = mutableListOf<MediaItem>()
         var caption = ""
         var author = ""
         var likes = 0L
-        val html = fetchPage(canonical) ?: throw ExtractionException(
-            "Contenuto Threads non raggiungibile"
-        )
 
         Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
             media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
@@ -140,12 +170,15 @@ class ThreadsExtractor(private val context: android.content.Context) {
         return url
     }
 
-    /** GET con log di ogni risposta: codice, byte, URL. */
-    private fun fetchPage(url: String): String? {
+    /** GET con log di ogni risposta: codice, byte, URL, UA. */
+    private fun fetchPage(url: String): String? =
+        fetchPageWithUa(url, StealthHttpClient.UA_CHROME_MOBILE)
+
+    private fun fetchPageWithUa(url: String, userAgent: String): String? {
         return runCatching {
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("User-Agent", userAgent)
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()

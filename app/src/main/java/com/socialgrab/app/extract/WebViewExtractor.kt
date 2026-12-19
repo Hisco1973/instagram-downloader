@@ -71,6 +71,11 @@ class WebViewExtractor(private val context: Context) {
                 "WEBVIEW",
                 "Lettura HTML: ${html.length} caratteri, titolo='$title', media intercettati=${captured.size}"
             )
+            if (title.contains("non è disponibile") || title.contains("non e' disponibile") ||
+                title.contains("not available", ignoreCase = true)
+            ) {
+                AppLogger.log("WEBVIEW", "Instagram/Threads sta mostrando il muro anonimo (titolo='$title')")
+            }
             if (html.length > 20000 || captured.isNotEmpty()) {
                 if (done.compareAndSet(false, true)) {
                     resultRef.set(CaptureResult(captured.toList(), html, title, finishedUrl, pageUrls.toList()))
@@ -115,6 +120,18 @@ class WebViewExtractor(private val context: Context) {
                     cookies.setAcceptThirdPartyCookies(webView, true)
                 }
                 webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): Boolean {
+                        val target = request.url.toString()
+                        if (!target.startsWith("http")) {
+                            AppLogger.log("WEBVIEW", "deep link bloccato: $target (la pagina resta caricata)")
+                            return true
+                        }
+                        return false
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView,
                         request: WebResourceRequest

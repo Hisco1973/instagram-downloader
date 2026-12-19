@@ -44,6 +44,15 @@ class InstagramExtractor(
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
             ?: throw ExtractionException("Link Instagram non riconosciuto: manca il codice del post")
 
+        val limiter = com.socialgrab.app.net.DomainRateLimiter.get()
+        if (limiter.isPaused("instagram.com")) {
+            val minuti = limiter.remainingPauseMs("instagram.com") / 60000
+            com.socialgrab.app.core.AppLogger.log("IG", "Dominio in pausa rate limit, mancano ~$minuti min")
+            throw RateLimitException(
+                "Instagram ti ha messo in attesa (troppe richieste): riprova tra qualche minuto"
+            )
+        }
+
         // 1. Pagina del post: fornisce csrftoken, LSD e (a volte) i media incorporati
         val steps = StringBuilder()
         com.socialgrab.app.core.AppLogger.log("IG", "Estrazione shortcode=$shortcode url=$url")
@@ -89,22 +98,26 @@ class InstagramExtractor(
         if (gql != null) return gql
         steps.append("graphql: nessun media; ")
 
-        // 3. API media/info con header dell'app
+        // 3. API media/info anonima con header dell'app
         val mediaId = mediaIdFromShortcode(shortcode)
         if (mediaId != null) {
             val info = tryMediaInfo(mediaId)
             if (info != null) return info
             steps.append("mediaInfo: rifiutata; ")
-            if (session.isLoggedIn()) {
+        }
+
+        // 4. Pagina embed anonima (fallback storico)
+        val embed = tryEmbed(shortcode)
+        if (embed != null) return embed
+
+        // 5. SOLO ORA, se tutti i metodi anonimi sono falliti: sessione
+        if (session.isLoggedIn()) {
+            com.socialgrab.app.core.AppLogger.log("IG", "uso sessione per: mediaInfo (metodi anonimi falliti)")
+            if (mediaId != null) {
                 val infoLogged = tryMediaInfo(mediaId, withSession = true)
                 if (infoLogged != null) return infoLogged
             }
-        }
-
-        // 4. Pagina embed (fallback storico)
-        val embed = tryEmbed(shortcode)
-        if (embed != null) return embed
-        if (session.isLoggedIn()) {
+            com.socialgrab.app.core.AppLogger.log("IG", "uso sessione per: embed (metodi anonimi falliti)")
             val embedLogged = tryEmbed(shortcode, withSession = true)
             if (embedLogged != null) return embedLogged
         }
@@ -237,6 +250,16 @@ class InstagramExtractor(
 
         StealthHttpClient.client().newCall(request.build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "graphql: HTTP ${response.code}, ${text.length} byte, body=${text.take(400)}"
+            )
+            if (text.contains("require_login") || text.contains("Attendi qualche minuto")) {
+                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
+                com.socialgrab.app.core.AppLogger.log("IG", "graphql: Instagram chiede login/attesa, dominio in pausa 10 min")
+                throw RateLimitException(
+                    "Instagram ti ha messo in attesa (troppe richieste): riprova tra qualche minuto"
+                )
+            }
             if (!response.isSuccessful || !text.startsWith("{")) return null
             val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
             val media = json.optJSONObject("data")?.let { data ->
@@ -394,6 +417,11 @@ class InstagramExtractor(
             com.socialgrab.app.core.AppLogger.log(
                 "IG", "mediaInfo GET $baseUrl -> HTTP ${response.code}, ${body.length} byte, body=${body.take(400)}"
             )
+            if (body.contains("require_login") || body.contains("Attendi qualche minuto")) {
+                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
+                com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo: Instagram chiede login/attesa, dominio in pausa 10 min")
+                return null
+            }
             if (!response.isSuccessful) return null
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
             val item = json.optJSONArray("items")?.optJSONObject(0)
