@@ -475,10 +475,17 @@ class WebViewExtractor(private val context: Context) {
                     else -> domPhotos
                 }
                 AppLogger.log("THREADS", "WebView DOM: ${domMedia.size} media estratti")
+                val domCaption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+                    .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                        .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    ?: ""
+                val domAuthor = Regex(""""username":"([^"]+)"""")
+                    .find(result.html)?.groupValues?.get(1).orEmpty()
                 return@withContext ExtractedContent(
                     domMedia,
-                    caption,
-                    author,
+                    domCaption,
+                    domAuthor,
                     "",
                     0,
                     if (domMedia.size > 1) ContentType.ALBUM else ContentType.PHOTO
