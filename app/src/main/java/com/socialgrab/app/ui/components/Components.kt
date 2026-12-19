@@ -123,7 +123,6 @@ fun MediaThumbnails(
     ) {
         items(files) { file ->
             val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
-            val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
             Box(
                 modifier = Modifier
                     .size(64.dp)
