@@ -74,6 +74,7 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             val id = repo.createQueued(url, info.platform, info.contentType)
             DownloadScheduler.enqueue(app, id, url, useExternal = false)
+            link.value = ""
             _events.emit(HomeEvent.Message("Download avviato"))
         }
     }

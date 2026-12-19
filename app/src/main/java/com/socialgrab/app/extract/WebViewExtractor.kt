@@ -35,7 +35,8 @@ class WebViewExtractor(private val context: Context) {
         val mediaUrls: List<String>,
         val html: String,
         val title: String?,
-        val finalUrl: String = ""
+        val finalUrl: String = "",
+        val pageUrls: List<String> = emptyList()
     )
 
     private val captured = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -46,7 +47,8 @@ class WebViewExtractor(private val context: Context) {
         finishedUrl: String,
         latch: CountDownLatch,
         resultRef: AtomicReference<CaptureResult?>,
-        done: AtomicBoolean
+        done: AtomicBoolean,
+        pageUrls: MutableList<String>
     ) {
         if (done.get()) return
         view.evaluateJavascript(
@@ -71,7 +73,7 @@ class WebViewExtractor(private val context: Context) {
             )
             if (html.length > 20000 || captured.isNotEmpty()) {
                 if (done.compareAndSet(false, true)) {
-                    resultRef.set(CaptureResult(captured.toList(), html, title, finishedUrl))
+                    resultRef.set(CaptureResult(captured.toList(), html, title, finishedUrl, pageUrls.toList()))
                     latch.countDown()
                 }
             }
@@ -79,7 +81,11 @@ class WebViewExtractor(private val context: Context) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun loadAndCapture(url: String, timeoutSeconds: Long): CaptureResult {
+    private fun loadAndCapture(
+        url: String,
+        timeoutSeconds: Long,
+        stopAtUrl: ((String) -> Boolean)? = null
+    ): CaptureResult {
         AppLogger.log("WEBVIEW", "Avvio caricamento pagina: $url")
         captured.clear()
         val latch = CountDownLatch(1)
@@ -87,6 +93,7 @@ class WebViewExtractor(private val context: Context) {
         val done = AtomicBoolean(false)
         val finishCount = AtomicInteger(0)
         val consentTries = AtomicInteger(0)
+        val pageUrls = Collections.synchronizedList(mutableListOf<String>())
         val webViewRef = AtomicReference<WebView?>()
         val mainHandler = Handler(Looper.getMainLooper())
 
@@ -126,6 +133,7 @@ class WebViewExtractor(private val context: Context) {
                             AppLogger.log("WEBVIEW", "URL non web ignorato: $finishedUrl")
                             return
                         }
+                        pageUrls.add(finishedUrl)
                         AppLogger.log("WEBVIEW", "Pagina caricata: $finishedUrl")
                         // Consenso cookie UE: premi "Accetta tutti" e attendi
                         // il caricamento della pagina vera.
@@ -145,10 +153,20 @@ class WebViewExtractor(private val context: Context) {
                                 }
                             }
                         }
+                        stopAtUrl?.let { predicate ->
+                            if (predicate(finishedUrl)) {
+                                AppLogger.log("WEBVIEW", "URL target raggiunto: $finishedUrl")
+                                if (done.compareAndSet(false, true)) {
+                                    resultRef.set(CaptureResult(captured.toList(), "", null, finishedUrl, pageUrls.toList()))
+                                    latch.countDown()
+                                }
+                                return
+                            }
+                        }
                         // Piu' tentativi di lettura: la pagina vera puo' arrivare dopo
                         // redirect e l'HTML puo' rendersi in ritardo (SPA)
                         for (delay in longArrayOf(4000, 9000, 15000, 21000)) {
-                            view.postDelayed({ evaluateAndCapture(view, finishedUrl, latch, resultRef, done) }, delay)
+                            mainHandler.postDelayed({ evaluateAndCapture(view, finishedUrl, latch, resultRef, done, pageUrls) }, delay)
                         }
                     }
 
@@ -184,7 +202,23 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return resultRef.get() ?: CaptureResult(captured.toList(), "", null, url)
+        return resultRef.get() ?: CaptureResult(captured.toList(), "", null, url, pageUrls.toList())
+    }
+
+    /**
+     * Resolver via WebView per i link di condivisione (es. threads /share/):
+     * carica la pagina, segue i redirect JavaScript e restituisce il primo
+     * URL che matcha il predicato (es. contiene /post/), senza aspettare
+     * il rendering completo.
+     */
+    suspend fun resolveUrlViaWebView(
+        url: String,
+        match: (String) -> Boolean,
+        timeoutSeconds: Long = 20
+    ): String? = withContext(Dispatchers.IO) {
+        AppLogger.log("WEBVIEW", "Resolver URL: $url")
+        val result = loadAndCapture(url, timeoutSeconds, stopAtUrl = match)
+        result.pageUrls.firstOrNull(match)
     }
 
     /** Descrizione diagnostica del risultato WebView, inclusa negli errori. */

@@ -25,6 +25,9 @@ class InstagramExtractor(
     private val session: InstagramSession
 ) {
 
+    private val UA_DESKTOP =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
     private val apiHeaders = mapOf(
@@ -62,6 +65,21 @@ class InstagramExtractor(
         if (global != null) {
             com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/regexGlobale: OK, ${global.media.size} media")
             return global
+        }
+        // UA DESKTOP: il JSON con i media viene servito ai client desktop
+        com.socialgrab.app.core.AppLogger.log("IG", "Provo la pagina del post con UA desktop")
+        val desktopHtml = fetchPostPageWithUa(shortcode, UA_DESKTOP)
+        if (desktopHtml != null && desktopHtml != page.html) {
+            val desktopSjs = parseSjsBlobs(desktopHtml)
+            if (desktopSjs != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/blobJSON: OK, ${desktopSjs.media.size} media")
+                return desktopSjs
+            }
+            val desktopGlobal = parseGlobalRegex(desktopHtml)
+            if (desktopGlobal != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/regexGlobale: OK, ${desktopGlobal.media.size} media")
+                return desktopGlobal
+            }
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: nessun media trovato in nessun parse")
         steps.append("paginaPost: html=").append(page.html.length).append(" caratteri, nessun media; ")
@@ -105,6 +123,24 @@ class InstagramExtractor(
     }
 
     private data class PageInfo(val html: String, val csrf: String?, val lsd: String?)
+
+    private fun fetchPostPageWithUa(shortcode: String, userAgent: String): String? {
+        return runCatching {
+            val request = Request.Builder()
+                .url("https://www.instagram.com/p/$shortcode/")
+                .header("User-Agent", userAgent)
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            StealthHttpClient.client().newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "GET pagina (UA=${userAgent.take(40)}...) -> HTTP ${response.code}, ${html.length} byte"
+                )
+                if (response.isSuccessful) html else null
+            }
+        }.getOrNull()
+    }
 
     private fun fetchPostPage(shortcode: String): PageInfo {
         val request = Request.Builder()
@@ -354,9 +390,11 @@ class InstagramExtractor(
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
         apiHeaders.forEach { (k, v) -> request.header(k, v) }
         client.newCall(request.build()).execute().use { response ->
-            com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo GET $baseUrl -> HTTP ${response.code}")
-            if (!response.isSuccessful) return null
             val body = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "mediaInfo GET $baseUrl -> HTTP ${response.code}, ${body.length} byte, body=${body.take(400)}"
+            )
+            if (!response.isSuccessful) return null
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
             val item = json.optJSONArray("items")?.optJSONObject(0)
                 ?: json.optJSONObject("item")
@@ -442,9 +480,16 @@ class InstagramExtractor(
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
         client.newCall(request).execute().use { response ->
-            com.socialgrab.app.core.AppLogger.log("IG", "embed: HTTP ${response.code}")
-            if (!response.isSuccessful) return null
             val html = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "embed: HTTP ${response.code}, ${html.length} byte, body=${html.take(400)}"
+            )
+            listOf("Restricted", "login", "consent").forEach {
+                if (html.contains(it, ignoreCase = true)) {
+                    com.socialgrab.app.core.AppLogger.log("IG", "embed: trovato marcatore '$it' nel body")
+                }
+            }
+            if (!response.isSuccessful) return null
             if (html.contains("Page Not Found")) return null
 
             // I post pubblici con media incorporato espongono i dati nel JSON della pagina

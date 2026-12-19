@@ -6,12 +6,16 @@ import com.socialgrab.app.update.UpdateBus
 import com.socialgrab.app.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Download
@@ -33,10 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
@@ -85,9 +85,9 @@ class MainActivity : ComponentActivity() {
 
 data class TabItem(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
-    val navController = rememberNavController()
     val incomingLink by SharedLinkBus.incoming.collectAsState()
     val updateAvailable by UpdateBus.available.collectAsState()
     val scope = rememberCoroutineScope()
@@ -101,22 +101,15 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             TabItem("impostazioni", "Impostazioni", Icons.Filled.Settings)
         )
     }
-    val backStack by navController.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route
+    val pagerState = rememberPagerState(pageCount = { tabs.size })
 
     Scaffold(
         bottomBar = {
             NavigationBar {
-                tabs.forEach { tab ->
+                tabs.forEachIndexed { index, tab ->
                     NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        selected = pagerState.currentPage == index,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) }
                     )
@@ -124,14 +117,15 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             }
         }
     ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = "home",
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier.padding(padding)
-        ) {
-            composable("home") { HomeScreen(onOpenHistory = { navController.navigate("cronologia") }) }
-            composable("cronologia") { HistoryScreen() }
-            composable("impostazioni") { SettingsScreen(onThemeChanged = onThemeChanged) }
+        ) { page ->
+            when (page) {
+                0 -> HomeScreen(onOpenHistory = { scope.launch { pagerState.animateScrollToPage(1) } })
+                1 -> HistoryScreen()
+                else -> SettingsScreen(onThemeChanged = onThemeChanged)
+            }
         }
     }
 

@@ -18,9 +18,19 @@ class ThreadsExtractor(private val context: android.content.Context) {
     private fun log(msg: String) = com.socialgrab.app.core.AppLogger.log("THREADS", msg)
 
     suspend fun extract(url: String): ExtractedContent {
-        val canonical = resolveCanonicalUrl(url) ?: url
+        var canonical = resolveCanonicalUrl(url) ?: url
         if (canonical != url) {
             log("share risolto in: $canonical")
+        } else if (url.contains("/share/")) {
+            // Secondo tentativo: il redirect lo fa JavaScript, l'URL del post
+            // si vede solo nella catena di pagine caricate dal WebView
+            val resolved = webViewExtractor.resolveUrlViaWebView(url) { it.contains("/post/") }
+            if (resolved != null) {
+                canonical = resolved.substringBefore("?")
+                log("share risolto via WebView in: $canonical")
+            } else {
+                log("share non risolvibile nemmeno via WebView")
+            }
         }
         val media = mutableListOf<MediaItem>()
         var caption = ""
