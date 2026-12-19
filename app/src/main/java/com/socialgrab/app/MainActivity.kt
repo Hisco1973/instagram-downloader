@@ -41,7 +41,7 @@ import com.socialgrab.app.net.InstagramSession
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
 import com.socialgrab.app.ui.home.SharedLinkBus
-import com.socialgrab.app.ui.settings.InstagramLoginScreen
+import com.socialgrab.app.ui.settings.InstagramLoginActivity
 import com.socialgrab.app.ui.settings.SettingsScreen
 import com.socialgrab.app.ui.theme.SocialGrabTheme
 import com.socialgrab.app.ui.theme.ThemeMode
@@ -95,19 +95,10 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     var updateDownloading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var updateProgress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
-    // La schermata di login Instagram ora e' un OVERLAY A SCHERMO INTERO,
-    // sopra tutto il resto: prima viveva DENTRO la pagina del pager delle
-    // impostazioni e restava invisibile (schermo nero).
-    var showLoginScreen by rememberSaveable { mutableStateOf(false) }
-
-    if (showLoginScreen) {
-        InstagramLoginScreen(
-            session = InstagramSession.get(context),
-            onSuccess = { showLoginScreen = false },
-            onBack = { showLoginScreen = false }
-        )
-        return
-    }
+    // FIX v1.1.15: il login Instagram ora vive in una Activity dedicata
+    // (InstagramLoginActivity). Prima era un overlay Compose con la WebView
+    // in AndroidView + layer software: la pagina si vedeva ma i tocchi non
+    // arrivavano. In Activity pura il touch funziona sempre.
 
     val tabs = remember {
         listOf(
@@ -141,7 +132,11 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                 1 -> HistoryScreen()
                 else -> SettingsScreen(
                     onThemeChanged = onThemeChanged,
-                    onOpenLogin = { showLoginScreen = true }
+                    onOpenLogin = {
+                        context.startActivity(
+                            android.content.Intent(context, InstagramLoginActivity::class.java)
+                        )
+                    }
                 )
             }
         }

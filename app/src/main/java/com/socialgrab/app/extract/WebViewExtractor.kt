@@ -539,20 +539,66 @@ class WebViewExtractor(private val context: Context) {
 
     /**
      * Media del post GIUSTO: nel JSON SSR della pagina ci sono anche i media
-     * dei post in risposta/di quote. Il nodo che contiene "code":"<codice>"
-     * ha i suoi media vicini (nello stesso oggetto): finestra di 8000
-     * caratteri attorno al code. Se il code non si trova, prende tutti i
-     * media trovati (comportamento di prima).
+     * dei post in risposta/di quote. FIX v1.1.15 (carousel monchi): prima si
+     * prende l'oggetto JSON che contiene "code":"<codice>" (match delle
+     * grafe): dentro c'e' TUTTO il post, carousel_media compreso. Se non
+     * funziona, finestra ampia di 20000 caratteri attorno al code. Se non
+     * basta, tutti i media trovati (comportamento di prima).
      */
     private fun mediaNearCode(text: String, code: String?): List<MediaItem> {
         val all = extractMediaFromText(text)
         if (code == null || all.isEmpty()) return all
         val codeIdx = text.indexOf("\"code\":\"$code\"")
         if (codeIdx < 0) return all
-        val from = maxOf(0, codeIdx - 8000)
-        val to = minOf(text.length, codeIdx + 8000)
+        val obj = enclosingJsonObject(text, codeIdx)
+        if (obj != null) {
+            val inObj = extractMediaFromText(obj)
+            if (inObj.isNotEmpty()) return inObj
+        }
+        val from = maxOf(0, codeIdx - 20000)
+        val to = minOf(text.length, codeIdx + 20000)
         val near = extractMediaFromText(text.substring(from, to))
         return if (near.isNotEmpty()) near else all
+    }
+
+    /**
+     * L'oggetto JSON che contiene l'indice [idx]: cammina all'indietro fino
+     * alla '{' che apre l'oggetto (grafe bilanciate) e avanti fino alla '}'
+     * che lo chiude. Null se non si trova o se l'oggetto e' gigantesco
+     * (probabilmente le grafe dentro le stringhe hanno rotto il bilanciamento).
+     */
+    private fun enclosingJsonObject(text: String, idx: Int): String? {
+        var depth = 0
+        var start = -1
+        var i = idx
+        while (i >= 0) {
+            val c = text[i]
+            if (c == '}') depth++
+            else if (c == '{') {
+                if (depth == 0) {
+                    start = i
+                    break
+                }
+                depth--
+            }
+            i--
+        }
+        if (start < 0 || idx - start > 500_000) return null
+        var d = 0
+        var j = start
+        while (j < text.length) {
+            val c = text[j]
+            if (c == '{') d++
+            else if (c == '}') {
+                d--
+                if (d == 0) {
+                    if (j - start > 500_000) return null
+                    return text.substring(start, j + 1)
+                }
+            }
+            j++
+        }
+        return null
     }
 
     /** Estrae URL media (video e foto) da un testo JSON/HTML qualsiasi (regex, ultima spiaggia). */
@@ -561,20 +607,26 @@ class WebViewExtractor(private val context: Context) {
         Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(text).forEach {
             media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
         }
-        Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""")
-            .findAll(text).forEach {
-                val width = it.groupValues[1].toIntOrNull() ?: 0
-                if (width >= 200) {
-                    media.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
-                }
+        // FIX v1.1.15 (carousel monchi): la regex vecchia esigeva l'ordine
+        // esatto width,height,url nella prima candidate. Nel JSON SSR
+        // l'ordine CAMBIA (height prima di width ecc.) e cosi' i carousel
+        // da 3 o 10 foto ne restituivano solo 1. Ora si cattura l'oggetto
+        // della prima candidate cosi' com'e' e se ne leggono width e url
+        // in qualunque posizione si trovino.
+        Regex(""""image_versions2":\{"candidates":\[\{([^}]*?)\}""").findAll(text).forEach { m ->
+            val candidate = m.groupValues[1]
+            val url = Regex(""""url":"([^"]+)"""").find(candidate)?.groupValues?.get(1)
+                ?: return@forEach
+            val width = Regex(""""width":(\d+)"""").find(candidate)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            if (width >= 200) {
+                media.add(MediaItem(JsonUtil.unescape(url), MediaKind.PHOTO))
             }
-        // Fallback: se l'ordine width/height/url cambia nel JSON SSR, la regex
-        // sopra non matcha: prendi la prima candidate di ogni image_versions2
+        }
+        // Fallback: candidate senza width dichiarata (raro): prendile tutte
         if (media.none { it.kind == MediaKind.PHOTO }) {
-            Regex(""""image_versions2":\{"candidates":\[\{[^}]*?"url":"([^"]+)"""")
-                .findAll(text).forEach {
-                    media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
-                }
+            Regex(""""image_versions2":\{"candidates":\[\{[^}]*?"url":"([^"]+)"""").findAll(text).forEach {
+                media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            }
         }
         return media.distinctBy { it.url }
     }
@@ -593,8 +645,14 @@ class WebViewExtractor(private val context: Context) {
         if (lower.contains("/rsrc.php") || lower.contains("static.cdninstagram.com") ||
             lower.contains("static.xx") || lower.contains("s150x150") || lower.contains("s320x320")
         ) return false
+        // FIX v1.1.15: il bucket t39.* del CDN e' tutto materiale STATICO
+        // (loghi, sticker, sprite dell'app): il "logo di non so cosa"
+        // scaricato da un post Threads veniva da qui. I media veri vivono
+        // nei bucket t51.*-15/-19.
+        if (lower.contains("/t39.")) return false
         val goodHost = lower.contains("scontent") || lower.contains("cdninstagr.am") ||
-            lower.contains("cdninstagram") || lower.contains("tiktokcdn") ||
+            lower.contains("cdninstagram") || lower.contains("fna.fbcdn.net") ||
+            lower.contains("tiktokcdn") || lower.contains("tiktok.com") ||
             lower.contains("tiktokv") || lower.contains("byteoversea") || lower.contains("muscdn")
         if (!goodHost) return false
         // I media Instagram a volte non hanno estensione: i media veri vivono
@@ -609,10 +667,14 @@ class WebViewExtractor(private val context: Context) {
         Regex(""""display_url":"([^"]+)"""").findAll(html).forEach {
             urls.add(2000 to JsonUtil.unescape(it.groupValues[1]))
         }
-        Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""")
-            .findAll(html).forEach {
-                urls.add((it.groupValues[1].toIntOrNull() ?: 0) to JsonUtil.unescape(it.groupValues[2]))
-            }
+        // FIX v1.1.15: ordine width/url libero nella prima candidate
+        Regex(""""image_versions2":\{"candidates":\[\{([^}]*?)\}""").findAll(html).forEach { m ->
+            val candidate = m.groupValues[1]
+            val url = Regex(""""url":"([^"]+)"""").find(candidate)?.groupValues?.get(1)
+                ?: return@forEach
+            val width = Regex(""""width":(\d+)"""").find(candidate)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            urls.add(width to JsonUtil.unescape(url))
+        }
         return urls.filter { it.first >= 200 }.sortedByDescending { it.first }
             .map { it.second }.distinct()
     }

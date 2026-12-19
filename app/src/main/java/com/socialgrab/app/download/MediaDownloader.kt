@@ -3,9 +3,9 @@ package com.socialgrab.app.download
 import android.util.Log
 import com.socialgrab.app.extract.MediaKind
 import com.socialgrab.app.extract.ExtractedContent
+import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
@@ -20,7 +20,13 @@ class BadMediaException(message: String) : IOException(message)
 
 object MediaDownloader {
 
-    private val client = OkHttpClient()
+    /**
+     * FIX v1.1.15 (TikTok 403): il download DEVE usare il client condiviso
+     * di StealthHttpClient, che porta il CookieJar con matching di dominio.
+     * I cookie lasciati dal fetch della pagina www.tiktok.com servono al CDN
+     * v16-webapp-prime.tiktok.com: senza, risponde 403. Un OkHttpClient()
+     * nuovo li buttava via (bug v1.1.14).
+     */
 
     /**
      * Scarica [url] dentro [destFile] (senza estensione: verra' decisa dal Content-Type).
@@ -37,17 +43,14 @@ object MediaDownloader {
         destFile.parentFile?.mkdirs()
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
             .header("Accept", "*/*")
             .header("Referer", refererFor(url))
-        if (url.contains("tiktok")) {
-            builder.header("Range", "bytes=0-")
-        }
         val request = builder.build()
 
         var mime: String? = null
         var bodyBytes: ByteArray? = null
-        client.newCall(request).execute().use { response ->
+        StealthHttpClient.client().newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("HTTP " + response.code + " per " + hostOf(url))
             }

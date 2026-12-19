@@ -40,6 +40,16 @@ class SettingsViewModel : ViewModel() {
         viewModelScope.launch { _events.emit("Accesso a Instagram riuscito") }
     }
 
+    /**
+     * FIX v1.1.15: rilegge lo stato della sessione. Chiamato da
+     * SettingsScreen a ogni ON_RESUME: il login avviene in un'Activity
+     * separata e senza questo refresh lo stato restava vecchio.
+     */
+    fun refreshLogin() {
+        loggedIn.value = session.isLoggedIn()
+        username.value = session.username()
+    }
+
     fun logout() {
         session.logout()
         loggedIn.value = false
