@@ -41,6 +41,9 @@ class TikTokExtractor(private val context: android.content.Context) {
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .header("Referer", "https://www.tiktok.com/")
+            // FIX v1.1.14: la pagina NON deve mai arrivare da una cache: i
+            // playAddr dentro hanno token che scadono in fretta
+            .cacheControl(okhttp3.CacheControl.FORCE_NETWORK)
             .build()
         StealthHttpClient.client().newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
@@ -63,10 +66,18 @@ class TikTokExtractor(private val context: android.content.Context) {
             val playAddrs = Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""")
                 .findAll(html).map { JsonUtil.unescape(it.groupValues[1]) }.toList()
                 .filter { it.startsWith("http") }
+                .distinct()
             if (playAddrs.isNotEmpty()) {
+                // FIX v1.1.14: preferisci gli URL CDN veri (/video/tos/) agli
+                // indirizzi generici: sono quelli che scaricano il video
+                val chosen = playAddrs.firstOrNull { it.contains("/video/tos/") }
+                    ?: playAddrs.first()
+                val cover = Regex(""""originCover":"((?:[^"\\]|\\.)*)"""")
+                    .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    ?.takeIf { it.startsWith("http") }
                 return ExtractedContent(
-                    listOf(MediaItem(playAddrs.first(), MediaKind.VIDEO)),
-                    caption, author, "", likes, ContentType.VIDEO
+                    listOf(MediaItem(chosen, MediaKind.VIDEO)),
+                    caption, author, "", likes, ContentType.VIDEO, cover
                 )
             }
             // Marcatore di verifica: ha senso solo qui, quando l'estrazione fallita
@@ -181,10 +192,13 @@ class TikTokExtractor(private val context: android.content.Context) {
                 val desc = detail.optString("desc")
                 val author = detail.optJSONObject("author")?.optString("uniqueId").orEmpty()
                 val likes = detail.optJSONObject("statistics")?.optLong("digg_count") ?: 0L
+                val cover = detail.optJSONObject("video")?.optJSONObject("cover")
+                    ?.optJSONArray("url_list")?.optString(0).orEmpty()
+                    .takeIf { it.startsWith("http") }
                 log("API mobile: video trovato via play_addr")
                 return ExtractedContent(
                     listOf(MediaItem(playUrl, MediaKind.VIDEO)),
-                    desc, author, "", likes, ContentType.VIDEO
+                    desc, author, "", likes, ContentType.VIDEO, cover
                 )
             }
         }.getOrNull()
@@ -230,9 +244,22 @@ class TikTokExtractor(private val context: android.content.Context) {
 
         val playAddr = itemStruct.optJSONObject("video")?.optString("playAddr")
         if (!playAddr.isNullOrBlank() && playAddr.startsWith("http")) {
+            val video = itemStruct.optJSONObject("video")
+            val cover = video?.optString("cover")?.takeIf { it.startsWith("http") }
+                ?: video?.optString("originCover")?.takeIf { it.startsWith("http") }
             return ExtractedContent(
                 listOf(MediaItem(playAddr, MediaKind.VIDEO)),
-                caption, author, "", likes, ContentType.VIDEO
+                caption, author, "", likes, ContentType.VIDEO, cover
+            )
+        }
+        // FIX v1.1.14: downloadAddr come alternativa quando playAddr manca
+        val downloadAddr = itemStruct.optJSONObject("video")?.optString("downloadAddr")
+        if (!downloadAddr.isNullOrBlank() && downloadAddr.startsWith("http")) {
+            val cover = itemStruct.optJSONObject("video")?.optString("cover")
+                ?.takeIf { it.startsWith("http") }
+            return ExtractedContent(
+                listOf(MediaItem(downloadAddr, MediaKind.VIDEO)),
+                caption, author, "", likes, ContentType.VIDEO, cover
             )
         }
         return null

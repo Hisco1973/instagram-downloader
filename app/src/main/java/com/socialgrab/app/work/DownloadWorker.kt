@@ -12,8 +12,11 @@ import com.socialgrab.app.R
 import com.socialgrab.app.SocialGrabApp
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.ContentRepository
+import com.socialgrab.app.download.BadMediaException
 import com.socialgrab.app.download.MediaDownloader
 import com.socialgrab.app.extract.ExtractionEngine
+import com.socialgrab.app.extract.ExtractedContent
+import com.socialgrab.app.extract.MediaKind
 import com.socialgrab.app.extract.NeedsLoginException
 import com.socialgrab.app.extract.PrivateContentException
 import com.socialgrab.app.extract.RateLimitException
@@ -28,6 +31,13 @@ import java.util.Locale
  * Worker in background: estrae i media dal link (metodo A, oppure cobalt
  * SOLO se l'utente ha confermato la dialog), li scarica in archivio locale
  * e aggiorna cronologia e notifiche.
+ *
+ * FIX v1.1.14 (il "logo scaricato al posto del video"): il CDN di TikTok a
+ * volte risponde HTTP 200 con l'immagine del LOGO invece del video (token
+ * scaduto o IP marcato). Ora ogni file scaricato viene VALIDATO (firma
+ * MP4/WebM per i video, niente HTML per le foto) e se il server ha servito
+ * un placeholder l'estrazione viene rifatta una volta con token freschi
+ * prima di arrendersi con un errore chiaro.
  */
 class DownloadWorker(
     context: Context,
@@ -51,7 +61,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
 
-            val content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
+            var content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
             AppLogger.log(
                 "WORKER",
                 "Estrazione riuscita: ${content.media.size} media, tipo=${content.contentType}, " +
@@ -68,31 +78,45 @@ class DownloadWorker(
                 File(app.filesDir, "media"),
                 SimpleDateFormat("yyyy-MM-dd", Locale.ITALY).format(Date()) + "/$recordId"
             )
-            val paths = mutableListOf<String>()
-            content.media.forEachIndexed { index, item ->
-                // FIX v1.1.13: passa anche il kind (VIDEO/PHOTO): gli URL dei CDN
-                // non hanno estensione e i video finivano salvati come .jpg
-                val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
-                val name = "${index + 1}.${ext}"
-                val dest = File(mediaDir, name)
-                AppLogger.log("WORKER", "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${item.url.take(150)}")
-                MediaDownloader.download(item.url, dest) { pct ->
-                    showProgressNotification(
-                        recordId.toInt(),
-                        "Download ${index + 1}/${content.media.size}... $pct%"
-                    )
-                }
-                AppLogger.log("WORKER", "Salvato in archivio: ${dest.absolutePath} (${dest.length()} byte)")
-                paths.add(dest.absolutePath)
+            // FIX v1.1.14: se il CDN serve un placeholder (il logo!) invece del
+            // media, ri-estraggo UNA volta con token freschi e riprovo
+            val paths = try {
+                downloadAllMedia(content, mediaDir, recordId)
+            } catch (e: BadMediaException) {
+                AppLogger.log(
+                    "WORKER",
+                    "PLACEHOLDER al posto del media (${e.message}): ri-estraggo con token freschi e riprovo"
+                )
+                content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
+                AppLogger.log(
+                    "WORKER",
+                    "Seconda estrazione: ${content.media.size} media, tipo=${content.contentType}"
+                )
+                downloadAllMedia(content, mediaDir, recordId)
             }
 
             val metadataText = buildMetadata(url, content, useExternal)
             val metaFile = File(mediaDir, "metadata.txt")
             metaFile.writeText(metadataText, Charsets.UTF_8)
 
-            val thumbnail = paths.firstOrNull {
+            var thumbnail = paths.firstOrNull {
                 !it.endsWith(".mp4") && !it.endsWith(".webm")
             } ?: paths.firstOrNull()
+            // FIX v1.1.14: anteprima del post (cover del video) scaricata a
+            // parte: in cronologia il video TikTok mostra la cover invece
+            // di una scatola vuota (Coil non decodifica i .mp4)
+            content.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { coverUrl ->
+                runCatching {
+                    val tf = File(mediaDir, "thumbnail.jpg")
+                    MediaDownloader.download(coverUrl, tf, kind = MediaKind.PHOTO) { }
+                    if (tf.length() > 1000) {
+                        thumbnail = tf.absolutePath
+                        AppLogger.log("WORKER", "Anteprima del post salvata (${tf.length()} byte)")
+                    }
+                }.onFailure {
+                    AppLogger.log("WORKER", "Anteprima non scaricata: ${it.message}")
+                }
+            }
 
             repo.updateExtraction(
                 recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumbnail,
@@ -140,9 +164,36 @@ class DownloadWorker(
         }
     }
 
+    /** Scarica tutti i media del contenuto nella cartella dell'archivio. */
+    private suspend fun downloadAllMedia(
+        content: ExtractedContent,
+        mediaDir: File,
+        recordId: Long
+    ): List<String> {
+        val paths = mutableListOf<String>()
+        content.media.forEachIndexed { index, item ->
+            // Il kind dice l'estensione: gli URL dei CDN non ce l'hanno
+            val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
+            val dest = File(mediaDir, "${index + 1}.${ext}")
+            AppLogger.log(
+                "WORKER",
+                "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${item.url.take(150)}"
+            )
+            MediaDownloader.download(item.url, dest, kind = item.kind) { pct ->
+                showProgressNotification(
+                    recordId.toInt(),
+                    "Download ${index + 1}/${content.media.size}... $pct%"
+                )
+            }
+            AppLogger.log("WORKER", "Salvato in archivio: ${dest.absolutePath} (${dest.length()} byte)")
+            paths.add(dest.absolutePath)
+        }
+        return paths
+    }
+
     private fun buildMetadata(
         url: String,
-        content: com.socialgrab.app.extract.ExtractedContent,
+        content: ExtractedContent,
         viaExternal: Boolean
     ): String = buildString {
         appendLine("URL originale: $url")

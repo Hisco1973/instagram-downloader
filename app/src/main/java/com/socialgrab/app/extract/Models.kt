@@ -15,7 +15,14 @@ data class ExtractedContent(
     val author: String,
     val postedAt: String,
     val likes: Long,
-    val contentType: ContentType
+    val contentType: ContentType,
+    /**
+     * Anteprima del post (cover del video): viene scaricata a parte come
+     * thumbnail dell'archivio, NON e' un media tra quelli scaricati.
+     * FIX v1.1.14: prima in cronologia un video TikTok mostrava una scatola
+     * vuota (Coil non decodifica i .mp4), ora mostra la cover.
+     */
+    val thumbnailUrl: String? = null
 )
 
 open class ExtractionException(message: String) : Exception(message)
