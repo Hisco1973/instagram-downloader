@@ -386,13 +386,13 @@ private fun RecentCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -406,7 +406,7 @@ private fun RecentCard(
                 } else if (content.status == ContentStatus.EXTRACTING || content.status == ContentStatus.DOWNLOADING ||
                     content.status == ContentStatus.QUEUED
                 ) {
-                    CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.primary)
+                    CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.primary)
                 } else {
                     TypeIcon(content.contentType)
                 }
@@ -434,7 +434,7 @@ private fun RecentCard(
                 }
             }
         }
-        Column(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(start = 2.dp, bottom = 2.dp)) {
             ContentCardActions(
                 content = content,
                 onSaveGallery = onSaveGallery,

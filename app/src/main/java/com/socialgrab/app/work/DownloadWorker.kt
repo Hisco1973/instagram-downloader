@@ -88,6 +88,7 @@ class DownloadWorker(
                 content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
             )
             showDoneNotification("Contenuto salvato in archivio")
+            cancelProgressNotification(recordId)
             Result.success()
         } catch (e: NeedsLoginException) {
             repo.updateExtraction(
@@ -95,6 +96,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
             showErrorNotification("Contenuto privato: serve il login Instagram")
+            cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: PrivateContentException) {
             repo.updateExtraction(
@@ -102,6 +104,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
             showErrorNotification(e.message ?: "Contenuto non accessibile")
+            cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: RateLimitException) {
             repo.updateExtraction(
@@ -109,6 +112,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
             showErrorNotification("Riprova tra poco: il social ha limitato le richieste")
+            cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: Exception) {
             repo.updateExtraction(
@@ -116,6 +120,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
             showErrorNotification(e.message ?: "Download non riuscito")
+            cancelProgressNotification(recordId)
             Result.failure()
         }
     }
@@ -169,6 +174,7 @@ class DownloadWorker(
             .setContentText(text)
             .setContentIntent(contentIntent())
             .setAutoCancel(true)
+            .setTimeoutAfter(6000)
             .build()
         notifySafe(SocialGrabApp.NOTIF_DOWNLOAD, notification)
     }
@@ -180,8 +186,15 @@ class DownloadWorker(
             .setContentText(text)
             .setContentIntent(contentIntent())
             .setAutoCancel(true)
+            .setTimeoutAfter(8000)
             .build()
         notifySafe(SocialGrabApp.NOTIF_DOWNLOAD, notification)
+    }
+
+    /** Rimuove la notifica di progresso del record: mai notifiche lasciate appiccicate. */
+    private fun cancelProgressNotification(recordId: Long) {
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        runCatching { manager.cancel(recordId.toInt()) }
     }
 
     private fun notifySafe(id: Int, notification: android.app.Notification) {

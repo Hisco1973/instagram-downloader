@@ -78,11 +78,21 @@ class WebViewExtractor(private val context: Context) {
                                     "return JSON.stringify({html:document.documentElement.outerHTML,title:document.title," +
                                     "ogdesc:m('og:description'),ogtitle:m('og:title'),ogvideo:m('og:video'),ogimage:m('og:image')})})()"
                             ) { raw ->
-                                val html = if (raw.isNullOrBlank() || raw == "null") "" else JsonUtil.unescape(raw)
-                                resultRef.set(CaptureResult(captured.toList(), html, view.title))
+                                // evaluateJavascript restituisce il valore CODIFICATO in JSON:
+                                // va decodificato DUE volte (stringa JSON -> oggetto JSON)
+                                val decoded = if (raw.isNullOrBlank() || raw == "null") "" else {
+                                    runCatching { org.json.JSONObject("{\"r\":$raw}").optString("r") }
+                                        .getOrDefault(raw)
+                                }
+                                val payload = if (decoded.isBlank()) null else {
+                                    runCatching { org.json.JSONObject(decoded) }.getOrNull()
+                                }
+                                val html = payload?.optString("html") ?: ""
+                                val title = payload?.optString("title") ?: ""
+                                resultRef.set(CaptureResult(captured.toList(), html, title))
                                 latch.countDown()
                             }
-                        }, 4000)
+                        }, 5000)
                     }
                 }
                 webView.loadUrl(url)

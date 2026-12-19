@@ -124,28 +124,47 @@ fun ContentCardActions(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        TextButton(onClick = onSaveGallery) {
-            Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(16.dp))
+        TextButton(
+            onClick = onSaveGallery,
+            modifier = Modifier.height(34.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+        ) {
+            Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(15.dp))
             Text(" Galleria", style = MaterialTheme.typography.labelMedium)
         }
-        TextButton(onClick = onSaveDownloads) {
-            Icon(Icons.Filled.Download, null, Modifier.size(16.dp))
+        TextButton(
+            onClick = onSaveDownloads,
+            modifier = Modifier.height(34.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+        ) {
+            Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
             Text(" Download", style = MaterialTheme.typography.labelMedium)
         }
         if (onRetryExternal != null) {
-            TextButton(onClick = onRetryExternal) {
-                Icon(Icons.Filled.ErrorOutline, null, Modifier.size(16.dp))
+            TextButton(
+                onClick = onRetryExternal,
+                modifier = Modifier.height(34.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
                 Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
             }
         }
-        TextButton(onClick = onOpen) {
-            Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
+        TextButton(
+            onClick = onOpen,
+            modifier = Modifier.height(34.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(15.dp))
         }
-        TextButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = Color(0xFFEF4444))
-            Text(" Elimina", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEF4444))
+        TextButton(
+            onClick = onDelete,
+            modifier = Modifier.height(34.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+        ) {
+            Icon(Icons.Filled.Delete, null, Modifier.size(15.dp), tint = Color(0xFFEF4444))
         }
     }
 }
