@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 12
-        versionName = "1.2.0"
+        versionName = "1.1.10"
     }
 
     val pinnedKeystore = file("signing.p12")
