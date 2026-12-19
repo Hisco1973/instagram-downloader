@@ -514,7 +514,8 @@ class InstagramExtractor(
             if (!response.isSuccessful) return null
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
             val reels = json.optJSONObject("reels") ?: return null
-            val reelKey = reels.keys().nextOrNull() ?: return null
+            val keysIterator = reels.keys()
+            val reelKey = if (keysIterator.hasNext()) keysIterator.next() else return null
             val items = reels.optJSONObject(reelKey)?.optJSONArray("items") ?: return null
             val media = mutableListOf<MediaItem>()
             var caption = ""
