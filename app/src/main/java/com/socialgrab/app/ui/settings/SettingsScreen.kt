@@ -16,7 +16,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,11 +27,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.socialgrab.app.BuildConfig
@@ -48,13 +45,15 @@ import com.socialgrab.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
-fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
+fun SettingsScreen(
+    onThemeChanged: (ThemeMode) -> Unit,
+    onOpenLogin: () -> Unit
+) {
     val viewModel: SettingsViewModel = viewModel { SettingsViewModel() }
     val loggedIn by viewModel.loggedIn.collectAsState()
     val username by viewModel.username.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
-    var showLogin by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
     val themeMode by viewModel.themeMode.collectAsState()
@@ -64,20 +63,6 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
         viewModel.events.collectLatest { snackbar.showSnackbar(it) }
     }
     LaunchedEffect(themeMode) { onThemeChanged(themeMode) }
-
-    if (showLogin) {
-        InstagramLoginScreen(
-            session = com.socialgrab.app.net.InstagramSession.get(
-                com.socialgrab.app.SocialGrabApp.get()
-            ),
-            onSuccess = {
-                viewModel.onWebLoginSuccess()
-                showLogin = false
-            },
-            onBack = { showLogin = false }
-        )
-        return
-    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -115,7 +100,7 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    TextButton(onClick = { showLogin = true }) { Text("Accedi (pagina Instagram)") }
+                    TextButton(onClick = onOpenLogin) { Text("Accedi (pagina Instagram)") }
                 }
             }
 
@@ -198,9 +183,9 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                             is UpdateChecker.CheckResult.Available ->
                                 UpdateBus.available.value = result.update
                             is UpdateChecker.CheckResult.UpToDate ->
-                                snackbar.showSnackbar("Sei gia' aggiornato (v${'$'}{result.current})")
+                                snackbar.showSnackbar("Sei gia' aggiornato (v${result.current})")
                             is UpdateChecker.CheckResult.Failed ->
-                                snackbar.showSnackbar("Controllo non riuscito: ${'$'}{result.reason}")
+                                snackbar.showSnackbar("Controllo non riuscito: ${result.reason}")
                         }
                     }
                 }) { Text("Controlla aggiornamenti") }
@@ -217,8 +202,6 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
     }
-
-
 
     if (showClearDialog) {
         AlertDialog(

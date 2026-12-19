@@ -6,7 +6,6 @@ import com.socialgrab.app.update.UpdateBus
 import com.socialgrab.app.update.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -38,9 +37,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import com.socialgrab.app.extract.LinkParser
+import com.socialgrab.app.net.InstagramSession
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
 import com.socialgrab.app.ui.home.SharedLinkBus
+import com.socialgrab.app.ui.settings.InstagramLoginScreen
 import com.socialgrab.app.ui.settings.SettingsScreen
 import com.socialgrab.app.ui.theme.SocialGrabTheme
 import com.socialgrab.app.ui.theme.ThemeMode
@@ -94,6 +95,20 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     var updateDownloading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var updateProgress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    // La schermata di login Instagram ora e' un OVERLAY A SCHERMO INTERO,
+    // sopra tutto il resto: prima viveva DENTRO la pagina del pager delle
+    // impostazioni e restava invisibile (schermo nero).
+    var showLoginScreen by rememberSaveable { mutableStateOf(false) }
+
+    if (showLoginScreen) {
+        InstagramLoginScreen(
+            session = InstagramSession.get(context),
+            onSuccess = { showLoginScreen = false },
+            onBack = { showLoginScreen = false }
+        )
+        return
+    }
+
     val tabs = remember {
         listOf(
             TabItem("home", "Home", Icons.Filled.Download),
@@ -124,7 +139,10 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             when (page) {
                 0 -> HomeScreen(onOpenHistory = { scope.launch { pagerState.animateScrollToPage(1) } })
                 1 -> HistoryScreen()
-                else -> SettingsScreen(onThemeChanged = onThemeChanged)
+                else -> SettingsScreen(
+                    onThemeChanged = onThemeChanged,
+                    onOpenLogin = { showLoginScreen = true }
+                )
             }
         }
     }
