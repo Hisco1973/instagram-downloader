@@ -88,6 +88,19 @@ class InstagramSession(context: Context) {
 
     fun username(): String? = prefs.getString(KEY_USERNAME, null)
 
+    /**
+     * Importa i cookie scritti dalla WebView del login (l'utente si e'
+     * autenticato a mano in un browser vero). Formato "nome=valore; ...",
+     * uguale a quello gia' salvato da login ajax.
+     */
+    fun saveWebCookies(raw: String) {
+        prefs.edit().putString(KEY_COOKIES, raw).apply()
+        com.socialgrab.app.core.AppLogger.log(
+            "SESSIONE",
+            "Cookie importati dalla WebView: " + raw.split(";").mapNotNull { it.substringBefore("=").trim().takeIf { it.isNotBlank() } }.joinToString(",")
+        )
+    }
+
     fun logout() {
         prefs.edit().remove(KEY_COOKIES).remove(KEY_USERNAME).apply()
     }

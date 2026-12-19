@@ -140,6 +140,15 @@ class WebViewExtractor(private val context: Context) {
                         if (isMediaUrl(u)) {
                             AppLogger.log("WEBVIEW", "Media intercettato: $u")
                             captured.add(u)
+                        } else {
+                            val lower = u.lowercase()
+                            if ((lower.contains("cdninstagram") || lower.contains("scontent") ||
+                                    lower.contains("tiktokcdn") || lower.contains("byteoversea")) &&
+                                (lower.contains("/v/t") || lower.contains(".mp4") ||
+                                    lower.contains(".jpg") || lower.contains(".webp"))
+                            ) {
+                                AppLogger.log("WEBVIEW", "Richiesta CDN vista (non catturata): $u")
+                            }
                         }
                         return null
                     }
@@ -275,6 +284,69 @@ class WebViewExtractor(private val context: Context) {
             .map { it.second }.distinct()
     }
 
+    /**
+     * Nel DOM renderizzato i media sono tag, non chiavi JSON: <img> (con
+     * srcset), <video src>, <source src> e poster. Esclude risorse statiche,
+     * avatar e URL blob.
+     */
+    private fun parseDomMedia(html: String): List<MediaItem> {
+        val media = mutableListOf<MediaItem>()
+
+        Regex("""<(video|source)[^>]*\ssrc="([^"]+)"""").findAll(html).forEach {
+            val u = it.groupValues[2]
+            if (u.startsWith("blob:")) {
+                AppLogger.log("WEBVIEW", "URL blob scartato (non scaricabile)")
+            } else if (u.startsWith("http") && u.lowercase().contains(".mp4")) {
+                media.add(MediaItem(u.replace("&amp;", "&"), MediaKind.VIDEO))
+            }
+        }
+        Regex("""<video[^>]*\sposter="([^"]+)"""").findAll(html).forEach {
+            val u = it.groupValues[1]
+            if (u.startsWith("http")) media.add(MediaItem(u.replace("&amp;", "&"), MediaKind.PHOTO))
+        }
+
+        Regex("""<img[^>]*>""").findAll(html).forEach { tagMatch ->
+            val tag = tagMatch.value
+            val srcset = Regex("""srcset="([^"]+)"""").find(tag)?.groupValues?.get(1)
+            val plainSrc = Regex("""\ssrc="([^"]+)"""").find(tag)?.groupValues?.get(1)
+            var bestUrl: String? = null
+            var bestWidth = -1
+            if (srcset != null) {
+                srcset.split(",").forEach { candidate ->
+                    val parts = candidate.trim().split(" ")
+                    val u = parts.firstOrNull() ?: return@forEach
+                    val w = parts.getOrNull(1)?.removeSuffix("w")?.toIntOrNull() ?: -1
+                    if (u.startsWith("http") && w > bestWidth) {
+                        bestWidth = w
+                        bestUrl = u
+                    }
+                }
+            }
+            if (bestUrl == null) bestUrl = plainSrc?.takeIf { it.startsWith("http") }
+            val u = bestUrl ?: return@forEach
+            val unescaped = u.replace("&amp;", "&")
+            val lower = unescaped.lowercase()
+            if (lower.contains("/rsrc.php") || lower.contains("static.cdninstagram") ||
+                lower.contains("data:image") || lower.contains("s150x150") ||
+                lower.contains("s320x320") || lower.contains("profile_pic")
+            ) return@forEach
+            if (!(lower.contains("scontent") || lower.contains("cdninstagr.am") ||
+                    lower.contains("cdninstagram") || lower.contains("byteoversea") ||
+                    lower.contains("tiktokcdn"))
+            ) return@forEach
+            media.add(MediaItem(unescaped, MediaKind.PHOTO))
+        }
+
+        val distinct = media.distinctBy { it.url }
+        distinct.take(5).forEach {
+            val host = java.net.URI(it.url).host ?: "?"
+            val ext = it.url.substringAfterLast('.', "").take(4)
+            AppLogger.log("WEBVIEW", "Candidato DOM: $host .${ext.take(4)} (${it.kind})")
+        }
+        AppLogger.log("WEBVIEW", "DOM: ${distinct.size} media candidati trovati")
+        return distinct
+    }
+
     /** Estrae un contenuto Instagram (post, reel, carosello) dalla pagina reale. */
     suspend fun extractInstagram(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         AppLogger.log("IG", "WebView: tentativo estrazione da $url")
@@ -292,6 +364,34 @@ class WebViewExtractor(private val context: Context) {
                 AppLogger.log("IG", "WebView embed: estratti ${it.media.size} media")
                 return@withContext it
             }
+        }
+        // Ultima spiaggia: nel DOM renderizzato i media sono <img>/<video>
+        val dom = parseDomMedia(result.html)
+        if (dom.isNotEmpty()) {
+            val domVideos = dom.filter { it.kind == MediaKind.VIDEO }
+            val domPhotos = dom.filter { it.kind == MediaKind.PHOTO }
+            val domMedia: List<MediaItem> = when {
+                (url.contains("/reel") || url.contains("/tv")) && domVideos.isNotEmpty() ->
+                    listOf(domVideos.first())
+                domVideos.isNotEmpty() && domPhotos.isEmpty() -> listOf(domVideos.first())
+                domVideos.isNotEmpty() -> domVideos
+                else -> domPhotos
+            }
+            AppLogger.log("IG", "WebView DOM: ${domMedia.size} media estratti")
+            val domCaption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(result.html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+            val domAuthor = Regex(""""username":"([^"]+)"""")
+                .find(result.html)?.groupValues?.get(1).orEmpty()
+            return@withContext ExtractedContent(
+                domMedia,
+                domCaption,
+                domAuthor,
+                "",
+                0,
+                if (domMedia.size > 1) ContentType.CAROUSEL
+                else if (domMedia.first().kind == MediaKind.VIDEO) ContentType.VIDEO
+                else ContentType.PHOTO
+            )
         }
         throw ExtractionException("Nessun media trovato nella pagina di Instagram [${diag(result)}]")
     }
@@ -365,6 +465,25 @@ class WebViewExtractor(private val context: Context) {
 
         val distinct = media.distinctBy { it.url }
         if (distinct.isEmpty()) {
+            // Nel DOM renderizzato i media sono <img>/<video>, non chiavi JSON
+            val dom = parseDomMedia(result.html)
+            if (dom.isNotEmpty()) {
+                val domVideos = dom.filter { it.kind == MediaKind.VIDEO }
+                val domPhotos = dom.filter { it.kind == MediaKind.PHOTO }
+                val domMedia: List<MediaItem> = when {
+                    domVideos.isNotEmpty() -> listOf(domVideos.first())
+                    else -> domPhotos
+                }
+                AppLogger.log("THREADS", "WebView DOM: ${domMedia.size} media estratti")
+                return@withContext ExtractedContent(
+                    domMedia,
+                    caption,
+                    author,
+                    "",
+                    0,
+                    if (domMedia.size > 1) ContentType.ALBUM else ContentType.PHOTO
+                )
+            }
             throw ExtractionException("Nessun media trovato nella pagina Threads [${diag(result)}]")
         }
         // Un post Threads ha al piu' un video; i post foto hanno N immagini reali

@@ -21,10 +21,9 @@ object MediaDownloader {
                 .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.UA_CHROME_MOBILE)
                 .header("Accept", "*/*")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-            // Il CDN video di TikTok risponde 403 senza il Referer giusto
-            if (url.contains("tiktokcdn") || url.contains("tiktokv") ||
-                url.contains("byteoversea") || url.contains("muscdn")
-            ) {
+            // Il CDN video di TikTok risponde 403 senza il Referer giusto:
+            // vale per QUALSIASI host tiktok (tiktok.com, webapp-prime, cdn, ...)
+            if (url.contains("tiktok", ignoreCase = true)) {
                 builder.header("Referer", "https://www.tiktok.com/")
             }
             val request = builder.build()

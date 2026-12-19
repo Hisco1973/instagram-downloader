@@ -101,7 +101,7 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    TextButton(onClick = { showLogin = true }) { Text("Accedi") }
+                    TextButton(onClick = { showLogin = true }) { Text("Accedi (pagina Instagram)") }
                 }
             }
 
@@ -205,10 +205,17 @@ fun SettingsScreen(onThemeChanged: (ThemeMode) -> Unit) {
     }
 
     if (showLogin) {
-        LoginDialog(
-            onDismiss = { showLogin = false },
-            onLogin = { user, pass, code, onResult -> viewModel.login(user, pass, code, onResult) }
+        InstagramLoginScreen(
+            session = com.socialgrab.app.net.InstagramSession.get(
+                com.socialgrab.app.SocialGrabApp.get()
+            ),
+            onSuccess = {
+                viewModel.onWebLoginSuccess()
+                showLogin = false
+            },
+            onBack = { showLogin = false }
         )
+        return
     }
 
     if (showClearDialog) {
@@ -242,67 +249,4 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
-}
-
-@Composable
-private fun LoginDialog(
-    onDismiss: () -> Unit,
-    onLogin: (String, String, String?, (Boolean, String) -> Unit) -> Unit
-) {
-    var user by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var twoFactor by rememberSaveable { mutableStateOf("") }
-    var needsTwoFactor by rememberSaveable { mutableStateOf(false) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Accedi a Instagram") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = user,
-                    onValueChange = { user = it },
-                    label = { Text("Nome utente o email") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation()
-                )
-                if (needsTwoFactor) {
-                    OutlinedTextField(
-                        value = twoFactor,
-                        onValueChange = { twoFactor = it },
-                        label = { Text("Codice 2FA") },
-                        singleLine = true
-                    )
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onLogin(user, password, twoFactor.takeIf { it.isNotBlank() }) { ok, result ->
-                        if (ok) onDismiss()
-                        else if (result == "2fa") {
-                            needsTwoFactor = true
-                            error = "Inserisci il codice di verifica a due fattori"
-                        } else {
-                            error = "Credenziali non valide o errore di rete, riprova"
-                        }
-                    }
-                },
-                enabled = user.isNotBlank() && password.isNotBlank() &&
-                    (!needsTwoFactor || twoFactor.isNotBlank())
-            ) { Text("Accedi") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annulla") }
-        }
-    )
-}
+}\n

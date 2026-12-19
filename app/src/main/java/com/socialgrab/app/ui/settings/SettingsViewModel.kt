@@ -34,24 +34,10 @@ class SettingsViewModel : ViewModel() {
         prefs.edit().putString("theme", mode.name).apply()
     }
 
-    fun login(user: String, password: String, twoFactor: String?, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = session.login(user, password, twoFactor)
-            when (result) {
-                is InstagramSession.LoginResult.Success -> {
-                    loggedIn.value = true
-                    username.value = session.username()
-                    _events.emit("Accesso a Instagram riuscito")
-                    onResult(true, "successo")
-                }
-                InstagramSession.LoginResult.NeedTwoFactor ->
-                    onResult(false, "2fa")
-                is InstagramSession.LoginResult.Error -> {
-                    _events.emit("Accesso non riuscito")
-                    onResult(false, "errore")
-                }
-            }
-        }
+    fun onWebLoginSuccess() {
+        loggedIn.value = true
+        username.value = session.username()
+        viewModelScope.launch { _events.emit("Accesso a Instagram riuscito") }
     }
 
     fun logout() {

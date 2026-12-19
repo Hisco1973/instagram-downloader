@@ -33,9 +33,6 @@ class TikTokExtractor(private val context: android.content.Context) {
             com.socialgrab.app.core.AppLogger.log(
                 "TIKTOK", "Pagina: HTTP ${response.code}, ${html.length} byte"
             )
-            if (html.contains("Verify") || html.contains("captcha") || html.contains("sec_validate")) {
-                com.socialgrab.app.core.AppLogger.log("TIKTOK", "TikTok ha servito la pagina di verifica")
-            }
 
             parseUniversalJson(html)?.let { return it }
 
@@ -54,6 +51,14 @@ class TikTokExtractor(private val context: android.content.Context) {
                 return ExtractedContent(
                     listOf(MediaItem(playAddrs.first(), MediaKind.VIDEO)),
                     caption, author, "", likes, ContentType.VIDEO
+                )
+            }
+            // Marcatore di verifica: ha senso solo qui, quando l'estrazione fallita
+            if (html.contains("sec_validate") || html.contains("secsdk") ||
+                html.contains("verify", ignoreCase = true)
+            ) {
+                com.socialgrab.app.core.AppLogger.log(
+                    "TIKTOK", "TikTok ha servito la pagina di verifica (estrazione fallita)"
                 )
             }
             // Fallback con WebView headless: browser reale, aggira i blocchi
