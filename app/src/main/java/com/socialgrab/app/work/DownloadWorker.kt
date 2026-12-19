@@ -100,6 +100,7 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             Result.success()
         } catch (e: NeedsLoginException) {
+            AppLogger.log("WORKER", "SERVE LOGIN: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
@@ -108,6 +109,7 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: PrivateContentException) {
+            AppLogger.log("WORKER", "PRIVATO/NON ACCESSIBILE: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
@@ -116,6 +118,7 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: RateLimitException) {
+            AppLogger.log("WORKER", "RATE LIMIT: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, "Riprova tra poco: troppe richieste", emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal

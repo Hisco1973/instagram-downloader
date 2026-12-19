@@ -305,8 +305,8 @@ class InstagramExtractor(
                 bestImgUrl = u
             }
         }
-        // Escludi icone e loghi: solo immagini con larghezza plausibile
-        if (bestImgWidth >= 400 || bestImgWidth < 0) {
+        // Escludi icone e loghi (le icone sono <=150px), non le foto piccole vere
+        if (bestImgWidth >= 200 || bestImgWidth < 0) {
             bestImgUrl?.let { out.add(MediaItem(it, MediaKind.PHOTO)) }
         }
     }
@@ -350,8 +350,18 @@ class InstagramExtractor(
     }
 
     private fun extractStory(url: String): ExtractedContent {
+        // Le storie pubbliche si provano prima senza login (WebView, come il browser)
         if (!session.isLoggedIn()) {
-            throw NeedsLoginException("Per scaricare le storie serve l'accesso a Instagram")
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia: tentativo senza login via WebView")
+            try {
+                return webViewExtractor.extractInstagram(url)
+            } catch (e: ExtractionException) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login non riuscita: ${e.message}")
+                throw NeedsLoginException(
+                    "Storia non scaricabile senza login: apri Impostazioni e accedi a Instagram, " +
+                        "poi riprova questo link"
+                )
+            }
         }
         val request = Request.Builder()
             .url(url)

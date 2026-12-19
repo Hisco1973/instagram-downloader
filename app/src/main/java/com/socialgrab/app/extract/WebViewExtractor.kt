@@ -40,13 +40,52 @@ class WebViewExtractor(private val context: Context) {
 
     private val captured = Collections.synchronizedSet(LinkedHashSet<String>())
 
+    /** Legge l'HTML della pagina via JavaScript; se e' la pagina vera, chiude l'attesa. */
+    private fun evaluateAndCapture(
+        view: WebView,
+        finishedUrl: String,
+        latch: CountDownLatch,
+        resultRef: AtomicReference<CaptureResult?>,
+        done: AtomicBoolean
+    ) {
+        if (done.get()) return
+        view.evaluateJavascript(
+            "(function(){var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''};" +
+                "return JSON.stringify({html:document.documentElement.outerHTML,title:document.title," +
+                "ogdesc:m('og:description'),ogtitle:m('og:title'),ogvideo:m('og:video'),ogimage:m('og:image')})})()"
+        ) { raw ->
+            // evaluateJavascript restituisce il valore CODIFICATO in JSON:
+            // va decodificato DUE volte (stringa JSON -> oggetto JSON)
+            val decoded = if (raw.isNullOrBlank() || raw == "null") "" else {
+                runCatching { org.json.JSONObject("{\"r\":$raw}").optString("r") }
+                    .getOrDefault(raw)
+            }
+            val payload = if (decoded.isBlank()) null else {
+                runCatching { org.json.JSONObject(decoded) }.getOrNull()
+            }
+            val html = payload?.optString("html") ?: ""
+            val title = payload?.optString("title") ?: ""
+            AppLogger.log(
+                "WEBVIEW",
+                "Lettura HTML: ${html.length} caratteri, titolo='$title', media intercettati=${captured.size}"
+            )
+            if (html.length > 20000 || captured.isNotEmpty()) {
+                if (done.compareAndSet(false, true)) {
+                    resultRef.set(CaptureResult(captured.toList(), html, title, finishedUrl))
+                    latch.countDown()
+                }
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun loadAndCapture(url: String, timeoutSeconds: Long): CaptureResult {
         AppLogger.log("WEBVIEW", "Avvio caricamento pagina: $url")
         captured.clear()
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<CaptureResult?>()
-        val finishedOnce = AtomicBoolean(false)
+        val done = AtomicBoolean(false)
+        val finishCount = AtomicInteger(0)
         val consentTries = AtomicInteger(0)
         val webViewRef = AtomicReference<WebView?>()
         val mainHandler = Handler(Looper.getMainLooper())
@@ -82,6 +121,11 @@ class WebViewExtractor(private val context: Context) {
                     }
 
                     override fun onPageFinished(view: WebView, finishedUrl: String) {
+                        // I deep link non web (es. barcelona://) non sono pagine HTML: ignora
+                        if (!finishedUrl.startsWith("http")) {
+                            AppLogger.log("WEBVIEW", "URL non web ignorato: $finishedUrl")
+                            return
+                        }
                         AppLogger.log("WEBVIEW", "Pagina caricata: $finishedUrl")
                         // Consenso cookie UE: premi "Accetta tutti" e attendi
                         // il caricamento della pagina vera.
@@ -97,39 +141,15 @@ class WebViewExtractor(private val context: Context) {
                             ) { clicked ->
                                 if (clicked == "\"1\"") {
                                     AppLogger.log("WEBVIEW", "Consenso cookie accettato, attesa nuova pagina")
-                                    view.postDelayed({ latch.countDown() }, 12000)
                                     return@evaluateJavascript
                                 }
                             }
                         }
-                        if (!finishedOnce.compareAndSet(false, true)) return
-                        view.postDelayed({
-                            view.evaluateJavascript(
-                                "(function(){var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:''};" +
-                                    "return JSON.stringify({html:document.documentElement.outerHTML,title:document.title," +
-                                    "ogdesc:m('og:description'),ogtitle:m('og:title'),ogvideo:m('og:video'),ogimage:m('og:image')})})()"
-                            ) { raw ->
-                                // evaluateJavascript restituisce il valore CODIFICATO in JSON:
-                                // va decodificato DUE volte (stringa JSON -> oggetto JSON)
-                                val decoded = if (raw.isNullOrBlank() || raw == "null") "" else {
-                                    runCatching { org.json.JSONObject("{\"r\":$raw}").optString("r") }
-                                        .getOrDefault(raw)
-                                }
-                                val payload = if (decoded.isBlank()) null else {
-                                    runCatching { org.json.JSONObject(decoded) }.getOrNull()
-                                }
-                                val html = payload?.optString("html") ?: ""
-                                val title = payload?.optString("title") ?: ""
-                                AppLogger.log(
-                                    "WEBVIEW",
-                                    "HTML finale: ${html.length} caratteri, titolo='$title', media intercettati=${captured.size}"
-                                )
-                                resultRef.set(
-                                    CaptureResult(captured.toList(), html, title, finishedUrl)
-                                )
-                                latch.countDown()
-                            }
-                        }, 6000)
+                        // Piu' tentativi di lettura: la pagina vera puo' arrivare dopo
+                        // redirect e l'HTML puo' rendersi in ritardo (SPA)
+                        for (delay in longArrayOf(4000, 9000, 15000, 21000)) {
+                            view.postDelayed({ evaluateAndCapture(view, finishedUrl, latch, resultRef, done) }, delay)
+                        }
                     }
 
                     override fun onReceivedError(
@@ -151,7 +171,12 @@ class WebViewExtractor(private val context: Context) {
 
         val completed = latch.await(timeoutSeconds, TimeUnit.SECONDS)
         if (!completed) {
-            AppLogger.log("WEBVIEW", "Timeout dopo ${timeoutSeconds}s (pagina: ${resultRef.get() != null})")
+            done.set(true)
+            AppLogger.log(
+                "WEBVIEW",
+                "Timeout dopo ${timeoutSeconds}s (html=${resultRef.get()?.html?.length ?: 0} caratteri, " +
+                    "media=${captured.size})"
+            )
         }
         mainHandler.post {
             runCatching {
@@ -159,7 +184,7 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return resultRef.get() ?: CaptureResult(captured.toList(), "", null)
+        return resultRef.get() ?: CaptureResult(captured.toList(), "", null, url)
     }
 
     /** Descrizione diagnostica del risultato WebView, inclusa negli errori. */
@@ -171,14 +196,14 @@ class WebViewExtractor(private val context: Context) {
 
     private fun isMediaUrl(url: String): Boolean {
         val lower = url.lowercase()
-        val goodHost = lower.contains("cdninstagram.com") || lower.contains("cdninstagr.am") ||
-            lower.contains("tiktokcdn") || lower.contains("tiktokv") ||
-            lower.contains("byteoversea") || lower.contains("muscdn")
+        // Escludi risorse statiche dell'app (favicon, icone, sprite) e avatar
+        if (lower.contains("/rsrc.php") || lower.contains("static.cdninstagram.com") ||
+            lower.contains("static.xx") || lower.contains("s150x150") || lower.contains("s320x320")
+        ) return false
+        val goodHost = lower.contains("scontent") || lower.contains("cdninstagr.am") ||
+            lower.contains("video.cdninstagram") || lower.contains("tiktokcdn") ||
+            lower.contains("tiktokv") || lower.contains("byteoversea") || lower.contains("muscdn")
         if (!goodHost) return false
-        // Escludi avatar, icone e miniature piccole (pattern sNNNxNNN nell'URL)
-        val sizeHint = Regex("""/s(\d+)x\d+/""").find(lower)?.groupValues?.get(1)?.toIntOrNull()
-        if (sizeHint != null && sizeHint < 400) return false
-        if (lower.contains("s150x150") || lower.contains("s320x320") || lower.contains("static.xx")) return false
         return lower.contains(".mp4") || lower.contains(".jpg") || lower.contains(".webp")
     }
 
@@ -192,7 +217,7 @@ class WebViewExtractor(private val context: Context) {
             .findAll(html).forEach {
                 urls.add((it.groupValues[1].toIntOrNull() ?: 0) to JsonUtil.unescape(it.groupValues[2]))
             }
-        return urls.filter { it.first >= 400 }.sortedByDescending { it.first }
+        return urls.filter { it.first >= 200 }.sortedByDescending { it.first }
             .map { it.second }.distinct()
     }
 

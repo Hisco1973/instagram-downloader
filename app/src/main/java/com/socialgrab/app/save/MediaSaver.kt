@@ -101,7 +101,10 @@ object MediaSaver {
         "png" -> "image/png"
         "webp" -> "image/webp"
         "webm" -> "video/webm"
-        else -> if (file.length() > 0) "video/mp4" else "application/octet-stream"
+        "mp4", "3gp" -> "video/mp4"
+        "txt" -> "text/plain"
+        "json" -> "application/json"
+        else -> "application/octet-stream"
     }
 
     fun existingInGallery(context: Context, displayName: String, isVideo: Boolean): Uri? {

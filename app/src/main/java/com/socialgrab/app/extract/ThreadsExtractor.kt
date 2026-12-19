@@ -31,7 +31,7 @@ class ThreadsExtractor(private val context: android.content.Context) {
             }
             Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""").findAll(html).forEach {
                 val width = it.groupValues[1].toIntOrNull() ?: 0
-                if (width >= 400) {
+                if (width >= 200) {
                     items.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
                 }
             }
