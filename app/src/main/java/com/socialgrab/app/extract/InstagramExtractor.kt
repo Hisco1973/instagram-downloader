@@ -45,7 +45,11 @@ class InstagramExtractor(
             ?: throw ExtractionException("Link Instagram non riconosciuto: manca il codice del post")
 
         val limiter = com.socialgrab.app.net.DomainRateLimiter.get()
-        if (limiter.isPaused("instagram.com")) {
+        // FIX v1.1.16: la pausa rate limit vale solo per le richieste ANONIME.
+        // Se Ale e' loggato, i cookie della sessione girano a parte: non
+        // blocchiamo tutto per 10 minuti (prima un reel moriva solo perche'
+        // un post scaricato 2 minuti prima aveva fatto scattare la pausa)
+        if (limiter.isPaused("instagram.com") && !session.isLoggedIn()) {
             val minuti = limiter.remainingPauseMs("instagram.com") / 60000
             com.socialgrab.app.core.AppLogger.log("IG", "Dominio in pausa rate limit, mancano ~$minuti min")
             throw RateLimitException(
@@ -254,6 +258,14 @@ class InstagramExtractor(
                 "IG", "graphql: HTTP ${response.code}, ${text.length} byte, body=${text.take(400)}"
             )
             if (text.contains("require_login") || text.contains("Attendi qualche minuto")) {
+                if (session.isLoggedIn()) {
+                    // FIX v1.1.16: loggato -> niente pausa e niente errore:
+                    // si prosegue con gli altri metodi (sessione + WebView)
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "graphql: Instagram chiede attesa, ma la sessione c'e': proseguo senza pausa"
+                    )
+                    return null
+                }
                 com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
                 com.socialgrab.app.core.AppLogger.log("IG", "graphql: Instagram chiede login/attesa, dominio in pausa 10 min")
                 throw RateLimitException(
@@ -418,6 +430,14 @@ class InstagramExtractor(
                 "IG", "mediaInfo GET $baseUrl -> HTTP ${response.code}, ${body.length} byte, body=${body.take(400)}"
             )
             if (body.contains("require_login") || body.contains("Attendi qualche minuto")) {
+                if (session.isLoggedIn()) {
+                    // FIX v1.1.16: loggato -> niente pausa del dominio:
+                    // il tentativo con la sessione deve poter partire
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "mediaInfo: Instagram chiede attesa (sessione attiva: niente pausa, proseguo)"
+                    )
+                    return null
+                }
                 com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
                 com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo: Instagram chiede login/attesa, dominio in pausa 10 min")
                 return null
@@ -568,7 +588,16 @@ class InstagramExtractor(
                 ?: Regex(""""pk":(\d{8,})""").find(html)?.groupValues?.get(1)
         }
         if (pk == null) {
-            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: pk non trovato nella pagina")
+            // FIX v1.1.16: la pagina della storia spesso e' il muro anonimo e il
+            // pk non c'e'. Lo chiedo all'API del profilo partendo dallo
+            // username che sta nell'URL (/stories/{username}/...)
+            val username = Regex("""/stories/([A-Za-z0-9._]+)/""").find(url)?.groupValues?.get(1)
+            if (username != null) {
+                pk = pkFromUsername(username)
+            }
+        }
+        if (pk == null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: pk non trovato (nemmeno via profilo)")
             return null
         }
         com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: pk=$pk, chiamo l'API")
@@ -611,6 +640,35 @@ class InstagramExtractor(
                 .format(Date(takenAt * 1000)) else ""
             return ExtractedContent(media.distinctBy { it.url }, caption, author, postedAt, 0, ContentType.STORY)
         }
+    }
+
+    /**
+     * FIX v1.1.16: ricava il pk dell'utente dal suo username tramite
+     * web_profile_info (serve per le storie quando la pagina della storia
+     * non contiene il pk).
+     */
+    private fun pkFromUsername(username: String): String? {
+        return runCatching {
+            val request = Request.Builder()
+                .url("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username")
+                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Referer", "https://www.instagram.com/$username/")
+                .build()
+            session.client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "web_profile_info @$username: HTTP ${response.code}, ${body.length} byte"
+                )
+                if (!response.isSuccessful) return null
+                org.json.JSONObject(body)
+                    .optJSONObject("data")?.optJSONObject("user")?.optString("pk")
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+            }
+        }.getOrNull()
     }
 
     private suspend fun extractStory(url: String): ExtractedContent {

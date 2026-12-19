@@ -118,6 +118,22 @@ class DownloadWorker(
                 }
             }
 
+            // FIX v1.1.16: miniatura leggera della cover per la card in
+            // cronologia (anche per i post foto, che prima mostravano
+            // l'originale da 1+ MB in un box da 56dp)
+            runCatching {
+                val coverSrc = File(thumbnail)
+                if (coverSrc.exists() && coverSrc.length() > 0) {
+                    val coverThumb = File(
+                        File(File(app.filesDir, "thumbs"), recordId.toString()),
+                        "cover.jpg"
+                    )
+                    if (com.socialgrab.app.util.ThumbnailGenerator.generate(coverSrc, coverThumb, false)) {
+                        AppLogger.log("WORKER", "Miniatura cover generata (${coverThumb.length()} byte)")
+                    }
+                }
+            }
+
             repo.updateExtraction(
                 recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumbnail,
                 content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
@@ -170,6 +186,8 @@ class DownloadWorker(
         mediaDir: File,
         recordId: Long
     ): List<String> {
+        val app = applicationContext as SocialGrabApp
+        val thumbsDir = File(File(app.filesDir, "thumbs"), recordId.toString())
         val paths = mutableListOf<String>()
         content.media.forEachIndexed { index, item ->
             // Il kind dice l'estensione: gli URL dei CDN non ce l'hanno
@@ -185,8 +203,25 @@ class DownloadWorker(
                     "Download ${index + 1}/${content.media.size}... $pct%"
                 )
             }
+            // FIX v1.1.16: un file quasi vuoto (0 byte, come il 13.png scaricato
+            // dal post gothcons) e' un fallimento del CDN, non un media:
+            // lo scarto invece di metterlo in archivio
+            if (dest.length() < 100) {
+                AppLogger.log("WORKER", "File quasi vuoto (${dest.length()} byte): scartato")
+                runCatching { dest.delete() }
+                return@forEachIndexed
+            }
             AppLogger.log("WORKER", "Salvato in archivio: ${dest.absolutePath} (${dest.length()} byte)")
             paths.add(dest.absolutePath)
+            // FIX v1.1.16: miniatura LEGGERA (pochi KB) per la griglia in-app:
+            // la cronologia non carica piu' gli originali come anteprime
+            val isVideo = item.kind == MediaKind.VIDEO
+            val thumb = File(thumbsDir, "${dest.nameWithoutExtension}.jpg")
+            if (com.socialgrab.app.util.ThumbnailGenerator.generate(dest, thumb, isVideo)) {
+                AppLogger.log("WORKER", "Miniatura generata: ${thumb.name} (${thumb.length()} byte)")
+            } else {
+                AppLogger.log("WORKER", "Miniatura non generata per ${dest.name}")
+            }
         }
         return paths
     }

@@ -1,12 +1,19 @@
 package com.socialgrab.app.ui.history
 
 import android.content.Intent
+import android.widget.MediaController
+import android.widget.Toast
+import android.widget.VideoView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,50 +21,61 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.core.net.toUri
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
-import com.socialgrab.app.data.ContentStatus
-import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.PlatformLabel
@@ -200,16 +218,25 @@ fun HistoryScreen() {
                 viewModel.reload(content)
                 detail = null
             },
-            onDelete = {
-                viewModel.delete(content)
+            onDelete = { deleteFiles ->
+                viewModel.delete(content, deleteFiles)
                 detail = null
+            },
+            onSaveToGallery = { paths, onDone ->
+                viewModel.saveToGallery(content, paths, onDone)
             }
         )
     }
 }
 
+/**
+ * FIX v1.1.16 (richieste di Ale):
+ * - il nome dell'ACCOUNT (autore) in alto a sinistra nella card
+ * - anteprima con la miniatura LEGGERA (thumbs/{id}/cover.jpg), non l'originale
+ */
 @Composable
 private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
@@ -227,14 +254,26 @@ private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
+                val coverThumb = File(
+                    File(context.filesDir, "thumbs"),
+                    content.id.toString() + "/cover.jpg"
+                )
                 val thumb = content.thumbnailPath
-                if (thumb != null && File(thumb).exists()) {
-                    AsyncImage(model = File(thumb), contentDescription = null, modifier = Modifier.size(56.dp))
-                } else {
-                    TypeIcon(content.contentType)
+                when {
+                    coverThumb.exists() -> AsyncImage(model = coverThumb, contentDescription = null, modifier = Modifier.size(56.dp))
+                    thumb != null && File(thumb).exists() -> AsyncImage(model = File(thumb), contentDescription = null, modifier = Modifier.size(56.dp))
+                    else -> TypeIcon(content.contentType)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                // Nome dell'account da cui e' stato scaricato il post
+                Text(
+                    content.author.ifBlank { PlatformLabel(content.platform) },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -262,65 +301,345 @@ private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Dettaglio del post a schermo intero DENTRO l'app (v1.1.16):
+ * - griglia con le miniature leggere, tap su una foto = la vedi a schermo
+ *   intero nell'app, tap su un video = parte il player nell'app
+ * - selezione multipla: spunti sulle foto, "salva in galleria" solo quelle
+ *   scelte (1, 3, 4... anche in un post da 20 file)
+ * - cancellazione a scelta: post + file, oppure solo post (i file restano)
+ */
 @Composable
 private fun DetailDialog(
     content: ContentEntity,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onReload: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: (deleteFiles: Boolean) -> Unit,
+    onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
+    var viewer by remember { mutableStateOf<String?>(null) }
+    var selectMode by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmDelete by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("${PlatformLabel(content.platform)} · ${typeLabel(content.contentType)}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val thumb = content.thumbnailPath
-                if (thumb != null && File(thumb).exists()) {
-                    AsyncImage(
-                        model = File(thumb),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp))
+    var askFiles by remember { mutableStateOf(false) }
+
+    val files = remember(content.id) {
+        content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }
+    }
+    val thumbsDir = remember(content.id) {
+        File(File(context.filesDir, "thumbs"), content.id.toString())
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp)
+            ) {
+                // Header: account in alto a sinistra + chiudi
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            content.author.ifBlank { PlatformLabel(content.platform) },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
+                            StatusBadge(content.status, content.viaExternal)
+                            Text(
+                                SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date(content.createdAt)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, "Chiudi")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                if (content.caption.isNotBlank()) {
+                    Text(
+                        content.caption,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (content.postedAt.isNotBlank()) LabeledText("Data del post", content.postedAt)
+                if (content.likes > 0) LabeledText("Like", content.likes.toString())
+                if (content.savedToGallery) LabeledText("In galleria", "sì")
+                content.errorMessage?.let { LabeledText("Errore", it) }
+                Spacer(Modifier.height(8.dp))
+
+                // Barra azioni
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AssistChip(
+                        onClick = {
+                            selectMode = !selectMode
+                            if (!selectMode) selected.clear()
+                        },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.CheckBox, null, Modifier.size(16.dp))
+                                Text(if (selectMode) " Fine selezione" else " Seleziona")
+                            }
+                        }
+                    )
+                    AssistChip(
+                        onClick = {
+                            onSaveToGallery(files) { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(16.dp))
+                                Text(" Tutto in galleria")
+                            }
+                        }
+                    )
+                    AssistChip(
+                        onClick = onReload,
+                        label = { Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)) }
+                    )
+                    AssistChip(
+                        onClick = onOpen,
+                        label = { Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp)) }
+                    )
+                    AssistChip(
+                        onClick = { confirmDelete = true },
+                        label = {
+                            Icon(
+                                Icons.Filled.Delete, null, Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     )
                 }
-                LabeledText("Autore", content.author.ifBlank { "-" })
-                LabeledText("Data del post", content.postedAt.ifBlank { "-" })
-                LabeledText("Like", content.likes.toString())
-                LabeledText("In galleria", if (content.savedToGallery) "sì" else "no")
-                LabeledText("In Download", if (content.savedToDownloads) "sì" else "no")
-                LabeledText("Via servizio esterno", if (content.viaExternal) "sì" else "no")
-                LabeledText("Didascalia", content.caption.ifBlank { "-" })
-                content.errorMessage?.let { LabeledText("Errore", it) }
+
+                // Barra di selezione multipla
+                if (selectMode) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Tocca i file da salvare in galleria",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val selectedCount = files.count { selected[it] == true }
+                        Button(
+                            onClick = {
+                                val chosen = files.filter { selected[it] == true }
+                                onSaveToGallery(chosen) { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = selectedCount > 0
+                        ) {
+                            Text("Salva selezione ($selectedCount)")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // Griglia dei media con miniature leggere
+                if (files.isEmpty()) {
+                    Text(
+                        "Nessun file in archivio per questo post.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(files, key = { it }) { path ->
+                            val thumb = File(thumbsDir, File(path).nameWithoutExtension + ".jpg")
+                            MediaGridItem(
+                                path = path,
+                                thumbFile = if (thumb.exists()) thumb else File(path),
+                                selectMode = selectMode,
+                                isSelected = selected[path] == true,
+                                onOpen = { viewer = path },
+                                onToggle = { selected[path] = !(selected[path] ?: false) }
+                            )
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AssistChip(onClick = onOpen, label = { Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp)) })
-                Spacer(Modifier.width(6.dp))
-                AssistChip(onClick = onReload, label = { Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)) })
-                Spacer(Modifier.width(6.dp))
-                AssistChip(onClick = { confirmDelete = true }, label = {
-                    Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-                })
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Chiudi") }
         }
-    )
+    }
+
+    // Visualizzatore in-app: foto a schermo intero o player video
+    viewer?.let { path ->
+        val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true)
+        if (isVideo) {
+            VideoPlayerDialog(path = path, onDismiss = { viewer = null })
+        } else {
+            PhotoViewerDialog(path = path, onDismiss = { viewer = null })
+        }
+    }
+
+    // Cancellazione: prima conferma, poi scelta file si/no
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Eliminare il contenuto?") },
-            text = { Text("Verranno rimossi i media in archivio locale e la voce dalla cronologia.") },
+            title = { Text("Eliminare il post dalla cronologia?") },
+            text = { Text("Poi scegli se cancellare anche i file originali.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Elimina") }
+                TextButton(onClick = { confirmDelete = false; askFiles = true }) { Text("Elimina") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("Annulla") }
             }
         )
+    }
+    if (askFiles) {
+        AlertDialog(
+            onDismissRequest = { askFiles = false },
+            title = { Text("Cancellare anche i file?") },
+            text = { Text("Scegli cosa fare con i file originali di questo post.") },
+            confirmButton = {
+                Column {
+                    TextButton(onClick = { askFiles = false; onDelete(true) }) {
+                        Text("Post + file (libera spazio)")
+                    }
+                    TextButton(onClick = { askFiles = false; onDelete(false) }) {
+                        Text("Solo post (i file restano sul telefono)")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askFiles = false }) { Text("Annulla") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MediaGridItem(
+    path: String,
+    thumbFile: File,
+    selectMode: Boolean,
+    isSelected: Boolean,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit
+) {
+    val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true)
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .then(
+                if (selectMode && isSelected)
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+                else Modifier
+            )
+            .clickable { if (selectMode) onToggle() else onOpen() }
+    ) {
+        AsyncImage(
+            model = thumbFile,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        if (isVideo) {
+            Icon(
+                Icons.Filled.PlayArrow, "Video",
+                modifier = Modifier.size(36.dp).align(Alignment.Center),
+                tint = Color.White
+            )
+        }
+        if (selectMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggle() },
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+        }
+    }
+}
+
+/** Foto a schermo intero DENTRO l'app: tap ovunque per chiudere. */
+@Composable
+private fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black).clickable { onDismiss() },
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = File(path),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit
+            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) { Text("Chiudi", color = Color.White) }
+        }
+    }
+}
+
+/** Player video DENTRO l'app (VideoView, zero dipendenze extra). */
+@Composable
+private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        var videoView by remember { mutableStateOf<VideoView?>(null) }
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxWidth(),
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        setVideoPath(path)
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setOnPreparedListener { player -> player.start() }
+                        videoView = this
+                    }
+                }
+            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) { Text("Chiudi", color = Color.White) }
+        }
+        DisposableEffect(path) {
+            onDispose { runCatching { videoView?.stopPlayback() } }
+        }
     }
 }
 
@@ -330,13 +649,4 @@ private fun LabeledText(label: String, value: String) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium)
     }
-}
-
-private fun typeLabel(contentType: ContentType): String = when (contentType) {
-    ContentType.PHOTO -> "Foto"
-    ContentType.VIDEO -> "Video"
-    ContentType.CAROUSEL -> "Carosello"
-    ContentType.STORY -> "Storia"
-    ContentType.ALBUM -> "Album"
-    ContentType.UNKNOWN -> "Contenuto"
 }

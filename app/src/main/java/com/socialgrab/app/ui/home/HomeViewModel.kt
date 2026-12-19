@@ -199,7 +199,7 @@ class HomeViewModel : ViewModel() {
 
     fun deleteSelected(ids: List<Long>) {
         viewModelScope.launch {
-            ids.forEach { repo.delete(it) }
+            ids.forEach { repo.delete(it, deleteFiles = true) }
             _events.emit(HomeEvent.Message("Eliminati ${ids.size} contenuti"))
         }
     }
@@ -212,7 +212,7 @@ class HomeViewModel : ViewModel() {
     fun confirmDelete(confirmed: Boolean) {
         val content = pendingDelete.value ?: return
         pendingDelete.value = null
-        if (confirmed) viewModelScope.launch { repo.delete(content.id) }
+        if (confirmed) viewModelScope.launch { repo.delete(content.id, deleteFiles = true) }
     }
 
     fun cancelExternalConfirm() { pendingExternal.value = null }
