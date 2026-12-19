@@ -41,7 +41,7 @@ class WebViewExtractor(private val context: Context) {
     private val captured = Collections.synchronizedSet(LinkedHashSet<String>())
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun loadAndCapture(url: String, timeoutSeconds: Long): CaptureResult? {
+    private fun loadAndCapture(url: String, timeoutSeconds: Long): CaptureResult {
         AppLogger.log("WEBVIEW", "Avvio caricamento pagina: $url")
         captured.clear()
         val latch = CountDownLatch(1)
@@ -190,7 +190,7 @@ class WebViewExtractor(private val context: Context) {
         }
         Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""")
             .findAll(html).forEach {
-                urls.add(it.groupValues[1].toIntOrNull() ?: 0 to JsonUtil.unescape(it.groupValues[2]))
+                urls.add((it.groupValues[1].toIntOrNull() ?: 0) to JsonUtil.unescape(it.groupValues[2]))
             }
         return urls.filter { it.first >= 400 }.sortedByDescending { it.first }
             .map { it.second }.distinct()
