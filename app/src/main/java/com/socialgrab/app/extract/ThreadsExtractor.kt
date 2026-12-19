@@ -24,7 +24,7 @@ class ThreadsExtractor(private val context: android.content.Context) {
         } else if (url.contains("/share/")) {
             // Secondo tentativo: il redirect lo fa JavaScript, l'URL del post
             // si vede solo nella catena di pagine caricate dal WebView
-            val resolved = webViewExtractor.resolveUrlViaWebView(url) { it.contains("/post/") }
+            val resolved = webViewExtractor.resolveUrlViaWebView(url, match = { it.contains("/post/") })
             if (resolved != null) {
                 canonical = resolved.substringBefore("?")
                 log("share risolto via WebView in: $canonical")
