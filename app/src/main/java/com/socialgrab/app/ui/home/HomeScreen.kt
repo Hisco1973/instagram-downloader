@@ -69,7 +69,7 @@ import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.ui.components.ContentCardActions
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.MediaThumbnails
-import com.socialgrab.app.util.MediaViewer
+import com.socialgrab.app.ui.components.MediaViewerDialog
 import com.socialgrab.app.ui.components.GradientButton
 import com.socialgrab.app.ui.components.PlatformLabel
 import com.socialgrab.app.ui.components.StatusBadge
@@ -92,6 +92,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+    var viewerPath by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -263,7 +264,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
                         onRetryExternal = { viewModel.askExternal(content) },
-                        onOpenFile = { path -> MediaViewer.open(context, File(path)) },
+                        onOpenFile = { path -> viewerPath = path },
                         onSaveSingle = { path -> viewModel.saveSingleFile(content, path) }
                     )
                 }
@@ -298,17 +299,26 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     }
 
     showDeleteDialog?.let { content ->
+        // FIX v1.1.17 (richiesta di Ale): scelta se cancellare ANCHE i file
+        // originali o solo il post dalla lista. Prima cancellava tutto e basta.
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = null; viewModel.confirmDelete(false) },
+            onDismissRequest = { showDeleteDialog = null; viewModel.confirmDelete(null) },
             title = { Text("Eliminare il contenuto?") },
-            text = { Text("Verranno rimossi i media in archivio locale e la voce dalla cronologia.") },
+            text = { Text("Scegli se cancellare anche i file originali o solo il post dalla lista.") },
             confirmButton = {
                 TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(true) }) {
-                    Text("Elimina", color = Color(0xFFEF4444))
+                    Text("Post + file", color = Color(0xFFEF4444))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(false) }) { Text("Annulla") }
+                Row {
+                    TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(false) }) {
+                        Text("Solo post")
+                    }
+                    TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(null) }) {
+                        Text("Annulla")
+                    }
+                }
             }
         )
     }
@@ -317,19 +327,33 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showDeleteSelectedDialog = false },
             title = { Text("Eliminare ${selectedIds.size} contenuti?") },
-            text = { Text("Verranno rimossi i media in archivio locale e le voci dalla cronologia.") },
+            text = { Text("Scegli se cancellare anche i file originali o solo i post dalla lista.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteSelectedDialog = false
-                    viewModel.deleteSelected(selectedIds.toList())
+                    viewModel.deleteSelected(selectedIds.toList(), deleteFiles = true)
                     selectedIds.clear()
                     selectionMode = false
-                }) { Text("Elimina", color = androidx.compose.ui.graphics.Color(0xFFEF4444)) }
+                }) { Text("Post + file", color = androidx.compose.ui.graphics.Color(0xFFEF4444)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
+                Row {
+                    TextButton(onClick = {
+                        showDeleteSelectedDialog = false
+                        viewModel.deleteSelected(selectedIds.toList(), deleteFiles = false)
+                        selectedIds.clear()
+                        selectionMode = false
+                    }) { Text("Solo post") }
+                    TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
+                }
             }
         )
+    }
+
+    // Visualizzatore in-app (v1.1.17): tap su una miniatura in Home apre
+    // foto/video DENTRO l'app, non piu' intent esterni che fallivano in silenzio
+    viewerPath?.let { path ->
+        MediaViewerDialog(path = path, onDismiss = { viewerPath = null })
     }
 
     if (showDuplicateDialog) {

@@ -197,10 +197,14 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    fun deleteSelected(ids: List<Long>) {
+    fun deleteSelected(ids: List<Long>, deleteFiles: Boolean) {
         viewModelScope.launch {
-            ids.forEach { repo.delete(it, deleteFiles = true) }
-            _events.emit(HomeEvent.Message("Eliminati ${ids.size} contenuti"))
+            ids.forEach { repo.delete(it, deleteFiles = deleteFiles) }
+            _events.emit(
+                HomeEvent.Message(
+                    "Eliminati ${ids.size} contenuti" + if (deleteFiles) " (con file)" else " (file conservati)"
+                )
+            )
         }
     }
 
@@ -209,10 +213,17 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch { _events.emit(HomeEvent.ConfirmDelete(content)) }
     }
 
-    fun confirmDelete(confirmed: Boolean) {
+    /**
+     * FIX v1.1.17: deleteFiles = true -> cancella post + file originali,
+     * false -> cancella SOLO il post (i file restano sul telefono),
+     * null -> annullato, non fare niente.
+     */
+    fun confirmDelete(deleteFiles: Boolean?) {
         val content = pendingDelete.value ?: return
         pendingDelete.value = null
-        if (confirmed) viewModelScope.launch { repo.delete(content.id, deleteFiles = true) }
+        if (deleteFiles != null) {
+            viewModelScope.launch { repo.delete(content.id, deleteFiles = deleteFiles) }
+        }
     }
 
     fun cancelExternalConfirm() { pendingExternal.value = null }

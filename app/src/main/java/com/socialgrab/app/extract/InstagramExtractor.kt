@@ -648,7 +648,8 @@ class InstagramExtractor(
      * non contiene il pk).
      */
     private fun pkFromUsername(username: String): String? {
-        return runCatching {
+        // Metodo 1: API web_profile_info (come fa il browser)
+        val viaApi = runCatching {
             val request = Request.Builder()
                 .url("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username")
                 .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
@@ -663,10 +664,37 @@ class InstagramExtractor(
                 com.socialgrab.app.core.AppLogger.log(
                     "IG", "web_profile_info @$username: HTTP ${response.code}, ${body.length} byte"
                 )
-                if (!response.isSuccessful) return null
+                if (!response.isSuccessful) return@runCatching null
+                if (body.isBlank() || body.trimStart().startsWith("<")) {
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "web_profile_info @$username: risposta HTML (muro login?), non JSON"
+                    )
+                    return@runCatching null
+                }
                 org.json.JSONObject(body)
                     .optJSONObject("data")?.optJSONObject("user")?.optString("pk")
                     ?.takeIf { it.isNotBlank() && it != "null" }
+            }
+        }.getOrNull()
+        if (viaApi != null) return viaApi
+        // Metodo 2 (FIX v1.1.17): pagina del profilo in HTML: contiene
+        // profilePage_<pk> e/o "pk":"<pk>" anche quando l'API risponde male
+        return runCatching {
+            val request = Request.Builder()
+                .url("https://www.instagram.com/$username/")
+                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            session.client.newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "profilo @$username (HTML): HTTP ${response.code}, ${html.length} byte"
+                )
+                if (!response.isSuccessful) return@runCatching null
+                Regex("profilePage_(\\d{6,})").find(html)?.groupValues?.get(1)
+                    ?: Regex("\"pk\":\"(\\d{6,})\"").find(html)?.groupValues?.get(1)
+                    ?: Regex("\\\"pk\\\":\\\"(\\d{6,})\\\"").find(html)?.groupValues?.get(1)
             }
         }.getOrNull()
     }
@@ -685,36 +713,61 @@ class InstagramExtractor(
                 )
             }
         }
-        // Metodo provato con sessione: reels_media (storie scadono in ~1h, download immediato)
+        // Metodo provato con sessione: reels_media (storie scadono in ~1h, download immediato).
+        // reels_media con il pk dell'utente restituisce il vassoio COMPLETO:
+        // TUTTE le storie attive dell'account (e' quello che vuole Ale quando
+        // la storia del link non si trova: scarica tutte quelle dell'account).
         try {
             extractStoryViaReelsMedia(url)?.let { return it }
         } catch (e: ExtractionException) {
             com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media non riuscita: ${e.message}")
         }
-        // Fallback: regex sull'HTML della pagina della storia
+        // Fallback 1: regex sull'HTML della pagina della storia
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
-        session.client.newCall(request).execute().use { response ->
-            val html = response.body?.string().orEmpty()
-            if (!response.isSuccessful || html.contains("Page Not Found")) {
-                throw ExtractionException("Storia non disponibile: potrebbe essere scaduta o eliminata")
-            }
+        val html = session.client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "Storia fallback HTML: HTTP ${response.code}, ${body.length} byte"
+            )
+            if (response.isSuccessful && !body.contains("Page Not Found")) body else ""
+        }
+        if (html.isNotBlank()) {
             val items = mutableListOf<MediaItem>()
             Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(html).forEach {
                 items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
             }
-            Regex(""""image_versions2":\{"candidates":\[\{"width":\d+,"height":\d+,"url":"([^"]+)"""").findAll(html).forEach {
-                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+            Regex(""""image_versions2":\{"candidates":\[\{"width":(\d+),"height":\d+,"url":"([^"]+)"""") .findAll(html).forEach {
+                items.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
             }
-            if (items.isEmpty()) {
-                throw ExtractionException("Storia non disponibile: potrebbe essere scaduta o eliminata")
+            if (items.isNotEmpty()) {
+                val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+                return ExtractedContent(items.distinctBy { it.url }, "", author, "", 0, ContentType.STORY)
             }
-            val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-            return ExtractedContent(items.distinctBy { it.url }, "", author, "", 0, ContentType.STORY)
         }
+        // Fallback 2 (FIX v1.1.17): WebView AUTENTICATA come ultima spiaggia.
+        // Con i cookie di sessione nel CookieManager la pagina della storia
+        // carica come nel browser e l'hook JS cattura i media anche quando
+        // le API rispondono male.
+        val username = Regex("/stories/([A-Za-z0-9._]+)/").find(url)?.groupValues?.get(1)
+        try {
+            val viaWebView = webViewExtractor.extractInstagram(url)
+            com.socialgrab.app.core.AppLogger.log(
+                "IG", "Storia via WebView autenticata: ${viaWebView.media.size} media"
+            )
+            return viaWebView
+        } catch (e: Exception) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia via WebView non riuscita: ${e.message}")
+        }
+        throw ExtractionException(
+            if (!username.isNullOrBlank())
+                "Nessuna storia attiva trovata per @$username: le storie durano 24 ore, " +
+                    "quella del link potrebbe essere scaduta (provati: API storie, pagina, WebView)"
+            else "Storia non disponibile: potrebbe essere scaduta o eliminata"
+        )
     }
 }

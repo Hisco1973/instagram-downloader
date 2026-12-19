@@ -1,9 +1,7 @@
 package com.socialgrab.app.ui.history
 
 import android.content.Intent
-import android.widget.MediaController
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,7 +51,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -69,7 +66,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
@@ -78,6 +74,7 @@ import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.ui.components.EmptyState
+import com.socialgrab.app.ui.components.MediaViewerDialog
 import com.socialgrab.app.ui.components.PlatformLabel
 import com.socialgrab.app.ui.components.StatusBadge
 import com.socialgrab.app.ui.components.TypeIcon
@@ -498,12 +495,7 @@ private fun DetailDialog(
 
     // Visualizzatore in-app: foto a schermo intero o player video
     viewer?.let { path ->
-        val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true)
-        if (isVideo) {
-            VideoPlayerDialog(path = path, onDismiss = { viewer = null })
-        } else {
-            PhotoViewerDialog(path = path, onDismiss = { viewer = null })
-        }
+        MediaViewerDialog(path = path, onDismiss = { viewer = null })
     }
 
     // Cancellazione: prima conferma, poi scelta file si/no
@@ -584,61 +576,6 @@ private fun MediaGridItem(
                 onCheckedChange = { onToggle() },
                 modifier = Modifier.align(Alignment.TopEnd)
             )
-        }
-    }
-}
-
-/** Foto a schermo intero DENTRO l'app: tap ovunque per chiudere. */
-@Composable
-private fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black).clickable { onDismiss() },
-            contentAlignment = Alignment.Center
-        ) {
-            AsyncImage(
-                model = File(path),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) { Text("Chiudi", color = Color.White) }
-        }
-    }
-}
-
-/** Player video DENTRO l'app (VideoView, zero dipendenze extra). */
-@Composable
-private fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        var videoView by remember { mutableStateOf<VideoView?>(null) }
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth(),
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        setVideoPath(path)
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener { player -> player.start() }
-                        videoView = this
-                    }
-                }
-            )
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) { Text("Chiudi", color = Color.White) }
-        }
-        DisposableEffect(path) {
-            onDispose { runCatching { videoView?.stopPlayback() } }
         }
     }
 }
