@@ -12,14 +12,21 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Aggiornamento in-app: controlla la Release piu' recente su GitHub, scarica
- * l'APK (SocialGrab_v1.x.x.apk) e avvia l'installazione sopra la versione
- * esistente, senza disinstallare nulla.
+ * Aggiornamento in-app: controlla la Release piu' recente su GitHub e
+ * scarica l'APK (SocialGrab_v1.x.x.apk) avviando l'installazione sopra la
+ * versione esistente, senza disinstallare nulla.
+ *
+ * Non usa l'API di GitHub (rate limit severo: 60 richieste/ora per IP,
+ * facilmente superato su reti mobili): legge il redirect della pagina
+ * "releases/latest" su github.com, che non e' limitato, e costruisce da li
+ * il link diretto all'APK.
  */
 object UpdateChecker {
 
-    private const val REPO_LATEST =
-        "https://api.github.com/repos/Hisco1973/instagram-downloader/releases/latest"
+    private const val REPO_URL =
+        "https://github.com/Hisco1973/instagram-downloader"
+    private const val LATEST_PAGE = "$REPO_URL/releases/latest"
+    private const val ASSET_API = "https://api.github.com/repos/Hisco1973/instagram-downloader/releases/latest"
 
     data class Update(val version: String, val current: String, val apkUrl: String, val apkName: String)
 
@@ -31,45 +38,75 @@ object UpdateChecker {
 
     suspend fun check(currentVersion: String): CheckResult = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder()
-                .url(REPO_LATEST)
-                .header("User-Agent", "SocialGrab-Android")
-                .header("Accept", "application/vnd.github+json")
-                .header("Cache-Control", "no-cache")
-                .build()
+            val tag = latestTagFromRedirect()
+                ?: return@withContext latestTagFromApi(currentVersion)
+                    ?: CheckResult.Failed("impossibile leggere la versione piu' recente da GitHub")
+            if (!isNewer(tag, currentVersion)) return@withContext CheckResult.UpToDate(currentVersion)
+
+            val apkName = "SocialGrab_v$tag.apk"
+            val directUrl = "$REPO_URL/releases/download/v$tag/$apkName"
+            val apkUrl = if (assetExists(directUrl)) directUrl else {
+                latestTagFromApi(currentVersion)?.let { return@withContext it }
+                directUrl
+            }
+            CheckResult.Available(Update(tag, currentVersion, apkUrl, apkName))
+        } catch (e: Exception) {
+            CheckResult.Failed(e.message ?: "errore di rete")
+        }
+    }
+
+    /**
+     * La pagina /releases/latest reindirizza a /releases/tag/vX.Y.Z:
+     * segue il redirect e legge il tag dall'URL finale.
+     */
+    private fun latestTagFromRedirect(): String? {
+        val request = Request.Builder()
+            .url(LATEST_PAGE)
+            .header("User-Agent", "SocialGrab-Android")
+            .build()
+        return runCatching {
             StealthHttpClient.client().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext CheckResult.Failed(
-                        "GitHub ha risposto ${response.code} (API rate limit? Riprova tra poco)"
-                    )
-                }
-                val json = runCatching {
-                    JSONObject(response.body?.string().orEmpty())
-                }.getOrElse { return@withContext CheckResult.Failed("risposta non valida da GitHub") }
+                val finalUrl = response.request.url.toString()
+                Regex("""/releases/tag/v([0-9.]+)""").find(finalUrl)?.groupValues?.get(1)
+            }
+        }.getOrNull()
+    }
+
+    private fun assetExists(url: String): Boolean = runCatching {
+        val request = Request.Builder().url(url).head()
+            .header("User-Agent", "SocialGrab-Android")
+            .build()
+        StealthHttpClient.client().newCall(request).execute().use { response -> response.isSuccessful }
+    }.getOrDefault(false)
+
+    /** Fallback via API (puo' andare in rate limit 403). */
+    private fun latestTagFromApi(currentVersion: String): CheckResult? {
+        val request = Request.Builder()
+            .url(ASSET_API)
+            .header("User-Agent", "SocialGrab-Android")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        return runCatching {
+            StealthHttpClient.client().newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val json = JSONObject(response.body?.string().orEmpty())
                 val tag = json.optString("tag_name").removePrefix("v")
-                if (tag.isBlank()) return@withContext CheckResult.Failed("nessuna release trovata")
-                if (!isNewer(tag, currentVersion)) return@withContext CheckResult.UpToDate(currentVersion)
-                val assets = json.optJSONArray("assets")
-                    ?: return@withContext CheckResult.Failed("release senza allegati APK")
+                if (tag.isBlank() || !isNewer(tag, currentVersion)) {
+                    return@use CheckResult.UpToDate(currentVersion)
+                }
+                val assets = json.optJSONArray("assets") ?: return@use null
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name")
                     if (name.endsWith(".apk")) {
-                        return@withContext CheckResult.Available(
-                            Update(
-                                version = tag,
-                                current = currentVersion,
-                                apkUrl = asset.optString("browser_download_url"),
-                                apkName = name
-                            )
+                        return@use CheckResult.Available(
+                            Update(tag, currentVersion, asset.optString("browser_download_url"), name)
                         )
                     }
                 }
-                CheckResult.Failed("nessun APK trovato nella release v$tag")
+                null
             }
-        } catch (e: Exception) {
-            CheckResult.Failed(e.message ?: "errore di rete")
-        }
+        }.getOrNull()
     }
 
     fun isNewer(candidate: String, current: String): Boolean {
