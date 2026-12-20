@@ -2,7 +2,10 @@ package com.socialgrab.app.ui.history
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -105,6 +108,18 @@ fun HistoryScreen(
 
     var showClearDialog by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<ContentEntity?>(null) }
+
+    // FIX v1.1.21 (richieste di Ale): selezione multipla dei POST in
+    // Cronologia (long-press su un post), cancellazione a scelta e back
+    // che annulla la selezione
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<Long>() }
+    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds.clear()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -224,12 +239,68 @@ fun HistoryScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
+            // FIX v1.1.21: barra della selezione multipla (come in Home)
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${selectedIds.size} selezionati",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row {
+                        IconButton(onClick = {
+                            if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
+                        }) {
+                            Icon(
+                                Icons.Filled.Delete, "Elimina selezionati",
+                                tint = Color(0xFFEF4444)
+                            )
+                        }
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedIds.clear()
+                        }) {
+                            Icon(
+                                Icons.Filled.Close, "Chiudi selezione",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             if (contents.isEmpty()) {
                 EmptyState("Nessun contenuto in cronologia con questi filtri.")
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(contents, key = { it.id }) { content ->
-                        HistoryCard(content, onClick = { detail = content })
+                        HistoryCard(
+                            content = content,
+                            selectionMode = selectionMode,
+                            selected = selectedIds.contains(content.id),
+                            onClick = {
+                                if (selectionMode) {
+                                    if (selectedIds.contains(content.id)) selectedIds.remove(content.id)
+                                    else selectedIds.add(content.id)
+                                    if (selectedIds.isEmpty()) selectionMode = false
+                                } else {
+                                    detail = content
+                                }
+                            },
+                            onLongClick = {
+                                selectionMode = true
+                                if (!selectedIds.contains(content.id)) selectedIds.add(content.id)
+                            }
+                        )
                     }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
@@ -247,6 +318,34 @@ fun HistoryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text("Annulla") }
+            }
+        )
+    }
+
+    // FIX v1.1.21: cancellazione dei post selezionati con la scelta dei file
+    if (showDeleteSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = { Text("Eliminare ${selectedIds.size} contenuti?") },
+            text = { Text("Scegli se cancellare anche i file originali o solo i post dalla lista.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteSelectedDialog = false
+                    viewModel.deleteSelected(selectedIds.toList(), deleteFiles = true)
+                    selectedIds.clear()
+                    selectionMode = false
+                }) { Text("Post + file", color = Color(0xFFEF4444)) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showDeleteSelectedDialog = false
+                        viewModel.deleteSelected(selectedIds.toList(), deleteFiles = false)
+                        selectedIds.clear()
+                        selectionMode = false
+                    }) { Text("Solo post") }
+                    TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
+                }
             }
         )
     }
@@ -279,14 +378,35 @@ fun HistoryScreen(
  * FIX v1.1.16 (richieste di Ale):
  * - il nome dell'ACCOUNT (autore) in alto a sinistra nella card
  * - anteprima con la miniatura LEGGERA (thumbs/{id}/cover.jpg), non l'originale
+ * FIX v1.1.21 (richieste di Ale):
+ * - long-press = selezione multipla dei post (come in Home)
+ * - per i post video senza cover.jpg si usa la miniatura del primo file
+ *   (il frame del video), niente piu' icona al posto della thumb
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
+private fun HistoryCard(
+    content: ContentEntity,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
+) {
     val context = LocalContext.current
+    val cardShape = RoundedCornerShape(18.dp)
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            else MaterialTheme.colorScheme.surface
+        )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -304,9 +424,17 @@ private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
                     File(context.filesDir, "thumbs"),
                     content.id.toString() + "/cover.jpg"
                 )
+                // FIX v1.1.21: per i vecchi post video (scaricati prima del fix
+                // della cover) si usa la miniatura del primo file: il frame
+                // del video estratto da MediaMetadataRetriever
+                val firstFileThumb = File(
+                    File(context.filesDir, "thumbs"),
+                    content.id.toString() + "/1.jpg"
+                )
                 val thumb = content.thumbnailPath
                 when {
                     coverThumb.exists() -> AsyncImage(model = coverThumb, contentDescription = null, modifier = Modifier.size(56.dp))
+                    firstFileThumb.exists() -> AsyncImage(model = firstFileThumb, contentDescription = null, modifier = Modifier.size(56.dp))
                     thumb != null && File(thumb).exists() -> AsyncImage(model = File(thumb), contentDescription = null, modifier = Modifier.size(56.dp))
                     else -> TypeIcon(content.contentType)
                 }
@@ -400,6 +528,14 @@ private fun DetailDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // FIX v1.1.21 (richiesta di Ale): DENTRO il Dialog il BackHandler
+        // intercetta il tasto indietro / gesto dal bordo: se la selezione dei
+        // file e' attiva si esce dalla selezione e si RESTA nel post
+        // (il back con selezione spenta chiude il post, come gia' faceva)
+        BackHandler(enabled = selectMode) {
+            selectMode = false
+            selected.clear()
+        }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(16.dp)
@@ -561,7 +697,13 @@ private fun DetailDialog(
                                 selectMode = selectMode,
                                 isSelected = selected[path] == true,
                                 onOpen = { viewer = path },
-                                onToggle = { selected[path] = !(selected[path] ?: false) }
+                                onToggle = { selected[path] = !(selected[path] ?: false) },
+                                // FIX v1.1.21 (richiesta di Ale): tenere premuto
+                                // su una foto/video fa partire la selezione
+                                onLongPress = {
+                                    if (!selectMode) selectMode = true
+                                    selected[path] = true
+                                }
                             )
                         }
                     }
@@ -696,6 +838,7 @@ private fun DetailDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaGridItem(
     path: String,
@@ -703,7 +846,8 @@ private fun MediaGridItem(
     selectMode: Boolean,
     isSelected: Boolean,
     onOpen: () -> Unit,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onLongPress: () -> Unit = {}
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true)
     val shape = RoundedCornerShape(10.dp)
@@ -717,7 +861,10 @@ private fun MediaGridItem(
                     Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
                 else Modifier
             )
-            .clickable { if (selectMode) onToggle() else onOpen() }
+            .combinedClickable(
+                onClick = { if (selectMode) onToggle() else onOpen() },
+                onLongClick = onLongPress
+            )
     ) {
         AsyncImage(
             model = thumbFile,

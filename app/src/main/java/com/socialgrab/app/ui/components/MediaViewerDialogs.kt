@@ -37,6 +37,9 @@ import java.io.File
 @Composable
 fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // FIX v1.1.21 (richiesta di Ale): il tasto indietro e il gesto dal
+        // bordo chiudono SEMPRE la foto aperta
+        androidx.activity.compose.BackHandler { onDismiss() }
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black).clickable { onDismiss() },
             contentAlignment = Alignment.Center
@@ -59,6 +62,9 @@ fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
 @Composable
 fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // FIX v1.1.21 (richiesta di Ale): il tasto indietro e il gesto dal
+        // bordo chiudono SEMPRE il video aperto (e fermano la riproduzione)
+        androidx.activity.compose.BackHandler { onDismiss() }
         var videoView by remember { mutableStateOf<VideoView?>(null) }
         Box(
             modifier = Modifier.fillMaxSize().background(Color.Black),

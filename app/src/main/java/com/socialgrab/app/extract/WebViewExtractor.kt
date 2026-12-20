@@ -332,7 +332,7 @@ class WebViewExtractor(private val context: Context) {
                         }
                         // Piu' tentativi di lettura: la pagina vera puo' arrivare dopo
                         // redirect e l'HTML puo' rendersi in ritardo (SPA)
-                        for (delay in longArrayOf(4000, 9000, 15000, 21000)) {
+                        for (delay in longArrayOf(3000, 6000, 10000, 14000)) {
                             mainHandler.postDelayed({
                                 evaluateAndCapture(
                                     view, finishedUrl, latch, resultRef, done, pageUrls,
@@ -350,7 +350,7 @@ class WebViewExtractor(private val context: Context) {
                                 ) { }
                                 AppLogger.log("WEBVIEW", "Piano B: scroll per forzare il lazy-load dei media")
                             }
-                        }, 8000)
+                        }, 6000)
                     }
 
                     override fun onReceivedError(
@@ -785,7 +785,7 @@ class WebViewExtractor(private val context: Context) {
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
         val mediaId = shortcode?.let { shortcodeToMediaId(it) }
 
-        val mainResult = loadAndCapture(url, 30, requireMedia = true, wantCode = shortcode)
+        val mainResult = loadAndCapture(url, 22, requireMedia = true, wantCode = shortcode)
 
         if (shortcode != null) {
             // 1. SOLO i media del post giusto: match rigoroso su code/pk
@@ -801,7 +801,7 @@ class WebViewExtractor(private val context: Context) {
                     "apiMedia=${mainResult.apiMedia.size}): provo la pagina embed"
             )
             // 2. Pagina embed: anonima, contiene SOLO i media del post
-            val embedResult = loadAndCapture("https://www.instagram.com/p/$shortcode/embed/captioned/", 30)
+            val embedResult = loadAndCapture("https://www.instagram.com/p/$shortcode/embed/captioned/", 20)
             parseInstagramCapture(url, embedResult, isEmbed = true)?.let {
                 AppLogger.log("IG", "WebView embed: estratti ${it.media.size} media")
                 return@withContext it

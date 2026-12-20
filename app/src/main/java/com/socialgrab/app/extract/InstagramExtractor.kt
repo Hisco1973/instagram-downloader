@@ -60,6 +60,39 @@ class InstagramExtractor(
         // 1. Pagina del post: fornisce csrftoken, LSD e (a volte) i media incorporati
         val steps = StringBuilder()
         com.socialgrab.app.core.AppLogger.log("IG", "Estrazione shortcode=$shortcode url=$url")
+
+        // FIX v1.1.21 (richiesta di Ale: "10 minuti con estrazione"): se Ale
+        // e' LOGGATO, il percorso veloce e' mediaInfo con la sessione (1-2
+        // richieste) e SUBITO la WebView: i metodi anonimi (pagina, graphql,
+        // embed) quasi sempre sbattono nel muro di login e sprecano decine
+        // di secondi prima di arrivare alla WebView, che e' quella che funziona.
+        var webViewTried = false
+        if (session.isLoggedIn()) {
+            val mediaIdFast = mediaIdFromShortcode(shortcode)
+            if (mediaIdFast != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "LOGGATO: mediaInfo con sessione subito (percorso veloce)")
+                val fastInfo = tryMediaInfo(mediaIdFast, withSession = true)
+                if (fastInfo != null) {
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "mediaInfo sessione: OK, ${fastInfo.media.size} media (percorso veloce)"
+                    )
+                    return fastInfo
+                }
+            }
+            com.socialgrab.app.core.AppLogger.log("IG", "LOGGATO: mediaInfo sessione rifiutata, WebView direttamente")
+            webViewTried = true
+            try {
+                webViewExtractor.extractInstagram(url).let { return it }
+            } catch (e: RateLimitException) {
+                throw e
+            } catch (e: ExtractionException) {
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "WebView (percorso veloce) non riuscita: ${e.message}, provo i metodi lenti"
+                )
+                steps.append("webViewVeloce: ${e.message}; ")
+            }
+        }
+
         val page = fetchPostPage(shortcode)
         com.socialgrab.app.core.AppLogger.log("IG", "Metodo paginaPost: ${page.html.length} byte ricevuti, parse in corso")
         val embedded = parsePolarisInHtml(page.html)
@@ -128,11 +161,18 @@ class InstagramExtractor(
         steps.append("embed: nessun media; ")
 
         // 5. Estrazione con WebView headless: browser reale, aggira i blocchi anti-bot
-        try {
-            webViewExtractor.extractInstagram(url).let { return it }
-        } catch (e: ExtractionException) {
-            throw ExtractionException(e.message.toString() + " | " + steps)
+        // (FIX v1.1.21: se la WebView e' gia' stata provata nel percorso
+        // veloce da loggati, qui si va dritti all'errore senza rifare 30s)
+        if (!webViewTried) {
+            try {
+                webViewExtractor.extractInstagram(url).let { return it }
+            } catch (e: ExtractionException) {
+                throw ExtractionException(e.message.toString() + " | " + steps)
+            }
         }
+        throw PrivateContentException(
+            "Contenuto non raggiungibile: potrebbe essere privato, rimosso o temporaneamente bloccato. Riprova tra poco. [$steps]"
+        )
 
         throw PrivateContentException(
             "Contenuto non raggiungibile: potrebbe essere privato, rimosso o temporaneamente bloccato. Riprova tra poco."

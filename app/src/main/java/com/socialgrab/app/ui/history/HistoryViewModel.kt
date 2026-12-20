@@ -77,6 +77,11 @@ class HistoryViewModel : ViewModel() {
         viewModelScope.launch { repo.delete(content.id, deleteFiles) }
     }
 
+    /** FIX v1.1.21: cancellazione dei POST selezionati in Cronologia. */
+    fun deleteSelected(ids: List<Long>, deleteFiles: Boolean) {
+        viewModelScope.launch { ids.forEach { repo.delete(it, deleteFiles) } }
+    }
+
     /**
      * FIX v1.1.16: salva in Galleria SOLO i file selezionati da Ale
      * (1, 3, 4... anche in un post da 20 foto).

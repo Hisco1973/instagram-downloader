@@ -12,9 +12,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Download
@@ -24,9 +30,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -207,22 +215,57 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     }
 
     incomingLink?.let { url ->
+        // FIX v1.1.21 (richiesta di Ale): il dialog del link condiviso ora
+        // ha la TEXTBOX modificabile e DUE azioni: "Scarica" parte subito,
+        // "Nella casella" lo mette nel campo della Home come prima.
+        var editUrl by remember(url) { mutableStateOf(url) }
         AlertDialog(
             onDismissRequest = { SharedLinkBus.incoming.value = null },
             title = { Text("Link ricevuto") },
             text = {
-                Text(
-                    "Hai condiviso un link da un'altra app:\n\n$url\n\nVuoi inserirlo nella casella di testo?"
-                )
+                Column {
+                    Text("Modifica il link se serve, poi scegli cosa fare.")
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editUrl,
+                        onValueChange = { editUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    SharedLinkBus.accepted.value = url
+                    val clean = LinkParser.firstUrlIn(editUrl) ?: editUrl.trim()
                     SharedLinkBus.incoming.value = null
-                }) { Text("Sì") }
+                    val info = LinkParser.infoFor(clean)
+                    if (info == null) {
+                        android.widget.Toast.makeText(
+                            context, "Link non supportato", android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        scope.launch(Dispatchers.IO) {
+                            val app = com.socialgrab.app.SocialGrabApp.get()
+                            val id = app.repository.createQueued(clean, info.platform, info.contentType)
+                            com.socialgrab.app.work.DownloadScheduler.enqueue(
+                                app, id, clean, useExternal = false
+                            )
+                        }
+                        android.widget.Toast.makeText(
+                            context, "Download avviato", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }) { Text("Scarica") }
             },
             dismissButton = {
-                TextButton(onClick = { SharedLinkBus.incoming.value = null }) { Text("No") }
+                Row {
+                    TextButton(onClick = {
+                        SharedLinkBus.accepted.value = LinkParser.firstUrlIn(editUrl) ?: editUrl.trim()
+                        SharedLinkBus.incoming.value = null
+                    }) { Text("Nella casella") }
+                    TextButton(onClick = { SharedLinkBus.incoming.value = null }) { Text("Annulla") }
+                }
             }
         )
     }

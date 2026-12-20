@@ -28,18 +28,30 @@ class SocialGrabApp : Application() {
                 "Download dei contenuti",
                 NotificationManager.IMPORTANCE_LOW
             ).apply { description = "Progresso e esito dei download" }
+            // FIX v1.1.21 (richiesta di Ale): canale dedicato al download
+            // COMPLETATO, con SUONO (IMPORTANCE_HIGH). Il canale "downloads"
+            // era LOW (silenzioso) e la notifica di fine non suonava mai.
+            val downloadsDone = NotificationChannel(
+                CHANNEL_DOWNLOADS_DONE,
+                "Download completati",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Suona quando un download finisce: scaricati N file dell'account"
+            }
             val saves = NotificationChannel(
                 CHANNEL_SAVES,
                 "Salvataggi in galleria",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply { description = "Conferma del salvataggio in galleria o Download" }
             manager.createNotificationChannel(downloads)
+            manager.createNotificationChannel(downloadsDone)
             manager.createNotificationChannel(saves)
         }
     }
 
     companion object {
         const val CHANNEL_DOWNLOADS = "downloads"
+        const val CHANNEL_DOWNLOADS_DONE = "downloads_done"
         const val CHANNEL_SAVES = "saves"
         const val NOTIF_DOWNLOAD = 1001
         const val NOTIF_SAVE = 1002

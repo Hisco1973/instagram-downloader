@@ -121,6 +121,11 @@ class DownloadWorker(
             // FIX v1.1.16: miniatura leggera della cover per la card in
             // cronologia (anche per i post foto, che prima mostravano
             // l'originale da 1+ MB in un box da 56dp)
+            // FIX v1.1.21 (richiesta di Ale: thumb anche per i video IG/Threads):
+            // isVideo era FISSO a false, quindi per un post solo-video la
+            // cover.jpg non veniva mai creata (BitmapFactory non decodifica
+            // gli .mp4) e in cronologia usciva l'icona. Ora per i video si
+            // estrae il primo frame con MediaMetadataRetriever, come TikTok.
             thumbnail?.let { coverPath ->
                 runCatching {
                     val coverSrc = File(coverPath)
@@ -129,7 +134,9 @@ class DownloadWorker(
                             File(File(app.filesDir, "thumbs"), recordId.toString()),
                             "cover.jpg"
                         )
-                        if (com.socialgrab.app.util.ThumbnailGenerator.generate(coverSrc, coverThumb, false)) {
+                        val coverIsVideo = coverSrc.extension.equals("mp4", true) ||
+                            coverSrc.extension.equals("webm", true)
+                        if (com.socialgrab.app.util.ThumbnailGenerator.generate(coverSrc, coverThumb, coverIsVideo)) {
                             AppLogger.log("WORKER", "Miniatura cover generata (${coverThumb.length()} byte)")
                         }
                     }
@@ -140,7 +147,19 @@ class DownloadWorker(
                 recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumbnail,
                 content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
             )
-            showDoneNotification("Contenuto salvato in archivio")
+            // FIX v1.1.21 (richiesta di Ale): notifica di fine download con
+            // SUONO (canale HIGH) che dice QUANTI file e di CHE ACCOUNT:
+            // "Scaricati 2 file di pucchiacca2010". Id per-record cosi'
+            // piu' download finiti = piu' notifiche, non l'ultima che sovrascrive.
+            val fileCount = paths.size
+            val author = content.author.trim()
+            val doneText = when {
+                author.isBlank() && fileCount == 1 -> "Scaricato 1 file"
+                author.isBlank() -> "Scaricati $fileCount file"
+                fileCount == 1 -> "Scaricato 1 file di $author"
+                else -> "Scaricati $fileCount file di $author"
+            }
+            showDoneNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), doneText)
             cancelProgressNotification(recordId)
             Result.success()
         } catch (e: NeedsLoginException) {
@@ -149,7 +168,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
-            showErrorNotification("Contenuto privato: serve il login Instagram")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: PrivateContentException) {
@@ -158,7 +177,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
-            showErrorNotification(e.message ?: "Contenuto non accessibile")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Contenuto non accessibile")
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: RateLimitException) {
@@ -167,7 +186,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, "Riprova tra poco: troppe richieste", emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
-            showErrorNotification("Riprova tra poco: il social ha limitato le richieste")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Riprova tra poco: il social ha limitato le richieste")
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: Exception) {
@@ -176,7 +195,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
-            showErrorNotification(e.message ?: "Download non riuscito")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Download non riuscito")
             cancelProgressNotification(recordId)
             Result.failure()
         }
@@ -270,19 +289,25 @@ class DownloadWorker(
         notifySafe(id, notification)
     }
 
-    private fun showDoneNotification(text: String) {
-        val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS)
+    /**
+     * FIX v1.1.21: notifica di COMPLETAMENTO sul canale con SUONO
+     * (downloads_done, IMPORTANCE_HIGH) e id per-record: ogni download
+     * finito ha la sua notifica "Scaricati N file di {account}".
+     */
+    private fun showDoneNotification(id: Int, text: String) {
+        val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("SocialGrab")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent())
             .setAutoCancel(true)
-            .setTimeoutAfter(6000)
+            .setTimeoutAfter(10000)
             .build()
-        notifySafe(SocialGrabApp.NOTIF_DOWNLOAD, notification)
+        notifySafe(id, notification)
     }
 
-    private fun showErrorNotification(text: String) {
+    private fun showErrorNotification(id: Int, text: String) {
         val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("SocialGrab")
@@ -291,7 +316,7 @@ class DownloadWorker(
             .setAutoCancel(true)
             .setTimeoutAfter(8000)
             .build()
-        notifySafe(SocialGrabApp.NOTIF_DOWNLOAD, notification)
+        notifySafe(id, notification)
     }
 
     /** Rimuove la notifica di progresso del record: mai notifiche lasciate appiccicate. */

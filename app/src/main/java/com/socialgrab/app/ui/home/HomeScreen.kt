@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -107,6 +108,13 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    // FIX v1.1.21 (richiesta di Ale): il tasto indietro / gesto dal bordo con
+    // la selezione multipla attiva ANNULLA la selezione invece di uscire
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds.clear()
     }
 
     LaunchedEffect(Unit) {
