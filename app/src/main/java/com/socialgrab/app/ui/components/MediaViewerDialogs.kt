@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -31,6 +33,11 @@ import java.io.File
  * e se il telefono non aveva un handler il tap non faceva NIENTE (l'errore
  * veniva ingoiato da runCatching). Ora foto e video si vedono sempre,
  * direttamente nell'app.
+ *
+ * FIX v1.1.23 (richiesta di Ale: controlli che non fanno crashare): se il
+ * file non esiste piu' (post vecchi con file cancellati), il viewer mostra
+ * un messaggio chiaro invece di una finestra nera (e non tocca mai un file
+ * inesistente).
  */
 
 /** Foto a schermo intero: tap ovunque per chiudere. */
@@ -44,12 +51,22 @@ fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxSize().background(Color.Black).clickable { onDismiss() },
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = File(path),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
+            if (File(path).exists()) {
+                AsyncImage(
+                    model = File(path),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                // FIX v1.1.23: il file e' stato cancellato (post vecchi):
+                // messaggio chiaro, niente schermo nero incomprensibile
+                Text(
+                    "File non trovato: potrebbe essere stato cancellato dal telefono",
+                    color = Color.White,
+                    modifier = Modifier.padding(24.dp)
+                )
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.TopEnd)
@@ -70,19 +87,28 @@ fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth(),
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        setVideoPath(path)
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener { player -> player.start() }
-                        videoView = this
+            if (File(path).exists()) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth(),
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoPath(path)
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setOnPreparedListener { player -> player.start() }
+                            videoView = this
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                // FIX v1.1.23: video cancellato: messaggio chiaro
+                Text(
+                    "Video non trovato: potrebbe essere stato cancellato dal telefono",
+                    color = Color.White,
+                    modifier = Modifier.padding(24.dp)
+                )
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.TopEnd)

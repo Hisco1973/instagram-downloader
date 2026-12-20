@@ -16,6 +16,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -154,6 +155,26 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            SettingsCard("Servizio esterno (fallback)") {
+                Text(
+                    "Senza login Instagram i download passano prima dal servizio esterno (cobalt). " +
+                        "Se smette di funzionare, incolla qui l'indirizzo di un'istanza funzionante " +
+                        "(es. da cobalt.directory) e verrà usata per prima. Lascia vuoto per usare quelle incorporate.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                var instanceUrl by remember { mutableStateOf(viewModel.cobaltInstance.value) }
+                OutlinedTextField(
+                    value = instanceUrl,
+                    onValueChange = { instanceUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("https://istanza-cobalt.example/") },
+                    shape = RoundedCornerShape(14.dp)
+                )
+                TextButton(onClick = { viewModel.setCobaltInstance(instanceUrl) }) { Text("Salva istanza") }
             }
 
             SettingsCard("Log diagnostico") {

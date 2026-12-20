@@ -26,6 +26,19 @@ class SettingsViewModel : ViewModel() {
     val loggedIn = MutableStateFlow(session.isLoggedIn())
     val username = MutableStateFlow(session.username())
 
+    // FIX v1.1.23: istanza personalizzata del servizio esterno (cobalt):
+    // le istanze pubbliche cambiano spesso, cosi' Ale puo' aggiornarla da solo
+    val cobaltInstance = MutableStateFlow(prefs.getString("cobalt_instance", "").orEmpty())
+
+    fun setCobaltInstance(url: String) {
+        val clean = url.trim()
+        cobaltInstance.value = clean
+        prefs.edit().putString("cobalt_instance", clean).apply()
+        viewModelScope.launch {
+            _events.emit(if (clean.isBlank()) "Istanza personalizzata rimossa" else "Istanza salvata: verrà usata per prima")
+        }
+    }
+
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events
 

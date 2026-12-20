@@ -182,11 +182,15 @@ class DownloadWorker(
             Result.failure()
         } catch (e: RateLimitException) {
             AppLogger.log("WORKER", "RATE LIMIT: ${e.message}")
+            // FIX v1.1.23 (richiesta di Ale: "cosa devi riprovare?"): il
+            // messaggio dice COSA succede e COSA fare, la pausa anonima ora
+            // dura 90 secondi (prima 10 minuti al secondo download)
+            val msg = "Instagram ha messo in attesa le richieste anonime (~1 minuto). Accedi da Impostazioni per scaricare senza limiti."
             repo.updateExtraction(
-                recordId, ContentStatus.ERROR, "Riprova tra poco: troppe richieste", emptyList(), null,
+                recordId, ContentStatus.ERROR, msg, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Riprova tra poco: il social ha limitato le richieste")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Attendi 1 minuto o accedi a Instagram")
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: Exception) {

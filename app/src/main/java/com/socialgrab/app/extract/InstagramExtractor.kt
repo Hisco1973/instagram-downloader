@@ -53,7 +53,7 @@ class InstagramExtractor(
             val minuti = limiter.remainingPauseMs("instagram.com") / 60000
             com.socialgrab.app.core.AppLogger.log("IG", "Dominio in pausa rate limit, mancano ~$minuti min")
             throw RateLimitException(
-                "Instagram ti ha messo in attesa (troppe richieste): riprova tra qualche minuto"
+                "Instagram ha messo in attesa le richieste anonime: riprova tra 1 minuto oppure accedi da Impostazioni"
             )
         }
 
@@ -306,10 +306,10 @@ class InstagramExtractor(
                     )
                     return null
                 }
-                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
-                com.socialgrab.app.core.AppLogger.log("IG", "graphql: Instagram chiede login/attesa, dominio in pausa 10 min")
+                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 90_000L)
+                com.socialgrab.app.core.AppLogger.log("IG", "graphql: Instagram chiede login/attesa, dominio in pausa 90 s")
                 throw RateLimitException(
-                    "Instagram ti ha messo in attesa (troppe richieste): riprova tra qualche minuto"
+                    "Instagram ha messo in attesa le richieste anonime: riprova tra 1 minuto oppure accedi da Impostazioni"
                 )
             }
             if (!response.isSuccessful || !text.startsWith("{")) return null
@@ -668,8 +668,8 @@ class InstagramExtractor(
                     )
                     return null
                 }
-                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 10 * 60_000L)
-                com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo: Instagram chiede login/attesa, dominio in pausa 10 min")
+                com.socialgrab.app.net.DomainRateLimiter.get().pause("instagram.com", 90_000L)
+                com.socialgrab.app.core.AppLogger.log("IG", "mediaInfo: Instagram chiede login/attesa, dominio in pausa 90 s")
                 return null
             }
             if (!response.isSuccessful) return null
@@ -802,28 +802,34 @@ class InstagramExtractor(
      */
     private fun extractStoryViaReelsMedia(url: String): ExtractedContent? {
         com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: risolvo pk da $url")
-        val pageRequest = Request.Builder()
-            .url(url)
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
-            .header("Accept", "text/html,*/*;q=0.8")
-            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-            .build()
+        // FIX v1.1.23 (storie che non scaricano neanche con il login): il pk
+        // si risolve PRIMA dallo username che sta nell'URL (/stories/{user}/),
+        // che e' SEMPRE il proprietario della storia. La pagina della storia
+        // invece puo' contenere il pk di un ALTRO utente (ad es. quello
+        // loggato): il vassoio reels_media partiva con l'id sbagliato e
+        // tornava vuoto o rifiutato.
         var pk: String? = null
-        session.client.newCall(pageRequest).execute().use { response ->
-            val html = response.body?.string().orEmpty()
-            com.socialgrab.app.core.AppLogger.log(
-                "IG", "Storia reels_media: pagina HTTP ${response.code}, ${html.length} byte"
-            )
-            pk = Regex(""""user":\{[^{]*?"pk":(\d+)""").find(html)?.groupValues?.get(1)
-                ?: Regex(""""pk":(\d{8,})""").find(html)?.groupValues?.get(1)
+        val usernameFromUrl = Regex("""/stories/([A-Za-z0-9._]+)/""").find(url)?.groupValues?.get(1)
+        if (usernameFromUrl != null) {
+            pk = pkFromUsername(usernameFromUrl)
+            if (pk != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia: pk=$pk dal profilo @$usernameFromUrl")
+            }
         }
         if (pk == null) {
-            // FIX v1.1.16: la pagina della storia spesso e' il muro anonimo e il
-            // pk non c'e'. Lo chiedo all'API del profilo partendo dallo
-            // username che sta nell'URL (/stories/{username}/...)
-            val username = Regex("""/stories/([A-Za-z0-9._]+)/""").find(url)?.groupValues?.get(1)
-            if (username != null) {
-                pk = pkFromUsername(username)
+            val pageRequest = Request.Builder()
+                .url(url)
+                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Accept", "text/html,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            session.client.newCall(pageRequest).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "Storia reels_media: pagina HTTP ${response.code}, ${html.length} byte"
+                )
+                pk = Regex(""""user":\{[^{]*?"pk":(\d+)""").find(html)?.groupValues?.get(1)
+                    ?: Regex(""""pk":(\d{8,})""").find(html)?.groupValues?.get(1)
             }
         }
         if (pk == null) {

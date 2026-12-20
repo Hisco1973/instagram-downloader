@@ -632,9 +632,18 @@ private fun DetailDialog(
                         onClick = onReload,
                         label = { Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)) }
                     )
+                    // FIX v1.1.23 (richiesta di Ale): pulsante con ETICHETTA
+                    // per aprire il post nell'app corrispondente (Instagram,
+                    // Threads, TikTok): prima era solo l'aeroplanino senza
+                    // scritta e non si capiva cosa fosse
                     AssistChip(
                         onClick = onOpen,
-                        label = { Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp)) }
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
+                                Text(" Apri nell'app")
+                            }
+                        }
                     )
                     AssistChip(
                         onClick = { confirmDelete = true },

@@ -635,6 +635,18 @@ class WebViewExtractor(private val context: Context) {
         Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(text).forEach {
             media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
         }
+        // FIX v1.1.23 (caroselli monchi): le risposte catturate dalla WebView
+        // quando si e' loggati sono spesso in FORMATO WEB (Polaris/GraphQL):
+        // li' i media sono "video_url" e "display_url", non video_versions /
+        // image_versions2. Senza queste regex il match rigoroso non trovava
+        // niente e si finiva sulla pagina embed, che di un carosello mostra
+        // SOLO la prima foto (il bug di Ale: "prima foto e poi 1 a caso").
+        Regex(""""video_url":"([^"]+)"""").findAll(text).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        Regex(""""display_url":"([^"]+)"""").findAll(text).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
+        }
         // FIX v1.1.15 (carousel monchi): la regex vecchia esigeva l'ordine
         // esatto width,height,url nella prima candidate. Nel JSON SSR
         // l'ordine CAMBIA (height prima di width ecc.) e cosi' i carousel
@@ -942,8 +954,18 @@ class WebViewExtractor(private val context: Context) {
                     val obj = enclosingJsonObject(text, idx)
                     if (obj != null) {
                         val parsed = runCatching { JSONObject(obj) }.getOrNull()
-                        val found = if (parsed != null) collectBestMedia(parsed)
-                        else extractMediaFromText(obj).map { Triple(mediaKey(it.url), it, 0) }
+                        // FIX v1.1.23 (la "foto a caso" di Ale): un match su
+                        // pk/id puo' cadere in oggetti che NON sono nodi media
+                        // (utenti, commenti, pubblicita'): se l'oggetto non ha
+                        // i marcatori di un media, i suoi contenuti si scartano
+                        val found = if (parsed != null) {
+                            if (!looksLikeMediaNode(parsed)) emptyList()
+                            else collectBestMedia(parsed).ifEmpty {
+                                extractMediaFromText(obj).map { Triple(mediaKey(it.url), it, 0) }
+                            }
+                        } else {
+                            extractMediaFromText(obj).map { Triple(mediaKey(it.url), it, 0) }
+                        }
                         if (found.isNotEmpty()) {
                             for ((key, item, width) in found) {
                                 val prevW = bestWidth[key]
@@ -1001,6 +1023,17 @@ class WebViewExtractor(private val context: Context) {
         url.substringBefore('?').lowercase()
 
     /**
+     * FIX v1.1.23: vero se il nodo JSON ha i marcatori di un media (formato
+     * mobile OPPURE web). Serve a scartare gli oggetti che contengono il
+     * pk/id del post senza essere media (utenti, commenti, ads).
+     */
+    private fun looksLikeMediaNode(node: JSONObject): Boolean =
+        node.has("image_versions2") || node.has("video_versions") ||
+            node.has("carousel_media") || node.has("edge_sidecar_to_children") ||
+            node.has("display_url") || node.has("display_resources") ||
+            node.has("video_url") || node.has("video_resources")
+
+    /**
      * FIX v1.1.20: percorre l'albero JSON e per ogni nodo media restituisce
      * UN solo media (il video a larghezza massima, OPPURE la foto piu'
      * larga: mai il poster di un video) con la sua chiave di dedupe.
@@ -1011,7 +1044,15 @@ class WebViewExtractor(private val context: Context) {
             if (depth > 24) return
             when (node) {
                 is JSONObject -> {
-                    if (node.has("image_versions2") || node.has("video_versions")) {
+                    // FIX v1.1.23: un nodo media puo' essere in formato MOBILE
+                    // (image_versions2/video_versions) oppure WEB
+                    // (display_url/display_resources, video_url/video_resources):
+                    // entrambi vanno raccolti, altrimenti i caroselli in
+                    // formato web escono con la sola prima foto.
+                    if (node.has("image_versions2") || node.has("video_versions") ||
+                        node.has("display_url") || node.has("display_resources") ||
+                        node.has("video_url") || node.has("video_resources")
+                    ) {
                         bestNodeMedia(node)?.let { out.add(it) }
                     }
                     val keys = node.keys()
@@ -1047,19 +1088,62 @@ class WebViewExtractor(private val context: Context) {
         if (bestUrl != null) {
             return Triple(mediaKey(bestUrl), MediaItem(bestUrl, MediaKind.VIDEO), bestWidth)
         }
-        val candidates = node.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return null
-        var bw = -1
-        var bu: String? = null
-        for (i in 0 until candidates.length()) {
-            val c = candidates.optJSONObject(i) ?: continue
-            val w = c.optInt("width", 0)
-            val u = c.optString("url")
-            if (u.startsWith("http") && w > bw) {
-                bw = w
-                bu = u
+        // FIX v1.1.23: formato WEB (Polaris/GraphQL): video_url / video_resources
+        val webVideos = node.optJSONArray("video_resources")
+        for (i in 0 until (webVideos?.length() ?: 0)) {
+            val v = webVideos!!.optJSONObject(i) ?: continue
+            val u = v.optString("src").ifBlank { v.optString("url") }
+            val w = v.optInt("width", 0)
+            if (u.startsWith("http") && w > bestWidth) {
+                bestWidth = w
+                bestUrl = u
             }
         }
-        if (bu != null && bw >= 200) {
+        if (bestUrl == null) {
+            val vu = node.optString("video_url")
+            if (vu.startsWith("http")) {
+                bestUrl = vu
+                bestWidth = 720
+            }
+        }
+        if (bestUrl != null) {
+            return Triple(mediaKey(bestUrl), MediaItem(bestUrl, MediaKind.VIDEO), bestWidth)
+        }
+        val candidates = node.optJSONObject("image_versions2")?.optJSONArray("candidates")
+        var bw = -1
+        var bu: String? = null
+        if (candidates != null) {
+            for (i in 0 until candidates.length()) {
+                val c = candidates.optJSONObject(i) ?: continue
+                val w = c.optInt("width", 0)
+                val u = c.optString("url")
+                if (u.startsWith("http") && w > bw) {
+                    bw = w
+                    bu = u
+                }
+            }
+        } else {
+            // FIX v1.1.23: formato WEB: display_resources (src + config_width)
+            // oppure display_url secco
+            val dr = node.optJSONArray("display_resources")
+            for (i in 0 until (dr?.length() ?: 0)) {
+                val r = dr!!.optJSONObject(i) ?: continue
+                val u = r.optString("src")
+                val w = r.optInt("config_width", r.optInt("width", 0))
+                if (u.startsWith("http") && w > bw) {
+                    bw = w
+                    bu = u
+                }
+            }
+            if (bu == null) {
+                val du = node.optString("display_url")
+                if (du.startsWith("http")) {
+                    bw = 720
+                    bu = du
+                }
+            }
+        }
+        if (bu != null && (bw >= 200 || bw < 0)) {
             return Triple(mediaKey(bu), MediaItem(bu, MediaKind.PHOTO), bw)
         }
         return null
@@ -1207,42 +1291,3 @@ class WebViewExtractor(private val context: Context) {
             .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
             ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
-            ?: ""
-        val author = Regex(""""username":"([^"]+)"""").find(htmlx)?.groupValues?.get(1).orEmpty()
-
-        AppLogger.log("THREADS", "WebView: estratti ${finalMedia.size} media")
-        val hasVideo = finalMedia.any { it.kind == MediaKind.VIDEO }
-        val type = when {
-            hasVideo && finalMedia.size > 1 -> ContentType.CAROUSEL
-            hasVideo -> ContentType.VIDEO
-            finalMedia.size > 1 -> ContentType.ALBUM
-            else -> ContentType.PHOTO
-        }
-        return@withContext ExtractedContent(finalMedia, caption, author, "", 0, type)
-    }
-
-    /** Estrae un video TikTok dalla pagina reale (fallback). */
-    suspend fun extractTikTok(url: String): ExtractedContent = withContext(Dispatchers.IO) {
-        AppLogger.log("TIKTOK", "WebView: tentativo estrazione da $url")
-        val result = loadAndCapture(url, 30)
-        val media = mutableListOf<MediaItem>()
-        val html = result.html
-        Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""").findAll(html).forEach {
-            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
-        }
-        result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
-            media.add(MediaItem(it, MediaKind.VIDEO))
-        }
-        val distinct = media.distinctBy { it.url }
-        if (distinct.isEmpty()) {
-            throw ExtractionException("Nessun video trovato nella pagina TikTok [${diag(result)}]")
-        }
-        val caption = Regex(""""desc":"((?:[^"\\]|\\.)*)"""")
-            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
-        val author = Regex(""""uniqueId":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-        AppLogger.log("TIKTOK", "WebView: video trovato")
-        return@withContext ExtractedContent(
-            listOf(distinct.first()), caption, author, "", 0, ContentType.VIDEO
-        )
-    }
-}
