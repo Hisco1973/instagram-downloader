@@ -1291,3 +1291,42 @@ class WebViewExtractor(private val context: Context) {
             .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
             ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: ""
+        val author = Regex(""""username":"([^"]+)"""").find(htmlx)?.groupValues?.get(1).orEmpty()
+
+        AppLogger.log("THREADS", "WebView: estratti ${finalMedia.size} media")
+        val hasVideo = finalMedia.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            hasVideo && finalMedia.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            finalMedia.size > 1 -> ContentType.ALBUM
+            else -> ContentType.PHOTO
+        }
+        return@withContext ExtractedContent(finalMedia, caption, author, "", 0, type)
+    }
+
+    /** Estrae un video TikTok dalla pagina reale (fallback). */
+    suspend fun extractTikTok(url: String): ExtractedContent = withContext(Dispatchers.IO) {
+        AppLogger.log("TIKTOK", "WebView: tentativo estrazione da $url")
+        val result = loadAndCapture(url, 30)
+        val media = mutableListOf<MediaItem>()
+        val html = result.html
+        Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
+            media.add(MediaItem(it, MediaKind.VIDEO))
+        }
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) {
+            throw ExtractionException("Nessun video trovato nella pagina TikTok [${diag(result)}]")
+        }
+        val caption = Regex(""""desc":"((?:[^"\\]|\\.)*)"""")
+            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+        val author = Regex(""""uniqueId":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+        AppLogger.log("TIKTOK", "WebView: video trovato")
+        return@withContext ExtractedContent(
+            listOf(distinct.first()), caption, author, "", 0, ContentType.VIDEO
+        )
+    }
+}
