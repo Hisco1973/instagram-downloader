@@ -229,24 +229,53 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val scope2 = rememberCoroutineScope()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        scope2.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                AppLogger.exportToDownloads(SocialGrabApp.get())
-                            }
-                            snackbar.showSnackbar(
-                                if (ok) "Log esportato in Download/socialgrab_log.txt"
-                                else "Log vuoto o esportazione non riuscita"
-                            )
+                // v1.1.25: Ale vuole scegliere se esportare solo la sessione
+                // corrente (log corto) o il log completo (richiesta di Ale)
+                var showLogDialog by remember { mutableStateOf(false) }
+                val exportLog: (Boolean) -> Unit = { sessionOnly ->
+                    scope2.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            AppLogger.exportToDownloads(SocialGrabApp.get(), sessionOnly)
                         }
-                    }) { Text("Esporta log (.txt)") }
+                        snackbar.showSnackbar(
+                            if (ok) {
+                                if (sessionOnly) "Log della sessione esportato in Download/"
+                                else "Log completo esportato in Download/"
+                            } else "Log vuoto o esportazione non riuscita"
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showLogDialog = true }) { Text("Esporta log (.txt)") }
                     TextButton(onClick = {
                         scope2.launch {
                             withContext(Dispatchers.IO) { AppLogger.clear(SocialGrabApp.get()) }
                             snackbar.showSnackbar("Log svuotato")
                         }
                     }) { Text("Svuota log") }
+                }
+                if (showLogDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showLogDialog = false },
+                        title = { Text("Quale log vuoi esportare?") },
+                        text = {
+                            Text(
+                                "Sessione corrente: solo da quando hai aperto l'app (file corto).\n\nCompleto: tutta la giornata e i giorni precedenti (file lungo)."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showLogDialog = false
+                                exportLog(true)
+                            }) { Text("Sessione corrente") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                showLogDialog = false
+                                exportLog(false)
+                            }) { Text("Completo") }
+                        }
+                    )
                 }
             }
 

@@ -18,10 +18,21 @@ object AppLogger {
     private const val LOG_NAME = "socialgrab_log.txt"
     private val lock = Any()
     private var logFile: File? = null
+    // v1.1.25: offset del log all'avvio dell'app, per esportare solo la
+    // sessione corrente (richiesta di Ale: il log completo e' lunghissimo)
+    private var sessionStartBytes = 0L
 
     fun init(context: Context) {
         synchronized(lock) {
             logFile = File(context.filesDir, LOG_NAME)
+            sessionStartBytes = if (logFile.exists()) logFile.length() else 0L
+        }
+    }
+
+    /** Da chiamare se si vuole ridefinire l'inizio sessione (es. dopo un clear). */
+    fun markSessionStart() {
+        synchronized(lock) {
+            sessionStartBytes = logFile?.length() ?: 0L
         }
     }
 
@@ -39,17 +50,43 @@ object AppLogger {
         synchronized(lock) {
             logFile = File(context.filesDir, LOG_NAME)
             runCatching { logFile?.delete() }
+            sessionStartBytes = 0L
         }
         log("APP", "Log svuotato dall'utente")
     }
 
-    /** Copia il log nella cartella Download e restituisce il file creato. */
-    fun exportToDownloads(context: Context): Boolean {
+    /**
+     * Copia il log nella cartella Download e restituisce true se riesce.
+     * v1.1.25: sessionOnly = true esporta SOLO la sessione corrente (dal
+     * momento in cui l'app e' stata aperta), cosi' il file resta corto.
+     */
+    fun exportToDownloads(context: Context, sessionOnly: Boolean = false): Boolean {
         val current = synchronized(lock) { logFile }
         if (current == null || !current.exists() || current.length() == 0L) return false
         return runCatching {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ITALY).format(Date())
-            MediaSaver.saveToDownloads(context, current, "socialgrab_log_$stamp.txt") != null
+            val source: File = if (sessionOnly) {
+                val start = synchronized(lock) { sessionStartBytes }
+                    .coerceIn(0L, current.length())
+                if (start >= current.length()) return@runCatching false
+                val tmp = File(context.cacheDir, "socialgrab_log_session_$stamp.txt")
+                current.inputStream().use { input ->
+                    input.skip(start)
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (tmp.length() == 0L) {
+                    tmp.delete()
+                    return@runCatching false
+                }
+                tmp
+            } else {
+                current
+            }
+            val ok = MediaSaver.saveToDownloads(context, source, "socialgrab_log_$stamp.txt") != null
+            if (source !== current) source.delete()
+            ok
         }.getOrDefault(false)
     }
 

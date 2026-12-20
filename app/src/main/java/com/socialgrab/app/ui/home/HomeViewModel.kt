@@ -76,6 +76,23 @@ class HomeViewModel : ViewModel() {
             return
         }
         viewModelScope.launch {
+            // FIX v1.1.25 (dal log di Ale: Thread JobCancellationException a
+            // raffica): se questo identico link e' gia' in coda/in corso non
+            // ne creo un altro. Due estrazioni parallele dello stesso post si
+            // contendevano la WebView e WorkManager cancellava/rischedulava
+            // i job all'infinito (la lentezza "da morte" di Threads).
+            val giaInCorso = recent.value.any {
+                it.originalUrl == url && (
+                    it.status == ContentStatus.QUEUED ||
+                        it.status == ContentStatus.EXTRACTING ||
+                        it.status == ContentStatus.DOWNLOADING
+                    )
+            }
+            if (giaInCorso) {
+                com.socialgrab.app.core.AppLogger.log("HOME", "Link gia' in corso, niente duplicato")
+                _events.emit(HomeEvent.Message("Questo link e' gia' in corso: aspetta che finisca"))
+                return@launch
+            }
             val id = repo.createQueued(url, info.platform, info.contentType)
             DownloadScheduler.enqueue(app, id, url, useExternal = false)
             link.value = ""

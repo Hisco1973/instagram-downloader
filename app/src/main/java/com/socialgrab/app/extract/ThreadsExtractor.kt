@@ -43,7 +43,11 @@ class ThreadsExtractor(private val context: android.content.Context) {
             candidates.add(canonical.replace("threads.com", "threads.net"))
         }
         candidates.add(canonical)
-        val userAgents = listOf(StealthHttpClient.UA_CHROME_MOBILE, UA_DESKTOP)
+        // FIX v1.1.25: nel log di Ale i 4 GET diretti (2 domini x 2 UA)
+        // restituivano SEMPRE 0 media e buttavano via ~10 secondi per post.
+        // Ridotto a 2 richieste (solo UA mobile, che e' quello che serve
+        // al WebView dopo): meta' del tempo sprecato.
+        val userAgents = listOf(StealthHttpClient.UA_CHROME_MOBILE)
 
         var bestHtml: String? = null
         var bestUrl: String = canonical
@@ -124,10 +128,23 @@ class ThreadsExtractor(private val context: android.content.Context) {
         // 1) Cerca l'URL canonico nell'HTML della pagina share
         val html = fetchPage(url)
         if (html != null) {
+            // FIX v1.1.25: l'HTML della share ora contiene i link con gli
+            // slash ESCAPATI (https:\/\/threads.net\/@user\/post\/...) e
+            // spesso in forma RELATIVA (/@user/post/...): la vecchia regex
+            // non matchava piu' e si cadeva sui redirect lenti (20-30s).
+            val normalized = html.replace("\\/", "/")
+            // prima il pattern assoluto completo
             Regex("""https://(?:www\.)?threads\.(?:com|net)/@[A-Za-z0-9._]+/post/[A-Za-z0-9_-]+""")
-                .find(html)?.value?.let {
+                .find(normalized)?.value?.let {
                     log("URL canonico trovato nell'HTML della share: $it")
                     return it
+                }
+            // poi il pattern relativo (/@user/post/...)
+            Regex("""/@[A-Za-z0-9._]+/post/[A-Za-z0-9_-]+""")
+                .find(normalized)?.value?.let {
+                    val abs = "https://www.threads.com$it"
+                    log("URL canonico relativo trovato nella share: $abs")
+                    return abs
                 }
         }
 

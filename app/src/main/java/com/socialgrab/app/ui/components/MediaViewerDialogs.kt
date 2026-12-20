@@ -2,23 +2,38 @@ package com.socialgrab.app.ui.components
 
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -28,105 +43,209 @@ import coil.compose.AsyncImage
 import java.io.File
 
 /**
- * Visualizzatore DENTRO l'app (v1.1.17), condiviso da Home e Cronologia.
- * FIX: prima la Home apriva i file con app ESTERNE (intent ACTION_VIEW)
- * e se il telefono non aveva un handler il tap non faceva NIENTE (l'errore
- * veniva ingoiato da runCatching). Ora foto e video si vedono sempre,
- * direttamente nell'app.
- *
- * FIX v1.1.23 (richiesta di Ale: controlli che non fanno crashare): se il
- * file non esiste piu' (post vecchi con file cancellati), il viewer mostra
- * un messaggio chiaro invece di una finestra nera (e non tocca mai un file
- * inesistente).
+ * v1.1.25 (richieste di Ale):
+ * - zoom con pizzico e doppio tap su foto E video
+ * - pulsanti "Scarica" e "Chiudi" affiancati in basso (Scarica solo se onDownload != null)
+ * - tap sulla foto a zoom 1 chiude il viewer
  */
-
-/** Foto a schermo intero: tap ovunque per chiudere. */
 @Composable
-fun PhotoViewerDialog(path: String, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        // FIX v1.1.21 (richiesta di Ale): il tasto indietro e il gesto dal
-        // bordo chiudono SEMPRE la foto aperta
-        androidx.activity.compose.BackHandler { onDismiss() }
+fun MediaViewerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Unit)? = null) {
+    val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
+        path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
+    if (isVideo) {
+        VideoPlayerDialog(path = path, onDismiss = onDismiss, onDownload = onDownload)
+    } else {
+        PhotoViewerDialog(path = path, onDismiss = onDismiss, onDownload = onDownload)
+    }
+}
+
+@Composable
+fun PhotoViewerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Unit)? = null) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BackHandler { onDismiss() }
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offsetX by remember { mutableFloatStateOf(0f) }
+        var offsetY by remember { mutableFloatStateOf(0f) }
+        val transformState = rememberTransformableState { zoomChange, pan, _ ->
+            val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+            if (newScale > 1f) {
+                offsetX += pan.x
+                offsetY += pan.y
+            } else {
+                offsetX = 0f
+                offsetY = 0f
+            }
+            scale = newScale
+        }
         Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black).clickable { onDismiss() },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            // FIX v1.1.25: doppio tap = toggle zoom (richiesta di Ale)
+                            if (scale > 1f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                        onTap = {
+                            // tap semplice: chiude solo se non stiamo zoomando
+                            if (scale <= 1f) onDismiss()
+                        }
+                    )
+                }
+                .transformable(transformState),
             contentAlignment = Alignment.Center
         ) {
             if (File(path).exists()) {
                 AsyncImage(
                     model = File(path),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offsetX,
+                            translationY = offsetY
+                        )
                 )
             } else {
-                // FIX v1.1.23: il file e' stato cancellato (post vecchi):
-                // messaggio chiaro, niente schermo nero incomprensibile
+                // v1.1.22: il file e' stato spostato/cancellato, niente schermo nero
                 Text(
-                    "File non trovato: potrebbe essere stato cancellato dal telefono",
+                    "File non trovato:\n$path",
                     color = Color.White,
-                    modifier = Modifier.padding(24.dp)
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
                 )
             }
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) { Text("Chiudi", color = Color.White) }
+            ViewerButtons(Modifier.align(Alignment.BottomCenter), onDismiss, onDownload)
         }
     }
 }
 
-/** Player video DENTRO l'app (VideoView di sistema, zero dipendenze extra). */
 @Composable
-fun VideoPlayerDialog(path: String, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        // FIX v1.1.21 (richiesta di Ale): il tasto indietro e il gesto dal
-        // bordo chiudono SEMPRE il video aperto (e fermano la riproduzione)
-        androidx.activity.compose.BackHandler { onDismiss() }
-        var videoView by remember { mutableStateOf<VideoView?>(null) }
+fun VideoPlayerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Unit)? = null) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BackHandler { onDismiss() }
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offsetX by remember { mutableFloatStateOf(0f) }
+        var offsetY by remember { mutableFloatStateOf(0f) }
+        val transformState = rememberTransformableState { zoomChange, pan, _ ->
+            val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+            if (newScale > 1f) {
+                offsetX += pan.x
+                offsetY += pan.y
+            } else {
+                offsetX = 0f
+                offsetY = 0f
+            }
+            scale = newScale
+        }
         Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            // FIX v1.1.25: doppio tap = toggle zoom anche sul video
+                            if (scale > 1f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .transformable(transformState),
             contentAlignment = Alignment.Center
         ) {
             if (File(path).exists()) {
                 AndroidView(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offsetX,
+                            translationY = offsetY
+                        ),
                     factory = { ctx ->
                         VideoView(ctx).apply {
                             setVideoPath(path)
                             val controller = MediaController(ctx)
                             controller.setAnchorView(this)
                             setMediaController(controller)
-                            setOnPreparedListener { player -> player.start() }
-                            videoView = this
+                            setOnPreparedListener { it.isLooping = true }
+                            setOnCompletionListener { }
+                            start()
                         }
                     }
                 )
+                DisposableEffect(path) {
+                    onDispose { }
+                }
             } else {
-                // FIX v1.1.23: video cancellato: messaggio chiaro
                 Text(
-                    "Video non trovato: potrebbe essere stato cancellato dal telefono",
+                    "File non trovato:\n$path",
                     color = Color.White,
-                    modifier = Modifier.padding(24.dp)
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
                 )
             }
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) { Text("Chiudi", color = Color.White) }
-        }
-        DisposableEffect(path) {
-            onDispose { runCatching { videoView?.stopPlayback() } }
+            ViewerButtons(Modifier.align(Alignment.BottomCenter), onDismiss, onDownload)
         }
     }
 }
 
-/** Apre il viewer giusto in base all'estensione del file. */
+/**
+ * v1.1.25: barra pulsanti affiancati in basso al centro del viewer
+ * (Scarica + Chiudi), come richiesta di Ale per la foto grande.
+ * Il modifier con align(BottomCenter) lo passa il chiamante dentro il Box.
+ */
 @Composable
-fun MediaViewerDialog(path: String, onDismiss: () -> Unit) {
-    val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true)
-    if (isVideo) {
-        VideoPlayerDialog(path = path, onDismiss = onDismiss)
-    } else {
-        PhotoViewerDialog(path = path, onDismiss = onDismiss)
+private fun ViewerButtons(modifier: Modifier = Modifier, onDismiss: () -> Unit, onDownload: (() -> Unit)?) {
+    Row(
+        modifier = modifier
+            .padding(bottom = 28.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xAA000000)),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (onDownload != null) {
+            TextButton(onClick = onDownload) {
+                Icon(
+                    Icons.Filled.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = Color.White
+                )
+                Text("Scarica", color = Color.White)
+            }
+        }
+        TextButton(onClick = onDismiss) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = Color.White
+            )
+            Text("Chiudi", color = Color.White)
+        }
     }
 }

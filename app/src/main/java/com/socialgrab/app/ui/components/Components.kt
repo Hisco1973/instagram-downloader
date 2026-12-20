@@ -2,6 +2,8 @@ package com.socialgrab.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.CloudDownload
@@ -36,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.socialgrab.app.data.ContentEntity
@@ -113,6 +117,7 @@ fun MediaThumbnails(
     onOpenFile: (String) -> Unit,
     onSaveSingle: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val files = content.localPaths
         .filter { !it.endsWith("metadata.txt") }
         .map { java.io.File(it) }
@@ -123,41 +128,51 @@ fun MediaThumbnails(
     ) {
         items(files) { file ->
             val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+            // FIX v1.1.25: per i video mostro la miniatura leggera generata dal
+            // worker (thumbs/{recordId}/{nome}.jpg) invece della sola icona:
+            // nella home i video apparivano come scatole vuote (richiesta di Ale)
+            val videoThumb = if (isVideo) {
+                val thumbsDir = java.io.File(java.io.File(context.filesDir, "thumbs"), content.id.toString())
+                val candidate = java.io.File(thumbsDir, file.nameWithoutExtension + ".jpg")
+                if (candidate.exists()) candidate else null
+            } else null
             Box(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                    // v1.1.25: tap sulla thumb apre il viewer (il pulsante download
+                    // e' stato tolto, ora si scarica da dentro la foto grande)
                     .clickable(onClick = { onOpenFile(file.absolutePath) })
             ) {
-                if (isVideo) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    videoThumb != null -> {
+                        AsyncImage(
+                            model = videoThumb,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize()
+                        )
                         Icon(
-                            Icons.Filled.Videocam, null,
-                            Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary
+                            Icons.Filled.PlayArrow, null,
+                            Modifier.align(Alignment.Center).size(22.dp),
+                            tint = Color.White.copy(alpha = 0.9f)
                         )
                     }
-                } else {
-                    AsyncImage(
-                        model = file,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                androidx.compose.material3.IconButton(
-                    onClick = { onSaveSingle(file.absolutePath) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(22.dp)
-                        .background(
-                            androidx.compose.ui.graphics.Color(0xAA000000),
-                            RoundedCornerShape(11.dp)
+                    isVideo -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Videocam, null,
+                                Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    else -> {
+                        AsyncImage(
+                            model = file,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize()
                         )
-                ) {
-                    Icon(
-                        Icons.Filled.Download, "Salva in galleria",
-                        Modifier.size(13.dp), tint = androidx.compose.ui.graphics.Color.White
-                    )
+                    }
                 }
             }
         }
@@ -186,7 +201,8 @@ fun ContentCardActions(
     onRetryExternal: (() -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        // v1.1.25: scrollabile per non troncare i pulsanti su schermi stretti
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         TextButton(
@@ -221,6 +237,8 @@ fun ContentCardActions(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(15.dp))
+            // v1.1.25: etichetta esplicita (prima solo l'icona, Ale non la trovava)
+            Text(" Apri nell'app", style = MaterialTheme.typography.labelMedium)
         }
         TextButton(
             onClick = onDelete,
