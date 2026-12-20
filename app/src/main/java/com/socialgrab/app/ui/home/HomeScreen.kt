@@ -96,6 +96,10 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var viewerPath by remember { mutableStateOf<String?>(null) }
     // v1.1.25: tengo anche il content aperto nel viewer per il pulsante Scarica
     var viewerContent by remember { mutableStateOf<ContentEntity?>(null) }
+    // FIX v1.1.26 (richiesta di Ale): il viewer apre la LISTA dei file del post
+    // alla posizione giusta, cosi' dentro si scorre col dito tra i file
+    var viewerPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var viewerIndex by remember { mutableStateOf(0) }
     var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -276,9 +280,12 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
                         onRetryExternal = { viewModel.askExternal(content) },
-                        onOpenFile = { path ->
-                            viewerPath = path
+                        onRetry = { viewModel.retryDownload(content) },
+                        onOpenFile = { paths, index ->
+                            viewerPaths = paths
+                            viewerIndex = index
                             viewerContent = content
+                            viewerPath = paths[index]
                         },
                         onSaveSingle = { path -> viewModel.saveSingleFile(content, path) }
                     )
@@ -369,11 +376,15 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // foto/video DENTRO l'app, non piu' intent esterni che fallivano in silenzio
     // v1.1.25: dentro la foto grande ci sono i pulsanti Scarica e Chiudi,
     // e lo zoom con pizzico/doppio tap (richieste di Ale)
-    viewerPath?.let { path ->
+    // v1.1.26: swipe tra i file del post, swipe-down per chiudere, rotazione
+    viewerPath?.let { _ ->
         MediaViewerDialog(
-            path = path,
+            paths = viewerPaths,
+            initialIndex = viewerIndex,
             onDismiss = { viewerPath = null },
-            onDownload = viewerContent?.let { c -> { viewModel.saveSingleFile(c, path) } }
+            onDownload = viewerContent?.let { c ->
+                { path -> viewModel.saveSingleFile(c, path) }
+            }
         )
     }
 
@@ -471,7 +482,8 @@ private fun RecentCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetryExternal: () -> Unit,
-    onOpenFile: (String) -> Unit,
+    onRetry: () -> Unit,
+    onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit
 ) {
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
@@ -548,12 +560,26 @@ private fun RecentCard(
                     Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
                     StatusBadge(content.status, content.viaExternal)
                 }
+                // FIX v1.1.26 (richiesta di Ale): tenere premuto sul LINK lo
+                // copia negli appunti; il long-press sul resto della card
+                // continua ad attivare la selezione multipla
+                val cardContext = LocalContext.current
+                val cardClipboard = LocalClipboardManager.current
                 Text(
                     content.originalUrl,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.combinedClickable(
+                        onClick = { },
+                        onLongClick = {
+                            cardClipboard.setText(androidx.compose.ui.text.AnnotatedString(content.originalUrl))
+                            android.widget.Toast.makeText(
+                                cardContext, "Link copiato negli appunti", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
                 )
                 if (content.errorMessage != null) {
                     Text(
@@ -573,7 +599,8 @@ private fun RecentCard(
                 onSaveDownloads = onSaveDownloads,
                 onOpen = onOpen,
                 onDelete = onDelete,
-                onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null
+                onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null,
+                onRetry = onRetry
             )
         }
         }

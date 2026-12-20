@@ -68,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -460,16 +462,47 @@ private fun HistoryCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // FIX v1.1.26 (richiesta di Ale): tenere premuto sul LINK lo
+                // copia negli appunti; il long-press sul resto del riquadro
+                // continua ad attivare la selezione multipla
+                val clipboard = LocalClipboardManager.current
                 Text(
                     content.originalUrl,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.combinedClickable(
+                        onClick = { },
+                        onLongClick = {
+                            clipboard.setText(AnnotatedString(content.originalUrl))
+                            Toast.makeText(context, "Link copiato negli appunti", Toast.LENGTH_SHORT).show()
+                        }
+                    )
                 )
             }
             if (content.savedToGallery) {
                 Icon(Icons.Filled.PhotoLibrary, "Salvato in galleria", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            }
+        }
+        // FIX v1.1.26 (richiesta di Ale): nel riquadro della cronologia, PRIMA
+        // di aprire il post, c'e' il pulsantino per aprire il link nell'app
+        // corrispondente (Instagram/Threads/TikTok), come nelle card della home
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, content.originalUrl.toUri()))
+                    }
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(15.dp))
+                Text(" Apri nell'app", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -496,6 +529,8 @@ private fun DetailDialog(
 ) {
     val context = LocalContext.current
     var viewer by remember { mutableStateOf<String?>(null) }
+    // FIX v1.1.26: indice del file aperto nel viewer, per lo swipe tra i file
+    var viewerIndex by remember { mutableStateOf(0) }
     var selectMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -705,7 +740,10 @@ private fun DetailDialog(
                                 thumbFile = if (thumb.exists()) thumb else File(path),
                                 selectMode = selectMode,
                                 isSelected = selected[path] == true,
-                                onOpen = { viewer = path },
+                                onOpen = {
+                                    viewerIndex = files.indexOf(path).coerceAtLeast(0)
+                                    viewer = path
+                                },
                                 onToggle = { selected[path] = !(selected[path] ?: false) },
                                 // FIX v1.1.21 (richiesta di Ale): tenere premuto
                                 // su una foto/video fa partire la selezione
@@ -723,11 +761,13 @@ private fun DetailDialog(
 
     // Visualizzatore in-app: foto a schermo intero o player video
     // v1.1.25: pulsanti Scarica e Chiudi dentro la foto grande (richiesta di Ale)
-    viewer?.let { path ->
+    // v1.1.26: swipe tra i file del post, swipe-down per chiudere, rotazione
+    viewer?.let { _ ->
         MediaViewerDialog(
-            path = path,
+            paths = files,
+            initialIndex = viewerIndex,
             onDismiss = { viewer = null },
-            onDownload = { onSaveToGallery(listOf(path), { }, null) }
+            onDownload = { path -> onSaveToGallery(listOf(path), { }, null) }
         )
     }
 

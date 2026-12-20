@@ -109,6 +109,32 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /**
+     * FIX v1.1.26 (richiesta di Ale): pulsante "Riprova" nei riquadri in
+     * errore: rilancia il download dello stesso link da capo, con tutte le
+     * funzionalita' (estrazione nativa, WebView, cobalt se serve), senza che
+     * Ale debba reincollare il link a mano.
+     */
+    fun retryDownload(content: ContentEntity) {
+        viewModelScope.launch {
+            val giaInCorso = recent.value.any {
+                it.originalUrl == content.originalUrl && (
+                    it.status == ContentStatus.QUEUED ||
+                        it.status == ContentStatus.EXTRACTING ||
+                        it.status == ContentStatus.DOWNLOADING
+                    )
+            }
+            if (giaInCorso) {
+                _events.emit(HomeEvent.Message("Questo link e' gia' in corso: aspetta che finisca"))
+                return@launch
+            }
+            com.socialgrab.app.core.AppLogger.log("HOME", "Riprova dal riquadro in errore: ${content.originalUrl.take(120)}")
+            val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
+            DownloadScheduler.enqueue(app, id, content.originalUrl, useExternal = false)
+            _events.emit(HomeEvent.Message("Riprova avviata"))
+        }
+    }
+
     fun askExternal(content: ContentEntity) {
         viewModelScope.launch { _events.emit(HomeEvent.ConfirmExternal) }
         pendingExternal.value = content
