@@ -1,8 +1,9 @@
 package com.socialgrab.app.download
 
 import android.util.Log
-import com.socialgrab.app.extract.MediaKind
+import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.extract.ExtractedContent
+import com.socialgrab.app.extract.MediaKind
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,6 +21,8 @@ class BadMediaException(message: String) : IOException(message)
 
 object MediaDownloader {
 
+    private const val TAG = "MediaDownloader"
+
     /**
      * FIX v1.1.15 (TikTok 403): il download DEVE usare il client condiviso
      * di StealthHttpClient, che porta il CookieJar con matching di dominio.
@@ -33,6 +36,20 @@ object MediaDownloader {
      * [kind] serve a scegliere l'estensione quando il server non dichiara un MIME utile.
      * Valida i magic bytes: un "video" che in realta' e' una immagine (logo/placeholder)
      * provoca [BadMediaException] invece di salvare un file inutile.
+     *
+     * FIX v1.1.29 (log di Ale del 20/12/2026: "la storia la scarica ma i post
+     * non scaricano piu'"): sulle FOTO dei post Instagram il CDN nuovo formato
+     * (URL con ig_cache_key / ccb=7-5 / firma CAROUSEL_ITEM.xpidr, bucket
+     * t51.71878) risponde **200 con corpo vuoto** alle richieste che non
+     * sembrano caricamenti immagine del browser: nel log 9 foto su 0 byte su
+     * 4 post diversi, mentre video e storie (URL vecchio formato) scaricavano
+     * con lo stesso identico client. Ora, se la foto Instagram esce vuota o
+     * arriva HTML/placeholder, si riprova con gli header ESATTI che manda
+     * Chrome quando carica un <img> cross-site: Accept image/*, Sec-Fetch-Dest:
+     * image, Sec-Fetch-Mode: no-cors, Sec-Fetch-Site: cross-site e NESSUN
+     * Referer (la policy strict-origin-when-cross-origin del browser non lo
+     * manda sulle immagini cross-site). Il primo tentativo resta identico a
+     * prima: video, storie, TikTok e Threads non cambiano di una virgola.
      */
     suspend fun download(
         url: String,
@@ -41,24 +58,101 @@ object MediaDownloader {
         onProgress: (Int) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
         destFile.parentFile?.mkdirs()
+        val attempts = buildAttempts(url, kind)
+        var goodMime: String? = null
+        var lastError: Exception? = null
+        var ok = false
+        for ((index, attemptUrl) in attempts.withIndex()) {
+            if (index > 0) {
+                AppLogger.log(
+                    "DL",
+                    "CDN ha rifiutato la foto con gli header standard: riprovo con header da browser <img> (tentativo ${index + 1}/${attempts.size})"
+                )
+            }
+            try {
+                goodMime = downloadOnce(attemptUrl, destFile, kind, index > 0, onProgress)
+                if (destFile.length() >= 100) {
+                    ok = true
+                    break
+                }
+                Log.w(TAG, "Risposta 200 con corpo vuoto (${destFile.length()} byte) da ${hostOf(attemptUrl)}")
+                if (index == 0) {
+                    AppLogger.log("DL", "CDN vuoto: 200 senza contenuti da ${hostOf(url)} (${destFile.length()} byte)")
+                }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (lastError == null) lastError = e
+                Log.w(TAG, "Tentativo ${index + 1}/${attempts.size} fallito: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        if (!ok) {
+            runCatching { destFile.delete() }
+            throw lastError ?: IOException("Il CDN ha risposto 200 ma con corpo vuoto per ${hostOf(url)}")
+        }
+        val ext = extensionFor(url, goodMime, kind)
+        val finalFile = File(destFile.parentFile, destFile.nameWithoutExtension + "." + ext)
+        if (finalFile.absolutePath != destFile.absolutePath) {
+            destFile.renameTo(finalFile)
+        }
+        finalFile
+    }
+
+    /**
+     * FIX v1.1.29: la retry con header browser si attiva SOLO per le foto dei
+     * CDN Instagram (cdninstagram / fbcdn): e' li' che il nuovo pipeline
+     * risponde 200 con corpo vuoto. Per tutto il resto (video, TikTok,
+     * Threads) un solo tentativo, esattamente come prima.
+     */
+    private fun buildAttempts(url: String, kind: MediaKind?): List<String> {
+        val instagramCdn = url.contains("cdninstagram") || url.contains("fbcdn")
+        val photo = kind == MediaKind.PHOTO || (kind == null && url.contains("stp="))
+        return if (instagramCdn && photo) listOf(url, url, url) else listOf(url)
+    }
+
+    /**
+     * Un singolo tentativo di download: scrive il body in [destFile]
+     * (azzerandolo prima, perche' i tentativi di fallback riutilizzano lo
+     * stesso file) e valida i magic bytes. Ritorna il Content-Type.
+     */
+    private fun downloadOnce(
+        url: String,
+        destFile: File,
+        kind: MediaKind?,
+        browserImageHeaders: Boolean,
+        onProgress: (Int) -> Unit
+    ): String? {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
-            .header("Accept", "*/*")
-            .header("Referer", refererFor(url))
+        if (browserImageHeaders) {
+            // Profilo di Chrome che carica un <img> cross-site: e' cosi' che
+            // la WebView di estrazione ottiene le foto che a OkHttp arrivano
+            // vuote (FIX v1.1.29). Il Referer NON si manda: la policy del
+            // browser (strict-origin-when-cross-origin) lo omette sulle
+            // immagini cross-site.
+            builder.header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .header("Sec-Fetch-Dest", "image")
+                .header("Sec-Fetch-Mode", "no-cors")
+                .header("Sec-Fetch-Site", "cross-site")
+        } else {
+            builder.header("Accept", "*/*")
+                .header("Referer", refererFor(url))
+        }
         val request = builder.build()
 
         var mime: String? = null
-        var bodyBytes: ByteArray? = null
         StealthHttpClient.client().newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("HTTP " + response.code + " per " + hostOf(url))
             }
             mime = response.header("Content-Type")
-            Log.d("MediaDownloader", "Content-Type risposta: " + mime + " | url: " + hostOf(url))
+            Log.d(TAG, "Content-Type risposta: " + mime + " | url: " + hostOf(url))
             val body = response.body ?: throw IOException("Risposta senza body")
             val total = body.contentLength()
-            val sink = RandomAccessFile(destFile, "rw").use { raf ->
+            RandomAccessFile(destFile, "rw").use { raf ->
+                raf.setLength(0)
                 val source = body.byteStream()
                 val buf = ByteArray(64 * 1024)
                 var read: Int
@@ -73,13 +167,11 @@ object MediaDownloader {
                         onProgress(pct.coerceIn(0, 100))
                     }
                 }
-                raf
             }
-            // Rilegge il file per la validazione magic bytes
-            bodyBytes = if (destFile.length() <= 8L * 1024 * 1024) destFile.readBytes() else null
         }
 
         // ----- Validazione magic bytes -----
+        val bodyBytes = if (destFile.length() <= 8L * 1024 * 1024) destFile.readBytes() else null
         val bytes = bodyBytes ?: destFile.readBytes()
         if (kind == MediaKind.VIDEO && !looksLikeVideo(bytes)) {
             destFile.delete()
@@ -94,13 +186,7 @@ object MediaDownloader {
                 "Il server ha risposto 200 ma ha mandato HTML invece della foto (magicLabel=" + magicLabel(bytes) + ")."
             )
         }
-
-        val ext = extensionFor(url, mime, kind)
-        val finalFile = File(destFile.parentFile, destFile.nameWithoutExtension + "." + ext)
-        if (finalFile.absolutePath != destFile.absolutePath) {
-            destFile.renameTo(finalFile)
-        }
-        finalFile
+        return mime
     }
 
     private fun refererFor(url: String): String {
