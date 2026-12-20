@@ -170,6 +170,14 @@ object UpdateChecker {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+        // FIX v1.1.26 (richiesta di Ale): quando parte l'installazione
+        // dell'aggiornamento l'app deve CHIUDERSI COMPLETAMENTE, non restare
+        // aperta ne' in background: altrimenti la vecchia versione rimane viva
+        // e la nuova APK installata non parte finche' Ale non la chiude a mano.
+        runCatching {
+            (context as? android.app.Activity)?.finishAffinity()
+        }
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 }
 
