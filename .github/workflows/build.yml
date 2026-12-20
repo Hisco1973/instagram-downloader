@@ -1,5 +1,6 @@
 name: Build APK
-# rebuild v1.1.23: la run #74 e' fallita durante un'interruzione dei servizi GitHub (errori di cache "services aren't available")
+# v1.1.25: se la build fallisce, il log di gradle viene salvato nel repo come
+# last_build_error.txt (il push del GITHUB_TOKEN non ri-triggera il workflow)
 
 on:
   push:
@@ -33,7 +34,22 @@ jobs:
       - name: Compila APK release (firma pinned)
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
+          set -o pipefail
+          ./gradlew assembleRelease --stacktrace 2>&1 | tee build_output.log
+
+      - name: Salva log errore nel repo (solo se fallisce)
+        if: failure()
+        run: |
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git pull origin main || true
+          cp build_output.log last_build_error.txt
+          git add last_build_error.txt
+          git commit -m "ci: log errore build (auto)" || true
+          git push origin main || true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Rinomina APK con nome app e versione
         run: cp app/build/outputs/apk/release/app-release.apk "SocialGrab_v${{ steps.ver.outputs.version }}.apk"
