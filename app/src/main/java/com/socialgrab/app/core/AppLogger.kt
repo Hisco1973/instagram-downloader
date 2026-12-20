@@ -24,8 +24,9 @@ object AppLogger {
 
     fun init(context: Context) {
         synchronized(lock) {
-            logFile = File(context.filesDir, LOG_NAME)
-            sessionStartBytes = if (logFile.exists()) logFile.length() else 0L
+            val f = File(context.filesDir, LOG_NAME)
+            logFile = f
+            sessionStartBytes = if (f.exists()) f.length() else 0L
         }
     }
 

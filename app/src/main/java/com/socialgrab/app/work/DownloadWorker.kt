@@ -147,8 +147,10 @@ class DownloadWorker(
             // post video IG/Threads senza cover scaricabile, thumbnail restava
             // il file .mp4 e la card in home mostrava una scatola vuota (Coil
             // non decodifica gli mp4). Se la thumb e' un video o manca, uso la
-            // cover.jpg leggera appena generata.
-            if (thumbnail == null || thumbnail.endsWith(".mp4") || thumbnail.endsWith(".webm")) {
+            // cover.jpg leggera appena generata. (val locale: thumbnail e'
+            // catturata da una closure, niente smart cast diretto)
+            val currentThumb: String? = thumbnail
+            if (currentThumb == null || currentThumb.endsWith(".mp4") || currentThumb.endsWith(".webm")) {
                 val coverThumb = File(
                     File(File(app.filesDir, "thumbs"), recordId.toString()),
                     "cover.jpg"
