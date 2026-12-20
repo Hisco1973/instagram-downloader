@@ -690,6 +690,83 @@ class WebViewExtractor(private val context: Context) {
         return out.distinctBy { mediaKey(it.url) }
     }
 
+    /**
+     * FIX v1.1.28 (richiesta di Ale): quando si incolla il link di una storia
+     * si scarica DA QUELLA IN POI: il pk nell'URL e' l'ANCORA, e si prendono
+     * la storia giusta piu' tutte quelle pubblicate DOPO nello stesso reel
+     * (link della prima di 15 -> 15 storie). Questo collector tira fuori la
+     * lista ORDINATA (pk, media) degli item del reel dell'utente giusto,
+     * dedupata per pk tra tutte le risposte catturate.
+     */
+    private fun storyReelItemsFromTexts(texts: List<String>, username: String?): List<Pair<String, MediaItem>> {
+        if (username == null) return emptyList()
+        val ordered = mutableListOf<Pair<String, MediaItem>>()
+        val seenPk = mutableSetOf<String>()
+        for (text in texts) {
+            if (text.length < 40) continue
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
+            collectStoryReelItems(json, username, ordered, seenPk, 0)
+        }
+        return ordered
+    }
+
+    private fun collectStoryReelItems(
+        node: Any?,
+        username: String,
+        out: MutableList<Pair<String, MediaItem>>,
+        seenPk: MutableSet<String>,
+        depth: Int
+    ) {
+        if (depth > 24) return
+        when (node) {
+            is JSONObject -> {
+                val items = node.optJSONArray("items")
+                if (items != null && reelOwnerUsername(node) == username) {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val pk = item.optString("pk").ifBlank { item.optString("id") }
+                        if (pk.isBlank() || seenPk.contains(pk)) continue
+                        val media = mutableListOf<MediaItem>()
+                        addNodeMedia(media, item)
+                        val clean = media.filter { !isAdOrStaticUrl(it.url) }
+                        if (clean.isNotEmpty()) {
+                            seenPk.add(pk)
+                            clean.forEach { out.add(pk to it) }
+                        }
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectStoryReelItems(node.opt(keys.next()), username, out, seenPk, depth + 1)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectStoryReelItems(node.opt(i), username, out, seenPk, depth + 1)
+                }
+            }
+        }
+    }
+
+    /** Username del proprietario di un oggetto reel (username, user o owner.user). */
+    private fun reelOwnerUsername(node: JSONObject): String? =
+        node.optString("username").ifBlank { null }
+            ?: node.optJSONObject("user")?.optString("username")?.ifBlank { null }
+            ?: node.optJSONObject("owner")?.optJSONObject("user")?.optString("username")?.ifBlank { null }
+
+    /**
+     * FIX v1.1.28: taglia la lista ordinata del reel DALL'ANCORA in poi.
+     * Se l'ancora (il pk del link) non si trova nel reel, prende tutto il
+     * reel dell'utente (meglio tutte le sue storie che niente).
+     */
+    private fun sliceStoryFromAnchor(items: List<Pair<String, MediaItem>>, mediaId: String?): List<MediaItem> {
+        if (items.isEmpty()) return emptyList()
+        if (mediaId == null) return items.map { it.second }
+        val idx = items.indexOfFirst { it.first == mediaId }
+        return if (idx >= 0) items.subList(idx, items.size).map { it.second }
+        else items.map { it.second }
+    }
+
     /** Dal nodo media: il video a larghezza massima, altrimenti la foto migliore (>=200px). */
     private fun addNodeMedia(out: MutableList<MediaItem>, node: JSONObject) {
         val videos = node.optJSONArray("video_versions")
@@ -1031,6 +1108,24 @@ class WebViewExtractor(private val context: Context) {
         // di serenarossiofficial/gothcons al posto di quelli richiesti.
         if (storyMatch != null) {
             val user = storyUser.orEmpty()
+            // FIX v1.1.28 (richiesta di Ale): DA QUELLA STORIA IN POI. Si
+            // ricostruisce il reel ORDINATO dell'utente giusto dalle risposte
+            // catturate e si taglia dal pk del link in poi (link della prima
+            // di 15 -> tutte e 15). Se la struttura del reel non si trova,
+            // si va sui fallback qui sotto (media filtrati del walk).
+            val reelItems = storyReelItemsFromTexts(mainResult.apiRaw, storyUser)
+            if (reelItems.isNotEmpty()) {
+                val sliced = sliceStoryFromAnchor(reelItems, storyMediaId).distinctBy { mediaKey(it.url) }
+                if (sliced.isNotEmpty()) {
+                    AppLogger.log(
+                        "IG",
+                        "Storia di @$user: ${sliced.size} media DA QUELLA IN POI (reel ordinato di ${reelItems.size} item)"
+                    )
+                    return@withContext ExtractedContent(
+                        sliced, "", user, "", 0, ContentType.STORY
+                    )
+                }
+            }
             val apiMedia = mainResult.apiMedia.distinctBy { mediaKey(it.url) }
             if (apiMedia.isNotEmpty()) {
                 AppLogger.log("IG", "Storia di @$user: ${apiMedia.size} media della storia GIUSTA (filtro pk/proprietario)")

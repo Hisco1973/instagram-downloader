@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -190,13 +189,23 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                     onValueChange = viewModel::onLinkChange,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("https://instagram.com/p/...") },
-                    leadingIcon = { Icon(Icons.Filled.Link, null, tint = MaterialTheme.colorScheme.primary) },
+                    // FIX v1.1.28 (richiesta di Ale): via l'icona del link
+                    // sulla sinistra ("non serve a un cazzo"), restano SOLO
+                    // il pulsante Incolla e, quando c'e' del testo, la X che
+                    // svuota la casella
                     trailingIcon = {
-                        IconButton(onClick = {
-                            val text = clipboard.getText()?.text ?: ""
-                            LinkParser.firstUrlIn(text)?.let { viewModel.onLinkChange(it) }
-                        }) {
-                            Icon(Icons.Filled.ContentPaste, "Incolla", tint = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                val text = clipboard.getText()?.text ?: ""
+                                LinkParser.firstUrlIn(text)?.let { viewModel.onLinkChange(it) }
+                            }) {
+                                Icon(Icons.Filled.ContentPaste, "Incolla", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            if (link.isNotBlank()) {
+                                IconButton(onClick = { viewModel.onLinkChange("") }) {
+                                    Icon(Icons.Filled.Close, "Svuota casella", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     },
                     singleLine = true,
@@ -345,7 +354,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = null; viewModel.confirmDelete(null) },
             title = { Text("Eliminare il contenuto?") },
-            text = { Text("Scegli se cancellare anche i file originali o solo il post dalla lista.") },
+            text = { Text("Il post esce dall'app e i suoi file dall'archivio dell'app si cancellano sempre. Con \"Post + file\" cancelli anche le copie salvate in Galleria sul telefono.") },
             confirmButton = {
                 TextButton(onClick = { showDeleteDialog = null; viewModel.confirmDelete(true) }) {
                     Text("Post + file", color = Color(0xFFEF4444))
@@ -368,7 +377,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showDeleteSelectedDialog = false },
             title = { Text("Eliminare ${selectedIds.size} contenuti?") },
-            text = { Text("Scegli se cancellare anche i file originali o solo i post dalla lista.") },
+            text = { Text("I post escono dall'app e i loro file dall'archivio dell'app si cancellano sempre. Con \"Post + file\" cancelli anche le copie salvate in Galleria sul telefono.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteSelectedDialog = false

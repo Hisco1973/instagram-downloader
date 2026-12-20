@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -166,10 +167,6 @@ fun MediaViewerDialog(
                 scale = 2.5f
             }
         }
-        val onTapClose: () -> Unit = {
-            // tap semplice sulla FOTO a zoom 1 chiude il viewer
-            if (scale <= 1f) onDismiss()
-        }
 
         // Trascinamento verso il basso per chiudere (swipe-down dismiss)
         var dismissDrag by remember { mutableFloatStateOf(0f) }
@@ -195,7 +192,12 @@ fun MediaViewerDialog(
                             // due dita = pizzico: lo lascia al gesto zoom
                             if (event.changes.size > 1) break
                             val change = event.changes.firstOrNull() ?: break
-                            val delta = change.positionChange()
+                            // FIX v1.1.28 (richiesta di Ale: il trascinamento
+                            // verso il basso non chiudeva): si legge lo
+                            // spostamento IGNORANDO i consumi, perche' se il
+                            // dito non scende perfettamente dritto il pager
+                            // consuma l'evento e il trascinamento "spariva"
+                            val delta = change.positionChangeIgnoreConsumed()
                             dragY += delta.y
                             dragX += delta.x
                             // swipe verso il basso deciso: solo se non stiamo
@@ -212,10 +214,12 @@ fun MediaViewerDialog(
                             if (isVertical) {
                                 dismissDrag = dragY.coerceAtLeast(0f)
                                 dismissAlpha = (1f - dismissDrag / 700f).coerceIn(0.25f, 1f)
-                                change.consume()
+                                // consuma TUTTI i cambiamenti: il pager si
+                                // ferma e la foto segue solo il dito
+                                event.changes.forEach { it.consume() }
                             }
                         }
-                        if (isVertical && released && dismissDrag > 140.dp.toPx()) {
+                        if (isVertical && released && dismissDrag > 120.dp.toPx()) {
                             onDismiss()
                         } else {
                             dismissDrag = 0f
@@ -235,8 +239,7 @@ fun MediaViewerDialog(
                     offsetY = offsetY,
                     onZoom = onZoom,
                     onOneFinger = onOneFinger,
-                    onDoubleTap = onDoubleTap,
-                    onTapClose = onTapClose
+                    onDoubleTap = onDoubleTap
                 )
             }
 
@@ -274,8 +277,7 @@ private fun ViewerPage(
     offsetY: Float,
     onZoom: (Float, Offset) -> Unit,
     onOneFinger: (Offset) -> Boolean,
-    onDoubleTap: () -> Unit,
-    onTapClose: () -> Unit
+    onDoubleTap: () -> Unit
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -283,9 +285,12 @@ private fun ViewerPage(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(path) {
+                // FIX v1.1.28 (richiesta di Ale: "se clicco 1 volta sulla
+                // foto ovunque si chiude... non va bene"): il tap semplice
+                // NON chiude piu' niente. Si chiude con il tasto Chiudi, il
+                // tasto indietro o trascinando la foto verso il basso.
                 detectTapGestures(
-                    onDoubleTap = { onDoubleTap() },
-                    onTap = { if (!isVideo) onTapClose() }
+                    onDoubleTap = { onDoubleTap() }
                 )
             }
             // FIX v1.1.27: gesto custom al posto di transformable (che rubava

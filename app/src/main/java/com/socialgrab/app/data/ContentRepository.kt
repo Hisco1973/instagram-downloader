@@ -52,18 +52,23 @@ class ContentRepository(private val context: Context) {
             runCatching {
                 File(File(context.filesDir, "thumbs"), id.toString()).deleteRecursively()
             }
+            // FIX v1.1.28 (richiesta di Ale, parole sue: "quelli salvati nella
+            // memoria dell'app... quelli si devono cancellare a prescindere"):
+            // i file dell'archivio INTERNO dell'app (filesDir/media, i "dati
+            // dell'app" di Impostazioni > Applicazioni) si cancellano SEMPRE,
+            // anche quando Ale sceglie "Solo post"
+            entity.localPaths.forEach { path ->
+                runCatching { File(path).takeIf { it.exists() }?.delete() }
+            }
+            // Svuota anche la cartella del record (metadata.txt, thumbnail.jpg,
+            // eventuali file rimasti): SOLO i file di questo post
+            entity.localPaths.firstOrNull()?.let { first ->
+                File(first).parentFile?.takeIf { it.isDirectory }?.deleteRecursively()
+            }
             if (deleteFiles) {
-                entity.localPaths.forEach { path ->
-                    runCatching { File(path).takeIf { it.exists() }?.delete() }
-                }
-                // Svuota anche la cartella del record (metadata.txt, thumbnail.jpg,
-                // eventuali file rimasti): SOLO i file di questo post
-                entity.localPaths.firstOrNull()?.let { first ->
-                    File(first).parentFile?.takeIf { it.isDirectory }?.deleteRecursively()
-                }
                 // FIX v1.1.27 (richiesta di Ale: "il file scaricato resta sul
                 // telefono, vivo e vegeto sia in Pictures che in Download"):
-                // "Post + file" ora cancella ANCHE le copie salvate in Galleria
+                // "Post + file" cancella ANCHE le copie salvate in Galleria
                 // (Immagini/SocialGrab e Video/SocialGrab, incluse le
                 // sottocartelle delle categorie) e le vecchie copie in
                 // Download/SocialGrab. I nomi si ricostruiscono con la STESSA

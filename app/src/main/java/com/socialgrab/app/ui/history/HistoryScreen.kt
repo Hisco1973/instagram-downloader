@@ -329,7 +329,7 @@ fun HistoryScreen(
         AlertDialog(
             onDismissRequest = { showDeleteSelectedDialog = false },
             title = { Text("Eliminare ${selectedIds.size} contenuti?") },
-            text = { Text("Scegli se cancellare anche i file originali o solo i post dalla lista.") },
+            text = { Text("Il post esce dall'app e i suoi file dall'archivio dell'app si cancellano sempre. Con \"Post + file\" cancelli anche le copie salvate in Galleria sul telefono.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteSelectedDialog = false
@@ -789,14 +789,14 @@ private fun DetailDialog(
         AlertDialog(
             onDismissRequest = { askFiles = false },
             title = { Text("Cancellare anche i file?") },
-            text = { Text("Scegli cosa fare con i file originali di questo post.") },
+            text = { Text("I file dell'archivio dell'app si cancellano sempre. Vuoi cancellare anche le copie salvate in Galleria sul telefono?") },
             confirmButton = {
                 Column {
                     TextButton(onClick = { askFiles = false; onDelete(true) }) {
-                        Text("Post + file (libera spazio)")
+                        Text("Post + file (cancella anche le copie in Galleria)")
                     }
                     TextButton(onClick = { askFiles = false; onDelete(false) }) {
-                        Text("Solo post (i file restano sul telefono)")
+                        Text("Solo post (le copie in Galleria restano)")
                     }
                 }
             },

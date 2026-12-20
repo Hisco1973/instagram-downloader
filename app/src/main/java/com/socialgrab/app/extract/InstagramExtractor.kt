@@ -855,15 +855,16 @@ class InstagramExtractor(
             val keysIterator = reels.keys()
             val reelKey = if (keysIterator.hasNext()) keysIterator.next() else return null
             val items = reels.optJSONObject(reelKey)?.optJSONArray("items") ?: return null
-            // FIX v1.1.27 (dal log di Ale): se nell'URL c'e' l'id del media
-            // (/stories/{user}/{mediaId}) si scarica SOLO quella storia, non
-            // tutto il vassoio dell'account
+            // FIX v1.1.28 (richiesta di Ale): il link di una storia e' l'ANCORA:
+            // si scaricano la storia GIUSTA e TUTTE quelle messe DOPO (se il
+            // link e' della prima di 15 -> tutte e 15). Prima (v1.1.27) si
+            // prendeva solo quella esatta.
             val wantedId = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
-            val media = mutableListOf<MediaItem>()
-            val wantedMedia = mutableListOf<MediaItem>()
+            val perItem = mutableListOf<List<MediaItem>>()
             var caption = ""
             var author = ""
             var takenAt = 0L
+            var anchorIdx = -1
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 if (author.isBlank()) {
@@ -873,15 +874,21 @@ class InstagramExtractor(
                 if (caption.isBlank()) {
                     caption = item.optJSONObject("caption")?.optString("text").orEmpty()
                 }
-                addApiMedia(media, item)
-                if (wantedId != null && item.optString("pk") == wantedId) {
-                    addApiMedia(wantedMedia, item)
+                val one = mutableListOf<MediaItem>()
+                addApiMedia(one, item)
+                if (one.isNotEmpty()) {
+                    perItem.add(one)
+                    if (wantedId != null && anchorIdx < 0 && item.optString("pk") == wantedId) {
+                        anchorIdx = perItem.size - 1
+                    }
                 }
             }
-            val chosen = if (wantedId != null && wantedMedia.isNotEmpty()) {
-                com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: match sul pk $wantedId, ${wantedMedia.size} media della storia GIUSTA")
-                wantedMedia
-            } else media
+            val chosen: List<MediaItem> = if (wantedId != null && anchorIdx > 0) {
+                com.socialgrab.app.core.AppLogger.log(
+                    "IG", "Storia reels_media: DA QUELLA IN POI (item ${anchorIdx + 1} di ${perItem.size})"
+                )
+                perItem.drop(anchorIdx).flatten()
+            } else perItem.flatten()
             if (chosen.isEmpty()) return null
             com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: ${chosen.size} item trovati")
             val postedAt = if (takenAt > 0) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
