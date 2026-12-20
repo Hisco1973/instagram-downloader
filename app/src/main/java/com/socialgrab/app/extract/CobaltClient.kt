@@ -51,19 +51,29 @@ class CobaltClient(private val context: Context? = null) {
         // a ogni download mentre sono giu' (nel log di Ale ogni tentativo
         // morto buttava via ~4 secondi)
         private val recentlyFailed = mutableMapOf<String, Long>()
+        private val failedDuration = mutableMapOf<String, Long>()
         private const val FAILED_SKIP_MS = 30 * 60 * 1000L
+        // FIX v1.1.26 (dal log: fariz.dev risponde 200 al GET ma sul POST vuole
+        // la chiave API): le istanze che richiedono l'autenticazione non
+        // cambiano idea mezz'ora dopo, si saltano per 24 ore
+        private const val FAILED_SKIP_AUTH_MS = 24 * 60 * 60 * 1000L
 
-        private fun markFailed(base: String) {
+        private fun markFailed(base: String, authProblem: Boolean = false) {
+            val key = base.removeSuffix("/")
             synchronized(recentlyFailed) {
-                recentlyFailed[base.removeSuffix("/")] = System.currentTimeMillis()
+                recentlyFailed[key] = System.currentTimeMillis()
+                failedDuration[key] = if (authProblem) FAILED_SKIP_AUTH_MS else FAILED_SKIP_MS
             }
         }
 
         private fun isRecentlyFailed(base: String): Boolean {
+            val key = base.removeSuffix("/")
             synchronized(recentlyFailed) {
-                val at = recentlyFailed[base.removeSuffix("/")] ?: return false
-                if (System.currentTimeMillis() - at > FAILED_SKIP_MS) {
-                    recentlyFailed.remove(base.removeSuffix("/"))
+                val at = recentlyFailed[key] ?: return false
+                val ttl = failedDuration[key] ?: FAILED_SKIP_MS
+                if (System.currentTimeMillis() - at > ttl) {
+                    recentlyFailed.remove(key)
+                    failedDuration.remove(key)
                     return false
                 }
                 return true
@@ -160,7 +170,13 @@ class CobaltClient(private val context: Context? = null) {
         return list
     }
 
-    /** GET rapido sull'istanza: viva se risponde entro ~5 secondi. */
+    /**
+     * FIX v1.1.26 (dal log di Ale): il GET sulla root non dice NIENTE
+     * (fariz.dev risponde 200 alla root ma sul POST vuole la chiave API,
+     * liubquanti risponde 200 col corpo vuoto). Il probe ora chiede
+     * /serverInfo: se non risponde un JSON col campo "version" non e' un'API
+     * cobalt usabile e non entra in cache.
+     */
     private fun probeInstance(base: String): Boolean {
         return runCatching {
             val client = StealthHttpClient.newBuilder()
@@ -169,11 +185,16 @@ class CobaltClient(private val context: Context? = null) {
                 .readTimeout(4, TimeUnit.SECONDS)
                 .build()
             val request = Request.Builder()
-                .url(base)
+                .url(base.removeSuffix("/") + "/serverInfo")
                 .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
                 .header("Accept", "application/json")
                 .build()
-            client.newCall(request).execute().use { it.isSuccessful }
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val text = response.body?.string().orEmpty()
+                runCatching { JSONObject(text).optString("version") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } != null
+            }
         }.getOrDefault(false)
     }
 
@@ -192,16 +213,24 @@ class CobaltClient(private val context: Context? = null) {
 
     suspend fun extract(url: String): ExtractedContent {
         val errors = mutableListOf<String>()
-        for (base in instances()) {
+        // FIX v1.1.26 (dal log di Ale: fino a 11 istanze provate per download
+        // = 40+ secondi buttati via): al massimo 3 istanze per tentativo.
+        // Se le prime 3 sono morte le altre lo sono pure: meglio fallire in
+        // fretta e lasciare spazio all'estrazione nativa, che funziona.
+        for (base in instances().take(3)) {
             val result = runCatching { extractFrom(base, url) }
             result.getOrNull()?.let { return it }
             val msg = result.exceptionOrNull()?.message ?: "errore sconosciuto"
             errors.add("${base.removeSuffix("/")}: $msg")
-            markFailed(base)
+            val authProblem = msg.contains("auth") || msg.contains("autenticazione") ||
+                msg.contains("chiave") || msg.contains("HTTP 401") || msg.contains("HTTP 403")
+            markFailed(base, authProblem)
             AppLogger.log("COBALT", "Istanza ${base.removeSuffix("/")} non riuscita: $msg")
         }
         throw ExtractionException(
-            "Servizio esterno non disponibile (" + errors.joinToString("; ") + ")"
+            "Servizio esterno non disponibile (" + errors.joinToString("; ") + "). " +
+                "Le istanze cobalt pubbliche ormai chiedono quasi tutte una chiave API: " +
+                "l'estrazione nativa dell'app resta quella affidabile"
         )
     }
 
@@ -213,7 +242,14 @@ class CobaltClient(private val context: Context? = null) {
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .post(body.toRequestBody("application/json".toMediaType()))
-        StealthHttpClient.client().newCall(request.build()).execute().use { response ->
+        // FIX v1.1.26: timeout compattivo per istanza: un server appeso non
+        // puo' mangiarsi 30 secondi per post
+        val client = StealthHttpClient.newBuilder()
+            .callTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+        client.newCall(request.build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
             AppLogger.log("COBALT", "POST $base -> HTTP ${response.code}, ${text.length} byte, body=${text.take(300)}")
             if (response.code == 401 || response.code == 403) {

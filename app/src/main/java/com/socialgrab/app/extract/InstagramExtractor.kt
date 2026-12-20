@@ -976,9 +976,16 @@ class InstagramExtractor(
                 return webViewExtractor.extractInstagram(url)
             } catch (e: ExtractionException) {
                 com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login non riuscita: ${e.message}")
+                // FIX v1.1.26 (verita' detta ad Ale, dal log: TUTTI i metodi
+                // anonimi provati e falliti): i siti tipo storysaver NON sono
+                // magicamente senza login: usano ACCOUNT Instagram loro
+                // (loggati, girano su server) e fanno le stesse chiamate API.
+                // Instagram da IP mobile senza cookie blocca le storie: il
+                // messaggio lo dice chiaro, senza far perdere tempo ad Ale.
                 throw NeedsLoginException(
-                    "Storia non scaricabile senza login (provate API anonime, reels_media e WebView " +
-                        "come i siti di download). Accedi da Impostazioni e riprova"
+                    "Le storie sono visibili solo agli account loggati: Instagram le blocca " +
+                        "per gli anonimi (i siti tipo storysaver usano account loro dietro le quinte). " +
+                        "Accedi da Impostazioni una volta sola e le storie si scaricano"
                 )
             }
         }
