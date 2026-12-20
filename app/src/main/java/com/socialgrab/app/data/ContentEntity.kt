@@ -26,5 +26,7 @@ data class ContentEntity(
     val savedToDownloads: Boolean = false,
     val viaExternal: Boolean = false,
     val errorMessage: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** v1.1.18: categorie/tag assegnate da Ale (es. "Sfondi 4K", "Meme") */
+    val categories: List<String> = emptyList()
 )

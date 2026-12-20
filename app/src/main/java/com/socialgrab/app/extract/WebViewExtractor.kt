@@ -64,16 +64,30 @@ class WebViewExtractor(private val context: Context) {
      * installarlo due volte non fa niente.
      */
     private val HOOK_JS =
-        "if(!window.__sgHookInstalled){window.__sgHookInstalled=1;window.__sgMedia=window.__sgMedia||[];" +
+        "if(!window.__sgHookInstalled){window.__sgHookInstalled=1;window.__sgMedia=window.__sgMedia||[];window.__sgBlockedViews=0;" +
+            // v1.1.18 ANONIMATO: le chiamate che registrano il "visualizzato"
+            // delle storie NON partono proprio. Se l'URL e' un endpoint view/seen
+            // oppure il body contiene la mutazione di seen, la richiesta viene
+            // ingoiata e la pagina riceve una risposta vuota.
+            "function __sgIsViewCall(u,b){try{u=(u||'')+'';b=(b==null?'':b)+'';" +
+            "if(/instagram\\.com\\/api\\/v\\d+\\/media\\/.+\\/(view|viewed)/.test(u))return true;" +
+            "if(u.indexOf('instagram.com/api')>-1&&/\\/(view|seen)\\/?$/.test(u.split('?')[0]))return true;" +
+            "if(b.indexOf('StoryView')>-1||b.indexOf('_seen')>-1||b.indexOf('seen_by')>-1||b.indexOf('markStorySeen')>-1)return true;" +
+            "return false}catch(e){return false}};" +
             "try{var of=window.fetch;" +
-            "if(of){window.fetch=function(){var p=of.apply(this,arguments);" +
+            "if(of){window.fetch=function(){" +
+            "try{var au=(typeof arguments[0]==='string')?arguments[0]:((arguments[0]&&arguments[0].url)||'');" +
+            "var ab=(arguments[1]&&arguments[1].body)||'';" +
+            "if(__sgIsViewCall(au,ab)){window.__sgBlockedViews++;return Promise.resolve(new Response('{}',{status:200}))}}catch(e){}" +
+            "var p=of.apply(this,arguments);" +
             "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){" +
             "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
             "{window.__sgMedia.push(t)}}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
             "return p};}}catch(e){}" +
             "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
-            "XMLHttpRequest.prototype.open=function(){return oo.apply(this,arguments)};" +
-            "XMLHttpRequest.prototype.send=function(){var x=this;" +
+            "XMLHttpRequest.prototype.open=function(m,u){try{this.__sgUrl=u}catch(e){}return oo.apply(this,arguments)};" +
+            "XMLHttpRequest.prototype.send=function(b){var x=this;" +
+            "try{if(__sgIsViewCall(x.__sgUrl,b)){window.__sgBlockedViews++;return}}catch(e){}" +
             "try{x.addEventListener('load',function(){try{var t=x.responseText;" +
             "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
             "{window.__sgMedia.push(t)}}catch(e){}})}catch(e){}" +
@@ -225,6 +239,20 @@ class WebViewExtractor(private val context: Context) {
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val u = request.url.toString()
+                        // v1.1.18 ANONIMATO (richiesta di Ale): blocca anche a
+                        // livello di rete le chiamate che registrano il
+                        // "visualizzato" delle storie su instagram.com. La
+                        // pagina riceve una risposta vuota: chi ha pubblicato
+                        // la storia NON vede Ale nella lista dei visualizzatori.
+                        val lowerPath = request.url.encodedPath.orEmpty().lowercase()
+                        if ((u.contains("instagram.com") || u.contains("cdninstagram")) &&
+                            (lowerPath.endsWith("/view") || lowerPath.endsWith("/view/") ||
+                                lowerPath.endsWith("/viewed") || lowerPath.endsWith("/viewed/") ||
+                                lowerPath.endsWith("/seen") || lowerPath.endsWith("/seen/"))
+                        ) {
+                            AppLogger.log("WEBVIEW", "Chiamata 'visualizzato' BLOCCATA: $u")
+                            return WebResourceResponse("application/json", "utf-8", java.io.ByteArrayInputStream("{}".toByteArray()))
+                        }
                         // INIEZIONE DELL'HOOK: prepend al PRIMO bundle JS della
                         // pagina, cosi' wrappa fetch/XHR prima che la web app
                         // faccia le chiamate /api/graphql (POST: le risposte

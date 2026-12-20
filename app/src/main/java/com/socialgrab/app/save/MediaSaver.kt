@@ -22,8 +22,14 @@ object MediaSaver {
                 context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    fun saveToGallery(context: Context, file: File, isVideo: Boolean, displayName: String): Uri {
+    /**
+     * v1.1.18: subfolder opzionale = nome della categoria di Ale
+     * (es. "Sfondi 4K" -> Pictures/SocialGrab/Sfondi 4K). null = cartella
+     * normale di prima.
+     */
+    fun saveToGallery(context: Context, file: File, isVideo: Boolean, displayName: String, subfolder: String? = null): Uri {
         val mime = if (isVideo) "video/mp4" else mimeFor(file)
+        val safeFolder = subfolder?.replace(Regex("[^A-Za-z0-9 ._-]"), "")?.trim()?.takeIf { it.isNotEmpty() }
         if (Build.VERSION.SDK_INT >= 29) {
             val collection = if (isVideo)
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -32,9 +38,12 @@ object MediaSaver {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH,
-                    if (isVideo) Environment.DIRECTORY_MOVIES + "/SocialGrab"
-                    else Environment.DIRECTORY_PICTURES + "/SocialGrab")
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    (if (isVideo) Environment.DIRECTORY_MOVIES + "/SocialGrab"
+                    else Environment.DIRECTORY_PICTURES + "/SocialGrab") +
+                        (safeFolder?.let { "/" + it } ?: "")
+                )
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -48,9 +57,9 @@ object MediaSaver {
         } else {
             @Suppress("DEPRECATION")
             val dir = if (isVideo)
-                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SocialGrab")
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SocialGrab" + (safeFolder?.let { "/" + it } ?: ""))
             else
-                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SocialGrab")
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SocialGrab" + (safeFolder?.let { "/" + it } ?: ""))
             dir.mkdirs()
             val dest = File(dir, displayName)
             file.copyTo(dest, overwrite = true)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.net.InstagramSession
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
+import com.socialgrab.app.ui.categories.CategoriesScreen
 import com.socialgrab.app.ui.home.SharedLinkBus
 import com.socialgrab.app.ui.settings.InstagramLoginActivity
 import com.socialgrab.app.ui.settings.SettingsScreen
@@ -104,10 +106,14 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         listOf(
             TabItem("home", "Home", Icons.Filled.Download),
             TabItem("cronologia", "Cronologia", Icons.AutoMirrored.Filled.ListAlt),
+            TabItem("categorie", "Categorie", Icons.Filled.Folder),
             TabItem("impostazioni", "Impostazioni", Icons.Filled.Settings)
         )
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
+    // v1.1.18: filtro categoria condiviso tra la sezione Categorie e la
+    // Cronologia: tocchi una categoria -> Cronologia filtrata su quella
+    val categoryFilter = remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         bottomBar = {
@@ -129,7 +135,16 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         ) { page ->
             when (page) {
                 0 -> HomeScreen(onOpenHistory = { scope.launch { pagerState.animateScrollToPage(1) } })
-                1 -> HistoryScreen()
+                1 -> HistoryScreen(
+                    categoryFilter = categoryFilter.value,
+                    onClearCategoryFilter = { categoryFilter.value = null }
+                )
+                2 -> CategoriesScreen(
+                    onOpenCategory = { cat ->
+                        categoryFilter.value = cat
+                        scope.launch { pagerState.animateScrollToPage(1) }
+                    }
+                )
                 else -> SettingsScreen(
                     onThemeChanged = onThemeChanged,
                     onOpenLogin = {

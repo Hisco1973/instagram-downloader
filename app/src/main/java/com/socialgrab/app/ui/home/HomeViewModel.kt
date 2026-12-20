@@ -25,6 +25,8 @@ sealed class HomeEvent {
     data class ConfirmDuplicate(val action: PendingSave, val fileName: String) : HomeEvent()
     data object ConfirmExternal : HomeEvent()
     data class ConfirmDelete(val content: ContentEntity) : HomeEvent()
+    /** v1.1.18: chiedi se salvare anche nella cartella della categoria */
+    data class AskCategoryFolder(val content: ContentEntity) : HomeEvent()
 }
 
 enum class PendingSave { GALLERY, DOWNLOADS }
@@ -42,6 +44,8 @@ class HomeViewModel : ViewModel() {
     private val pendingSave = MutableStateFlow<Pair<ContentEntity, PendingSave>?>(null)
     private val pendingExternal = MutableStateFlow<ContentEntity?>(null)
     private val pendingDelete = MutableStateFlow<ContentEntity?>(null)
+    /** v1.1.18: true = salva in Galleria/SocialGrab/{categoria} sul telefono */
+    private var pendingUseCategoryFolder = false
 
     val recent: StateFlow<List<ContentEntity>> =
         repo.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -103,7 +107,21 @@ class HomeViewModel : ViewModel() {
             return
         }
         pendingSave.value = content to target
+        // v1.1.18 (richiesta di Ale): se il post ha una categoria, chiedi se
+        // creare la cartella anche SUL TELEFONO (es. Pictures/SocialGrab/Sfondi 4K)
+        if (target == PendingSave.GALLERY && content.categories.isNotEmpty()) {
+            pendingUseCategoryFolder = false
+            viewModelScope.launch { _events.emit(HomeEvent.AskCategoryFolder(content)) }
+            return
+        }
         checkDuplicates(content, target)
+    }
+
+    /** Risposta di Ale alla domanda sulla cartella della categoria. */
+    fun saveFolderChoice(useFolder: Boolean) {
+        val pair = pendingSave.value ?: return
+        pendingUseCategoryFolder = useFolder
+        checkDuplicates(pair.first, pair.second)
     }
 
     private fun checkDuplicates(content: ContentEntity, target: PendingSave) {
@@ -144,7 +162,8 @@ class HomeViewModel : ViewModel() {
                         PendingSave.GALLERY -> MediaSaver.saveToGallery(
                             app, file,
                             file.extension.equals("mp4", true) || file.extension.equals("webm", true),
-                            display
+                            display,
+                            if (pendingUseCategoryFolder) content.categories.firstOrNull() else null
                         )
                         PendingSave.DOWNLOADS -> MediaSaver.saveToDownloads(app, file, display)
                     }
@@ -156,9 +175,12 @@ class HomeViewModel : ViewModel() {
                     PendingSave.GALLERY -> repo.setSavedToGallery(content.id, true)
                     PendingSave.DOWNLOADS -> repo.setSavedToDownloads(content.id, true)
                 }
+                val folder = if (target == PendingSave.GALLERY && pendingUseCategoryFolder)
+                    "/SocialGrab/" + content.categories.firstOrNull().orEmpty()
+                else ""
                 _events.emit(
                     HomeEvent.Message(
-                        if (target == PendingSave.GALLERY) "Salvati $saved media in Galleria"
+                        if (target == PendingSave.GALLERY) "Salvati $saved media in Galleria$folder"
                         else "Salvati $saved media in Download"
                     )
                 )

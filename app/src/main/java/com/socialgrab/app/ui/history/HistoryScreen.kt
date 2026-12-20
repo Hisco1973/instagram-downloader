@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -51,8 +52,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,10 +87,19 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun HistoryScreen() {
+fun HistoryScreen(
+    categoryFilter: String? = null,
+    onClearCategoryFilter: () -> Unit = {}
+) {
     val viewModel: HistoryViewModel = viewModel { HistoryViewModel() }
     val contents by viewModel.contents.collectAsState()
     val filters by viewModel.filters.collectAsState()
+    val allCategories by viewModel.categories.collectAsState()
+
+    // v1.1.18: filtro categoria arrivato dalla sezione Categorie
+    LaunchedEffect(categoryFilter) {
+        viewModel.setCategory(categoryFilter)
+    }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
 
@@ -123,7 +135,7 @@ fun HistoryScreen() {
                 value = filters.query,
                 onValueChange = viewModel::setQuery,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Cerca per link o autore") },
+                placeholder = { Text("Cerca: link, autore, didascalia, categoria") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp)
             )
@@ -179,6 +191,39 @@ fun HistoryScreen() {
             }
             Spacer(Modifier.height(8.dp))
 
+            // v1.1.18: filtro per categoria (le categorie di Ale)
+            if (allCategories.isNotEmpty() || filters.category != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = filters.category == null,
+                        onClick = { viewModel.setCategory(null); if (categoryFilter != null) onClearCategoryFilter() },
+                        label = { Text("Tutte le categorie") }
+                    )
+                    FilterChip(
+                        selected = filters.category == "",
+                        onClick = { viewModel.setCategory("") },
+                        label = { Text("Senza categoria") }
+                    )
+                    allCategories.forEach { cat ->
+                        FilterChip(
+                            selected = filters.category == cat,
+                            onClick = {
+                                if (filters.category == cat) {
+                                    viewModel.setCategory(null); if (categoryFilter != null) onClearCategoryFilter()
+                                } else {
+                                    viewModel.setCategory(cat)
+                                }
+                            },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             if (contents.isEmpty()) {
                 EmptyState("Nessun contenuto in cronologia con questi filtri.")
             } else {
@@ -209,6 +254,7 @@ fun HistoryScreen() {
     detail?.let { content ->
         DetailDialog(
             content = content,
+            allCategories = allCategories,
             onDismiss = { detail = null },
             onOpen = { context.startActivity(Intent(Intent.ACTION_VIEW, content.originalUrl.toUri())) },
             onReload = {
@@ -219,8 +265,11 @@ fun HistoryScreen() {
                 viewModel.delete(content, deleteFiles)
                 detail = null
             },
-            onSaveToGallery = { paths, onDone ->
-                viewModel.saveToGallery(content, paths, onDone)
+            onSaveToGallery = { paths, onDone, categoryFolder ->
+                viewModel.saveToGallery(content, paths, onDone, categoryFolder)
+            },
+            onSetCategories = { cats ->
+                viewModel.setCategories(content, cats)
             }
         )
     }
@@ -309,11 +358,13 @@ private fun HistoryCard(content: ContentEntity, onClick: () -> Unit) {
 @Composable
 private fun DetailDialog(
     content: ContentEntity,
+    allCategories: List<String>,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onReload: () -> Unit,
     onDelete: (deleteFiles: Boolean) -> Unit,
-    onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit) -> Unit
+    onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit, categoryFolder: String?) -> Unit,
+    onSetCategories: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
     var viewer by remember { mutableStateOf<String?>(null) }
@@ -321,6 +372,25 @@ private fun DetailDialog(
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmDelete by remember { mutableStateOf(false) }
     var askFiles by remember { mutableStateOf(false) }
+    // v1.1.18: categorie/tag + cartella categoria al salvataggio
+    var showCategories by remember { mutableStateOf(false) }
+    var askSaveFolder by remember { mutableStateOf(false) }
+    val pendingSavePaths = remember { mutableStateListOf<String>() }
+
+    fun doSave(paths: List<String>, folder: String?) {
+        onSaveToGallery(paths, { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }, folder)
+    }
+    fun saveWithFolderQuestion(paths: List<String>) {
+        if (content.categories.isEmpty()) {
+            doSave(paths, null)
+        } else {
+            pendingSavePaths.clear()
+            pendingSavePaths.addAll(paths)
+            askSaveFolder = true
+        }
+    }
 
     val files = remember(content.id) {
         content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }
@@ -400,12 +470,21 @@ private fun DetailDialog(
                             }
                         }
                     )
+                    // v1.1.18: categorie/tag assegnabili al post
                     AssistChip(
-                        onClick = {
-                            onSaveToGallery(files) { msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onClick = { showCategories = true },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Label, null, Modifier.size(16.dp))
+                                Text(
+                                    if (content.categories.isEmpty()) " Categorie"
+                                    else " ${content.categories.size} cat."
+                                )
                             }
-                        },
+                        }
+                    )
+                    AssistChip(
+                        onClick = { saveWithFolderQuestion(files) },
                         label = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(16.dp))
@@ -450,9 +529,7 @@ private fun DetailDialog(
                         Button(
                             onClick = {
                                 val chosen = files.filter { selected[it] == true }
-                                onSaveToGallery(chosen) { msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
+                                saveWithFolderQuestion(chosen)
                             },
                             enabled = selectedCount > 0
                         ) {
@@ -529,6 +606,91 @@ private fun DetailDialog(
             },
             dismissButton = {
                 TextButton(onClick = { askFiles = false }) { Text("Annulla") }
+            }
+        )
+    }
+
+    // v1.1.18: salvare anche nella cartella della categoria sul telefono?
+    if (askSaveFolder) {
+        val firstCat = content.categories.firstOrNull().orEmpty()
+        AlertDialog(
+            onDismissRequest = { askSaveFolder = false },
+            title = { Text("Cartella della categoria?") },
+            text = {
+                Text(
+                    "Questo post e' nella categoria \"$firstCat\".\n" +
+                        "Creare la cartella SocialGrab/$firstCat anche sul telefono " +
+                        "e salvare lì i file?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askSaveFolder = false
+                    doSave(pendingSavePaths.toList(), firstCat)
+                }) { Text("Sì, cartella $firstCat") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askSaveFolder = false
+                    doSave(pendingSavePaths.toList(), null)
+                }) { Text("No, normale") }
+            }
+        )
+    }
+
+    // v1.1.18: assegnazione categorie/tag (multiple)
+    if (showCategories) {
+        var chosen by remember { mutableStateOf(content.categories) }
+        var newCat by remember { mutableStateOf("") }
+        val options = (allCategories + chosen).distinct().sorted()
+        AlertDialog(
+            onDismissRequest = { showCategories = false },
+            title = { Text("Categorie del post") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (options.isEmpty()) {
+                        Text("Nessuna categoria: creane una qui sotto.")
+                    }
+                    options.forEach { cat ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = chosen.contains(cat),
+                                onCheckedChange = { checked ->
+                                    chosen = if (checked) (chosen + cat).distinct() else chosen - cat
+                                }
+                            )
+                            Text(cat, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newCat,
+                        onValueChange = { newCat = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Nuova categoria (es. Sfondi 4K)") },
+                        singleLine = true
+                    )
+                    TextButton(
+                        onClick = {
+                            val clean = newCat.trim()
+                            if (clean.isNotEmpty()) {
+                                chosen = (chosen + clean).distinct()
+                                newCat = ""
+                            }
+                        }
+                    ) { Text("Aggiungi e assegna") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSetCategories(chosen)
+                    showCategories = false
+                }) { Text("Fatto") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCategories = false }) { Text("Annulla") }
             }
         )
     }

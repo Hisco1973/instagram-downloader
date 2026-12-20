@@ -3,6 +3,7 @@ package com.socialgrab.app.data
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,9 @@ interface ContentDao {
     @Query("SELECT * FROM contents WHERE id = :id")
     suspend fun getById(id: Long): ContentEntity?
 
+    @Query("SELECT * FROM contents ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<ContentEntity>
+
     @Query("UPDATE contents SET status = :status, errorMessage = :error, localPaths = :paths, thumbnailPath = :thumb, contentType = :type, caption = :caption, author = :author, postedAt = :postedAt, likes = :likes, viaExternal = :viaExternal WHERE id = :id")
     suspend fun updateExtraction(id: Long, status: ContentStatus, error: String?, paths: List<String>, thumb: String?, type: ContentType, caption: String, author: String, postedAt: String, likes: Long, viaExternal: Boolean)
 
@@ -38,4 +42,17 @@ interface ContentDao {
 
     @Query("DELETE FROM contents")
     suspend fun clearAll()
+
+    // v1.1.18: categorie/tag
+    @Query("UPDATE contents SET categories = :categories WHERE id = :id")
+    suspend fun updateCategories(id: Long, categories: List<String>)
+
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
+    fun observeCategories(): Flow<List<CategoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCategory(category: CategoryEntity)
+
+    @Query("DELETE FROM categories WHERE name = :name")
+    suspend fun deleteCategory(name: String)
 }

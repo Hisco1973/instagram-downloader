@@ -93,6 +93,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     var viewerPath by remember { mutableStateOf<String?>(null) }
+    var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -117,6 +118,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 is HomeEvent.ConfirmDuplicate -> showDuplicateDialog = true
                 HomeEvent.ConfirmExternal -> showExternalDialog = viewModel.pendingExternalContent()
                 is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
+                is HomeEvent.AskCategoryFolder -> showCategoryFolderDialog = event.content
             }
         }
     }
@@ -354,6 +356,37 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // foto/video DENTRO l'app, non piu' intent esterni che fallivano in silenzio
     viewerPath?.let { path ->
         MediaViewerDialog(path = path, onDismiss = { viewerPath = null })
+    }
+
+    // v1.1.18: salvare in Galleria anche nella cartella della categoria?
+    showCategoryFolderDialog?.let { content ->
+        val firstCat = content.categories.firstOrNull().orEmpty()
+        AlertDialog(
+            onDismissRequest = {
+                showCategoryFolderDialog = null
+                viewModel.saveFolderChoice(false)
+            },
+            title = { Text("Cartella della categoria?") },
+            text = {
+                Text(
+                    "Questo post e' nella categoria \"$firstCat\".\n" +
+                        "Creare la cartella SocialGrab/$firstCat anche sul telefono " +
+                        "e salvare lì i file?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCategoryFolderDialog = null
+                    viewModel.saveFolderChoice(true)
+                }) { Text("Sì, cartella $firstCat") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCategoryFolderDialog = null
+                    viewModel.saveFolderChoice(false)
+                }) { Text("No, normale") }
+            }
+        )
     }
 
     if (showDuplicateDialog) {

@@ -19,7 +19,9 @@ import kotlinx.coroutines.withContext
 data class HistoryFilters(
     val query: String = "",
     val platform: Platform? = null,
-    val typeFilter: String? = null
+    val typeFilter: String? = null,
+    /** v1.1.18: null = nessun filtro categoria; "" = "senza categoria" */
+    val category: String? = null
 )
 
 class HistoryViewModel : ViewModel() {
@@ -28,13 +30,21 @@ class HistoryViewModel : ViewModel() {
 
     val filters = MutableStateFlow(HistoryFilters())
 
+    val categories: StateFlow<List<String>> =
+        repo.observeCategories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val contents: StateFlow<List<ContentEntity>> =
         combine(repo.observeAll(), filters) { list, f ->
             list.filter { content ->
                 (f.query.isBlank() || content.originalUrl.contains(f.query, true) ||
-                    content.author.contains(f.query, true)) &&
+                    content.author.contains(f.query, true) ||
+                    content.caption.contains(f.query, true) ||
+                    content.categories.any { it.contains(f.query, true) }) &&
                     (f.platform == null || content.platform == f.platform) &&
-                    (f.typeFilter == null || content.contentType.name == f.typeFilter)
+                    (f.typeFilter == null || content.contentType.name == f.typeFilter) &&
+                    (f.category == null ||
+                        (f.category == "" && content.categories.isEmpty()) ||
+                        (f.category != "" && content.categories.contains(f.category)))
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -50,6 +60,16 @@ class HistoryViewModel : ViewModel() {
         filters.value = filters.value.copy(typeFilter = type)
     }
 
+    /** v1.1.18: filtro per categoria (null = via, "" = senza categoria). */
+    fun setCategory(category: String?) {
+        filters.value = filters.value.copy(category = category)
+    }
+
+    /** v1.1.18: assegna/toglie categorie (tag multipli) a un contenuto. */
+    fun setCategories(content: ContentEntity, categories: List<String>) {
+        viewModelScope.launch { repo.setCategories(content.id, categories) }
+    }
+
     fun delete(content: ContentEntity, deleteFiles: Boolean) {
         viewModelScope.launch { repo.delete(content.id, deleteFiles) }
     }
@@ -58,7 +78,16 @@ class HistoryViewModel : ViewModel() {
      * FIX v1.1.16: salva in Galleria SOLO i file selezionati da Ale
      * (1, 3, 4... anche in un post da 20 foto).
      */
-    fun saveToGallery(content: ContentEntity, paths: List<String>, onDone: (String) -> Unit) {
+    /**
+     * v1.1.18: categoryFolder = nome della categoria -> i file finiscono in
+     * Galleria/SocialGrab/{categoria} sul telefono; null = cartella normale.
+     */
+    fun saveToGallery(
+        content: ContentEntity,
+        paths: List<String>,
+        onDone: (String) -> Unit,
+        categoryFolder: String? = null
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val app = SocialGrabApp.get()
             var saved = 0
@@ -72,13 +101,14 @@ class HistoryViewModel : ViewModel() {
                     "_${content.id}_${file.name}"
                 runCatching {
                     if (MediaSaver.existingInGallery(app, displayName, isVideo) == null) {
-                        MediaSaver.saveToGallery(app, file, isVideo, displayName)
+                        MediaSaver.saveToGallery(app, file, isVideo, displayName, categoryFolder)
                     }
                     saved++
                 }.onFailure { skipped++ }
             }
             if (saved > 0) repo.setSavedToGallery(content.id, true)
-            val msg = if (skipped == 0) "Salvati $saved file in Galleria/SocialGrab"
+            val dest = if (categoryFolder != null) "Galleria/SocialGrab/$categoryFolder" else "Galleria/SocialGrab"
+            val msg = if (skipped == 0) "Salvati $saved file in $dest"
             else "Salvati $saved file ($skipped non riusciti)"
             withContext(Dispatchers.Main) { onDone(msg) }
         }

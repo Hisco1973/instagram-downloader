@@ -61,6 +61,38 @@ class ContentRepository(private val context: Context) {
         dao.deleteById(id)
     }
 
+    // ---------- v1.1.18: categorie/tag ----------
+
+    fun observeCategories(): Flow<List<CategoryEntity>> = dao.observeCategories()
+
+    /** Crea una categoria (ignorata se esiste gia'). */
+    suspend fun createCategory(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) dao.insertCategory(CategoryEntity(clean))
+    }
+
+    /**
+     * Assegna le categorie a un contenuto (tag multipli) e registra le
+     * categorie nuove nella tabella, cosi' restano anche se il contenuto
+     * viene cancellato.
+     */
+    suspend fun setCategories(id: Long, categories: List<String>) {
+        val clean = categories.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        dao.updateCategories(id, clean)
+        clean.forEach { dao.insertCategory(CategoryEntity(it)) }
+    }
+
+    /** Cancella la categoria ovunque (tabella E tag sui contenuti). */
+    suspend fun deleteCategoryEverywhere(name: String) {
+        dao.deleteCategory(name)
+        val all = dao.getAllOnce()
+        all.forEach { content ->
+            if (content.categories.contains(name)) {
+                dao.updateCategories(content.id, content.categories - name)
+            }
+        }
+    }
+
     suspend fun clearAll() {
         withContext(Dispatchers.IO) {
             File(context.filesDir, "media").deleteRecursively()
