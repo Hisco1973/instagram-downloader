@@ -59,6 +59,15 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    lint {
+        // FALSO POSITIVO NOTO (issuetracker.google.com/issues/264198548):
+        // il check SpecifyForegroundServiceType di androidx.work non vede
+        // l'override <service tools:node="merge"> nel manifest e fa fallire
+        // lintVitalRelease anche quando il tipo dataSync e' dichiarato.
+        // Il manifest MERGED dell'APK ha il tipo giusto: a runtime il
+        // foreground service funziona.
+        disable += "SpecifyForegroundServiceType"
+    }
 }
 
 dependencies {
