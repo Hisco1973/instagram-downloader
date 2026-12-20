@@ -3,8 +3,11 @@ package com.socialgrab.app.work
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.socialgrab.app.MainActivity
 import com.socialgrab.app.core.AppLogger
@@ -54,6 +57,23 @@ class DownloadWorker(
 
         val engine = ExtractionEngine(applicationContext)
         AppLogger.log("WORKER", "=== Download #$recordId: $url (esterno=$useExternal) ===")
+        // FIX v1.1.26 (dal log di Ale: job fermati dal sistema ogni 3-20s quando
+        // l'app andava in background): il worker ora gira come FOREGROUND SERVICE
+        // di tipo dataSync. Android non puo' piu' ammazzare il job solo perche'
+        // Ale passa a Instagram/Threads mentre scarica: la notifica ongoing
+        // tiene vivo il processo e il download arriva fino in fondo.
+        try {
+            val info = createForegroundInfo(
+                recordId.toInt(),
+                "Estrazione del contenuto in corso..."
+            )
+            setForeground(info)
+            AppLogger.log("WORKER", "Foreground service attivo: il download non si ferma in background")
+        } catch (e: Exception) {
+            // Non e' fatale: su alcuni dispositivi senza batteria ottimizzata
+            // si va avanti come worker normale
+            AppLogger.log("WORKER", "Foreground non attivabile (${e.message}): continuo in background")
+        }
         try {
             showProgressNotification(recordId.toInt(), "Estrazione del contenuto in corso...")
             repo.updateExtraction(
@@ -212,13 +232,27 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            // FIX v1.1.25 (dal log di Ale: restart a raffica dei job): il
-            // lavoro e' stato FERMATO da WorkManager/sistema (stop, retry,
-            // unique work rimpiazzato). Va SEMPRE rilanciata, non ingoiata
-            // come errore: ingoiandola le suspend call successive rilanciavano
-            // e WorkManager rischedulava lo stesso record all'infinito.
-            AppLogger.log("WORKER", "Job fermato dal sistema (cancellation), lo rilancio")
-            throw e
+            // FIX v1.1.26: con il foreground service il sistema non ferma piu'
+            // il job in background. Se la cancellation arriva comunque:
+            // - se il worker e' stato FERMATO davvero (isStopped) va rilanciata
+              //   a WorkManager, che decidera' lui;
+            // - altrimenti e' una cancellation spuria (es. scope interno):
+            //   la tratto come errore normale, NON la rilancio, perche'
+            //   rilanciarla faceva ripartire il job da zero all'infinito.
+            if (isStopped) {
+                AppLogger.log("WORKER", "Job fermato dal sistema (stop reale), lo lascio a WorkManager")
+                throw e
+            }
+            AppLogger.log("WORKER", "Cancellation inattesa (job non fermato): la tratto come errore")
+            runCatching {
+                repo.updateExtraction(
+                    recordId, ContentStatus.ERROR, "Download interrotto: premi Riprova",
+                    emptyList(), null,
+                    com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                )
+            }
+            cancelProgressNotification(recordId)
+            Result.failure()
         } catch (e: Exception) {
             AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
             repo.updateExtraction(
@@ -240,15 +274,33 @@ class DownloadWorker(
         val app = applicationContext as SocialGrabApp
         val thumbsDir = File(File(app.filesDir, "thumbs"), recordId.toString())
         val paths = mutableListOf<String>()
+        var failedCount = 0
         content.media.forEachIndexed { index, item ->
+            // FIX v1.1.26 (dal log di Ale: "Expected URL scheme 'http' or
+            // 'https' but no scheme was found"): alcuni media arrivano dal
+            // parsing HTML SENZA schema (es. "//scontent..."). Ora si
+            // normalizza l'URL invece di far crashare tutto il post.
+            val rawUrl = item.url.trim()
+            val safeUrl = when {
+                rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> rawUrl
+                rawUrl.startsWith("//") -> "https:$rawUrl"
+                else -> "https://$rawUrl"
+            }
+            if (safeUrl != rawUrl) {
+                AppLogger.log("WORKER", "URL senza schema normalizzato: ${safeUrl.take(120)}")
+            }
+            // FIX v1.1.26 (dal log di Ale): un singolo media rotto NON ammazza
+            // piu' tutto il post: si logga, si salta e si va avanti con gli
+            // altri file del carousel
+            try {
             // Il kind dice l'estensione: gli URL dei CDN non ce l'hanno
-            val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
+            val ext = MediaDownloader.extensionFor(safeUrl, null, item.kind)
             val dest = File(mediaDir, "${index + 1}.${ext}")
             AppLogger.log(
                 "WORKER",
-                "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${item.url.take(150)}"
+                "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${safeUrl.take(150)}"
             )
-            MediaDownloader.download(item.url, dest, kind = item.kind) { pct ->
+            MediaDownloader.download(safeUrl, dest, kind = item.kind) { pct ->
                 showProgressNotification(
                     recordId.toInt(),
                     "Download ${index + 1}/${content.media.size}... $pct%"
@@ -273,6 +325,29 @@ class DownloadWorker(
             } else {
                 AppLogger.log("WORKER", "Miniatura non generata per ${dest.name}")
             }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedCount++
+                AppLogger.log(
+                    "WORKER",
+                    "Media ${index + 1} fallito ma continuo con gli altri: ${e.javaClass.simpleName}: ${e.message}"
+                )
+            }
+        }
+        // FIX v1.1.26: se NON e' stato salvato NESSUN file (tutti gli URL
+        // rotti o tutti i download falliti) l'errore deve essere chiaro,
+        // non un vago successo con lista vuota
+        if (paths.isEmpty()) {
+            val msg = if (failedCount > 0)
+                "Nessun file scaricato: $failedCount su ${content.media.size} media hanno dato errore (URL scaduti o bloccati)"
+            else
+                "Nessun file scaricabile trovato nel post (URL non validi)"
+            AppLogger.log("WORKER", "FALLIMENTO: $msg")
+            throw IllegalStateException(msg)
+        }
+        if (failedCount > 0) {
+            AppLogger.log("WORKER", "Completato con $failedCount media saltati su ${content.media.size}")
         }
         return paths
     }
@@ -306,6 +381,27 @@ class DownloadWorker(
             Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+    /**
+     * FIX v1.1.26: notifica ForegroundInfo per il foreground service dataSync.
+     * Su API 34+ il tipo va dichiarato sia qui che nel manifest.
+     */
+    private fun createForegroundInfo(id: Int, text: String): ForegroundInfo {
+        val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("SocialGrab")
+            .setContentText(text)
+            .setOngoing(true)
+            .setProgress(0, 0, true)
+            .setContentIntent(contentIntent())
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+        return if (Build.VERSION.SDK_INT >= 34) {
+            ForegroundInfo(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(id, notification)
+        }
+    }
 
     private fun showProgressNotification(id: Int, text: String) {
         val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS)
