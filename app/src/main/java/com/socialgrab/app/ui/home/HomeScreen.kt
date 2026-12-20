@@ -94,6 +94,8 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     var viewerPath by remember { mutableStateOf<String?>(null) }
+    // v1.1.25: tengo anche il content aperto nel viewer per il pulsante Scarica
+    var viewerContent by remember { mutableStateOf<ContentEntity?>(null) }
     var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -274,7 +276,10 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
                         onRetryExternal = { viewModel.askExternal(content) },
-                        onOpenFile = { path -> viewerPath = path },
+                        onOpenFile = { path ->
+                            viewerPath = path
+                            viewerContent = content
+                        },
                         onSaveSingle = { path -> viewModel.saveSingleFile(content, path) }
                     )
                 }
@@ -362,8 +367,14 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
 
     // Visualizzatore in-app (v1.1.17): tap su una miniatura in Home apre
     // foto/video DENTRO l'app, non piu' intent esterni che fallivano in silenzio
+    // v1.1.25: dentro la foto grande ci sono i pulsanti Scarica e Chiudi,
+    // e lo zoom con pizzico/doppio tap (richieste di Ale)
     viewerPath?.let { path ->
-        MediaViewerDialog(path = path, onDismiss = { viewerPath = null })
+        MediaViewerDialog(
+            path = path,
+            onDismiss = { viewerPath = null },
+            onDownload = viewerContent?.let { c -> { viewModel.saveSingleFile(c, path) } }
+        )
     }
 
     // v1.1.18: salvare in Galleria anche nella cartella della categoria?
@@ -499,10 +510,26 @@ private fun RecentCard(
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
-                        val thumb = content.thumbnailPath
-                        if (thumb != null && File(thumb).exists()) {
+                        // FIX v1.1.25: i record video hanno thumbnailPath che
+                        // punta al file .mp4 (Coil non lo decodifica = scatola
+                        // vuota in home). Uso la thumb leggera del worker, con
+                        // fallback cover.jpg / 1.jpg (richiesta di Ale)
+                        val context = LocalContext.current
+                        val rawThumb = content.thumbnailPath
+                        val thumbIsUsable = rawThumb != null && File(rawThumb).exists() &&
+                            !rawThumb.endsWith(".mp4") && !rawThumb.endsWith(".webm")
+                        val thumbFile = if (thumbIsUsable) {
+                            File(rawThumb!!)
+                        } else {
+                            val thumbsDir = File(File(context.filesDir, "thumbs"), content.id.toString())
+                            listOf(
+                                File(thumbsDir, "cover.jpg"),
+                                File(thumbsDir, "1.jpg")
+                            ).firstOrNull { it.exists() }
+                        }
+                        if (thumbFile != null) {
                             AsyncImage(
-                                model = File(thumb),
+                                model = thumbFile,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize()
                             )

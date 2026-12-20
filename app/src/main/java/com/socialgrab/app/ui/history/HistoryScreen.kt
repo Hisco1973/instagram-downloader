@@ -722,8 +722,13 @@ private fun DetailDialog(
     }
 
     // Visualizzatore in-app: foto a schermo intero o player video
+    // v1.1.25: pulsanti Scarica e Chiudi dentro la foto grande (richiesta di Ale)
     viewer?.let { path ->
-        MediaViewerDialog(path = path, onDismiss = { viewer = null })
+        MediaViewerDialog(
+            path = path,
+            onDismiss = { viewer = null },
+            onDownload = { onSaveToGallery(listOf(path), { }, null) }
+        )
     }
 
     // Cancellazione: prima conferma, poi scelta file si/no

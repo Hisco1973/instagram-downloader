@@ -143,6 +143,22 @@ class DownloadWorker(
                 }
             }
 
+            // FIX v1.1.25 (dal log di Ale: video senza thumb in home): per i
+            // post video IG/Threads senza cover scaricabile, thumbnail restava
+            // il file .mp4 e la card in home mostrava una scatola vuota (Coil
+            // non decodifica gli mp4). Se la thumb e' un video o manca, uso la
+            // cover.jpg leggera appena generata.
+            if (thumbnail == null || thumbnail.endsWith(".mp4") || thumbnail.endsWith(".webm")) {
+                val coverThumb = File(
+                    File(File(app.filesDir, "thumbs"), recordId.toString()),
+                    "cover.jpg"
+                )
+                if (coverThumb.exists() && coverThumb.length() > 0) {
+                    thumbnail = coverThumb.absolutePath
+                    AppLogger.log("WORKER", "Thumb del record: uso cover.jpg leggera per la card")
+                }
+            }
+
             repo.updateExtraction(
                 recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumbnail,
                 content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
@@ -193,6 +209,14 @@ class DownloadWorker(
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Attendi 1 minuto o accedi a Instagram")
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            // FIX v1.1.25 (dal log di Ale: restart a raffica dei job): il
+            // lavoro e' stato FERMATO da WorkManager/sistema (stop, retry,
+            // unique work rimpiazzato). Va SEMPRE rilanciata, non ingoiata
+            // come errore: ingoiandola le suspend call successive rilanciavano
+            // e WorkManager rischedulava lo stesso record all'infinito.
+            AppLogger.log("WORKER", "Job fermato dal sistema (cancellation), lo rilancio")
+            throw e
         } catch (e: Exception) {
             AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
             repo.updateExtraction(
