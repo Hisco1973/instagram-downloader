@@ -25,12 +25,19 @@ class ThreadsExtractor(private val context: android.content.Context) {
         if (canonical != url) {
             log("share risolto in: $canonical")
         } else if (url.contains("/share/")) {
-            // Secondo tentativo: il redirect lo fa JavaScript, l'URL del post
-            // si vede solo nella catena di pagine caricate dal WebView
-            val resolved = webViewExtractor.resolveUrlViaWebView(url, match = { it.contains("/post/") })
+            // FIX v1.1.26 (velocita', dal log di Ale): UN SOLO passaggio di
+            // WebView che risolve la share E cattura i media del post nello
+            // stesso giro. Prima: resolver WebView (10-15s) che buttava via
+            // i media gia' intercettati, poi 2 GET diretti inutili, poi una
+            // SECONDA WebView che ricaricava la stessa pagina da capo.
+            val (fastContent, resolved) = webViewExtractor.extractThreadsShare(url)
+            if (fastContent != null) {
+                log("share risolta con estrazione completa in un passaggio: ${fastContent.media.size} media")
+                return fastContent
+            }
             if (resolved != null) {
-                canonical = resolved.substringBefore("?")
-                log("share risolto via WebView in: $canonical")
+                canonical = resolved
+                log("share risolta via WebView in: $canonical (media non catturati, percorso normale)")
             } else {
                 log("share non risolvibile nemmeno via WebView")
             }
