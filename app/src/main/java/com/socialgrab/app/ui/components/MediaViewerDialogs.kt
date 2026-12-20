@@ -3,6 +3,7 @@ package com.socialgrab.app.ui.components
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -59,6 +60,7 @@ fun MediaViewerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Un
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoViewerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Unit)? = null) {
     Dialog(
@@ -133,6 +135,7 @@ fun PhotoViewerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Un
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoPlayerDialog(path: String, onDismiss: () -> Unit, onDownload: (() -> Unit)? = null) {
     Dialog(
