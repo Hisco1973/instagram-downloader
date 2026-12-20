@@ -1,5 +1,9 @@
 package com.socialgrab.app.ui.settings
 
+import android.content.Context
+import android.content.Intent
+import android.os.Environment
+import android.provider.DocumentsContract
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,13 +12,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -30,7 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,6 +58,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import com.socialgrab.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.collectLatest
+import java.io.File
 
 @Composable
 fun SettingsScreen(
@@ -155,6 +166,40 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // FIX v1.1.24 (richiesta di Ale): lista delle cartelle che
+                // l'app usa davvero, ognuna con un pulsante che la apre
+                // nell'app File NATIVA di Android (com.android.documentsui),
+                // non nell'archivio di Samsung
+                val ctx = LocalContext.current
+                val folderScope = rememberCoroutineScope()
+                listOf(
+                    Triple("Foto in Galleria", Environment.DIRECTORY_PICTURES, "SocialGrab"),
+                    Triple("Video in Galleria", Environment.DIRECTORY_MOVIES, "SocialGrab"),
+                    Triple("Log e crash", Environment.DIRECTORY_DOWNLOADS, "SocialGrab")
+                ).forEach { (label, envDir, sub) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "$envDir/$sub",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = {
+                            openFolderInFileManager(ctx, envDir, sub) { msg ->
+                                folderScope.launch { snackbar.showSnackbar(msg) }
+                            }
+                        }) {
+                            Icon(Icons.Filled.FolderOpen, null, Modifier.size(16.dp))
+                            Text(" Apri")
+                        }
+                    }
+                }
             }
 
             SettingsCard("Servizio esterno (fallback)") {
@@ -271,4 +316,41 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+/**
+ * FIX v1.1.24 (richiesta di Ale): apre una cartella dell'app nell'app File
+ * NATIVA di Android (DocumentsUI, com.android.documentsui), non nell'archivio
+ * di Samsung. Cascata di tentativi: (1) app File nativa esplicita, (2) qualunque
+ * app che sa aprire le cartelle, (3) chooser; se non esiste niente, avvisa con
+ * la snackbar. Se la cartella non e' ancora stata creata (prima del primo
+ * salvataggio) lo dice invece di aprire una cartella inesistente.
+ */
+private fun openFolderInFileManager(
+    context: Context,
+    envDir: String,
+    sub: String,
+    onMessage: (String) -> Unit
+) {
+    @Suppress("DEPRECATION")
+    val dir = File(Environment.getExternalStoragePublicDirectory(envDir), sub)
+    if (!dir.exists()) {
+        onMessage("Cartella non ancora creata: appare dopo il primo salvataggio")
+        return
+    }
+    val docId = "primary:$envDir/$sub"
+    val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+    val view = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    // 1) app File nativa di Android (DocumentsUI)
+    val native = Intent(view).setPackage("com.android.documentsui")
+    if (runCatching { context.startActivity(native) }.isSuccess) return
+    // 2) qualunque file manager installato sa aprire le cartelle
+    if (runCatching { context.startActivity(view) }.isSuccess) return
+    // 3) chooser esplicito
+    val chooser = Intent.createChooser(view, "Apri cartella")
+    if (runCatching { context.startActivity(chooser) }.isSuccess) return
+    onMessage("Nessuna app per aprire le cartelle trovata sul telefono")
 }
