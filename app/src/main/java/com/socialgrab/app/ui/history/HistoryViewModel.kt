@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,7 +32,9 @@ class HistoryViewModel : ViewModel() {
     val filters = MutableStateFlow(HistoryFilters())
 
     val categories: StateFlow<List<String>> =
-        repo.observeCategories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repo.observeCategories()
+            .map { cats -> cats.map { it.name } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val contents: StateFlow<List<ContentEntity>> =
         combine(repo.observeAll(), filters) { list, f ->
