@@ -28,97 +28,41 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:parseReleaseLocalResources
 > Task :app:processReleaseMainManifest
 > Task :app:processReleaseManifest
-> Task :app:processReleaseManifestForPackage
 > Task :app:javaPreCompileRelease
 > Task :app:extractProguardFiles
 > Task :app:mergeReleaseJniLibFolders
-> Task :app:processReleaseResources
 > Task :app:mergeReleaseNativeLibs NO-SOURCE
 > Task :app:stripReleaseDebugSymbols NO-SOURCE
 > Task :app:extractReleaseNativeSymbolTables NO-SOURCE
 > Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
 > Task :app:desugarReleaseFileDependencies
 > Task :app:mergeReleaseStartupProfile
+> Task :app:processReleaseManifestForPackage
 > Task :app:checkReleaseDuplicateClasses
-> Task :app:mergeReleaseArtProfile
-
-> Task :app:kspReleaseKotlin
-e: [ksp] /home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt: (146, 67): Function declaration must have a name
-e: Error occurred in KSP, check log for detail
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:140:41 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:140:42 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:140:43 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:140:44 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:17 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:24 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:25 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:26 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:33 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:34 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:36 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:46 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:47 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:50 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:141:51 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:9 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:26 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:27 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:33 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:34 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:35 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:36 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:43 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:44 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:51 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:52 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:53 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:60 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:61 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:62 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:63 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:67 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:146:78 Unexpected tokens (use ';' to separate expressions on the same line)
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:9 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:12 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:13 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:18 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:21 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:30 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:31 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:37 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:40 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:41 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:55 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:56 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:61 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:62 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:176:64 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:9 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:12 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:13 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:18 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:21 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:30 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:31 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:37 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:40 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:53 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:54 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:59 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:60 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:183:62 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:189:9 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:189:16 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:190:5 Expecting a top level declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/download/MediaDownloader.kt:268:1 Expecting a top level declaration
-
-> Task :app:kspReleaseKotlin FAILED
+> Task :app:processReleaseResources
 > Task :app:mergeExtDexRelease
+> Task :app:mergeReleaseArtProfile
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:collectReleaseDependencies
+> Task :app:sdkReleaseDependencyData
+> Task :app:optimizeReleaseResources
+> Task :app:validateSigningRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:kspReleaseKotlin
+
+> Task :app:compileReleaseKotlin FAILED
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/components/Components.kt:89:47 Unresolved reference: Star
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':app:kspReleaseKotlin'.
+Execution failed for task ':app:compileReleaseKotlin'.
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
    > Compilation error. See log for more details
 
@@ -128,7 +72,7 @@ Execution failed for task ':app:kspReleaseKotlin'.
 > Get more help at https://help.gradle.org.
 
 * Exception is:
-org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:kspReleaseKotlin'.
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileReleaseKotlin'.
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:130)
 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:282)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:128)
@@ -322,5 +266,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 2m 46s
-25 actionable tasks: 25 executed
+BUILD FAILED in 3m 1s
+36 actionable tasks: 36 executed
