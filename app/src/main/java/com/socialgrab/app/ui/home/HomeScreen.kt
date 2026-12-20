@@ -483,6 +483,7 @@ private fun LinkValidationLabel(link: String) {
                 ContentType.VIDEO -> "Video / Reel"
                 ContentType.CAROUSEL -> "Carosello"
                 ContentType.STORY -> "Storia"
+                ContentType.HIGHLIGHT -> "Storie in evidenza"
                 ContentType.ALBUM -> "Album foto"
                 ContentType.UNKNOWN -> "Contenuto"
             })

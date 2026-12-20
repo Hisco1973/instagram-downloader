@@ -86,10 +86,42 @@ fun TypeIcon(contentType: ContentType) {
     val icon = when (contentType) {
         ContentType.VIDEO -> Icons.Filled.Videocam
         ContentType.STORY -> Icons.Filled.CloudDownload
+        ContentType.HIGHLIGHT -> Icons.Filled.Star
         ContentType.CAROUSEL, ContentType.ALBUM -> Icons.Filled.Collections
         else -> Icons.Filled.PhotoLibrary
     }
     Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+}
+
+/**
+ * FIX v1.1.31 (richiesta di Ale): etichetta del TIPO di contenuto accanto
+ * al nome dell'account: Post, Storia, Evidenza, Reel, Carosello, Album.
+ * Il tipo e' gia' salvato nel database per ogni download, quindi il badge
+ * esce anche per i download vecchi.
+ */
+@Composable
+fun TypeLabel(platform: Platform, contentType: ContentType) {
+    val label = when (contentType) {
+        ContentType.PHOTO -> "Post"
+        ContentType.VIDEO -> if (platform == Platform.INSTAGRAM) "Reel" else "Video"
+        ContentType.CAROUSEL -> "Carosello"
+        ContentType.STORY -> "Storia"
+        ContentType.HIGHLIGHT -> "Evidenza"
+        ContentType.ALBUM -> "Album"
+        ContentType.UNKNOWN -> "Contenuto"
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary
+        )
+    }
 }
 
 @Composable

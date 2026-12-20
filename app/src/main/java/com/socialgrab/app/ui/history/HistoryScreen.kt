@@ -86,6 +86,7 @@ import com.socialgrab.app.ui.components.MediaViewerDialog
 import com.socialgrab.app.ui.components.PlatformLabel
 import com.socialgrab.app.ui.components.StatusBadge
 import com.socialgrab.app.ui.components.TypeIcon
+import com.socialgrab.app.ui.components.TypeLabel
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -455,6 +456,7 @@ private fun HistoryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
+                    TypeLabel(content.platform, content.contentType)
                     StatusBadge(content.status, content.viaExternal)
                 }
                 Text(
@@ -594,6 +596,7 @@ private fun DetailDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(PlatformLabel(content.platform), style = MaterialTheme.typography.titleSmall)
+                            TypeLabel(content.platform, content.contentType)
                             StatusBadge(content.status, content.viaExternal)
                             Text(
                                 SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date(content.createdAt)),

@@ -26,7 +26,10 @@ class ExtractionEngine(context: Context) {
 
     suspend fun extractDirect(url: String): ExtractedContent {
         val platform = LinkParser.platformOf(url)
-        if (platform == Platform.INSTAGRAM && !session.isLoggedIn() && !url.contains("/stories/")) {
+        // FIX v1.1.31: anche le evidenze restano solo native (cobalt non capisce
+        // i link /s/ delle evidenze, come le storie)
+        if (platform == Platform.INSTAGRAM && !session.isLoggedIn() && !url.contains("/stories/") &&
+            LinkParser.highlightIdFrom(url) == null) {
             AppLogger.log("COBALT", "Instagram senza login: provo PRIMA il servizio esterno")
             val viaCobalt = runCatching { cobalt.extract(url) }
             viaCobalt.getOrNull()?.let {

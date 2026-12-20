@@ -41,6 +41,15 @@ class InstagramExtractor(
     suspend fun extract(url: String): ExtractedContent {
         if (url.contains("/stories/")) return extractStory(url)
 
+        // FIX v1.1.31 (evidenze): link di storie in evidenza (/s/<base64>
+        // "highlight:<id>" oppure /stories/highlights/<id>/): TUTTA la
+        // cartella via WebView. Prima di questo fix il link /s/ finiva
+        // nel ramo shortcode e moriva con "manca il codice del post".
+        if (LinkParser.highlightIdFrom(url) != null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Evidenza: link riconosciuto, estrazione della cartella intera")
+            return webViewExtractor.extractInstagram(url)
+        }
+
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
             ?: throw ExtractionException("Link Instagram non riconosciuto: manca il codice del post")
 

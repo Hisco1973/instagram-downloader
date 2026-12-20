@@ -5,7 +5,8 @@ import androidx.room.PrimaryKey
 
 enum class Platform { INSTAGRAM, THREADS, TIKTOK, UNKNOWN }
 
-enum class ContentType { PHOTO, VIDEO, CAROUSEL, STORY, ALBUM, UNKNOWN }
+// FIX v1.1.31: HIGHLIGHT = storie in evidenza (link /s/ o /stories/highlights/)
+enum class ContentType { PHOTO, VIDEO, CAROUSEL, STORY, HIGHLIGHT, ALBUM, UNKNOWN }
 
 enum class ContentStatus { QUEUED, EXTRACTING, DOWNLOADING, SAVED_LOCALLY, ERROR }
 

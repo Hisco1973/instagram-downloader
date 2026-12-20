@@ -755,6 +755,83 @@ class WebViewExtractor(private val context: Context) {
             ?: node.optJSONObject("owner")?.optJSONObject("user")?.optString("username")?.ifBlank { null }
 
     /**
+     * FIX v1.1.31 (evidenze): raccoglie TUTTI gli item del reel evidenza.
+     * Il reel evidenza ha id "highlight:<id>" e contiene la cartella
+     * intera in "items". wantedId null = accetta qualunque reel
+     * "highlight:" (la pagina del link mostra solo la cartella giusta).
+     * Cerca sia nelle risposte API pure sia, per l'HTML, negli oggetti
+     * bilanciati intorno a ogni chiave "items". L'autore del reel
+     * (se presente) finisce in authorOut[0].
+     */
+    private fun highlightReelItems(
+        texts: List<String>,
+        wantedId: String?,
+        authorOut: Array<String?>
+    ): List<MediaItem> {
+        val out = mutableListOf<MediaItem>()
+        val seenPk = mutableSetOf<String>()
+        for (text in texts) {
+            if (text.length < 40) continue
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (json != null) {
+                collectHighlightReel(json, wantedId, out, seenPk, authorOut, 0)
+            } else {
+                var idx = text.indexOf("\"items\":")
+                while (idx >= 0) {
+                    val obj = enclosingJsonObject(text, idx)
+                    val parsed = obj?.let { o -> runCatching { JSONObject(o) }.getOrNull() }
+                    if (parsed != null) collectHighlightReel(parsed, wantedId, out, seenPk, authorOut, 0)
+                    idx = text.indexOf("\"items\":", idx + 8)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun collectHighlightReel(
+        node: Any?,
+        wantedId: String?,
+        out: MutableList<MediaItem>,
+        seenPk: MutableSet<String>,
+        authorOut: Array<String?>,
+        depth: Int
+    ) {
+        if (depth > 24) return
+        when (node) {
+            is JSONObject -> {
+                val id = node.optString("id")
+                val items = node.optJSONArray("items")
+                if (items != null && id.startsWith("highlight:") &&
+                    (wantedId == null || id == "highlight:$wantedId")
+                ) {
+                    if (authorOut[0] == null) authorOut[0] = reelOwnerUsername(node)
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val pk = item.optString("pk").ifBlank { item.optString("id") }
+                        if (pk.isBlank() || seenPk.contains(pk)) continue
+                        val media = mutableListOf<MediaItem>()
+                        addNodeMedia(media, item)
+                        val clean = media.filter { !isAdOrStaticUrl(it.url) }
+                        if (clean.isNotEmpty()) {
+                            seenPk.add(pk)
+                            clean.forEach { out.add(it) }
+                        }
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectHighlightReel(node.opt(keys.next()), wantedId, out, seenPk, authorOut, depth + 1)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectHighlightReel(node.opt(i), wantedId, out, seenPk, authorOut, depth + 1)
+                }
+            }
+        }
+    }
+
+    /**
      * FIX v1.1.30 (richiesta di Ale: le storie scaricavano SOLO quella del
      * link): il reel ordinato dell'utente spesso non arriva come risposta
      * API pura catturata dall'hook, ma sta DENTRO l'HTML di hydratazione
@@ -1086,13 +1163,59 @@ class WebViewExtractor(private val context: Context) {
         val storyUser = storyMatch?.groupValues?.get(1)
         val storyMediaId = storyMatch?.groupValues?.get(2)?.takeIf { it.isNotBlank() }
 
+        // FIX v1.1.31 (evidenze): link /s/<base64 "highlight:..."> oppure
+        // /stories/highlights/<id>/: l'id della cartella evidenza
+        val highlightId = LinkParser.highlightIdFrom(url)
+
         val mainResult = if (storyMatch != null) {
             loadAndCapture(
                 url, 26, requireMedia = true, wantCode = null,
                 storyFilter = StoryFilter(storyUser, storyMediaId)
             )
+        } else if (highlightId != null) {
+            loadAndCapture(url, 26, requireMedia = true, wantCode = null)
         } else {
             loadAndCapture(url, 22, requireMedia = true, wantCode = shortcode)
+        }
+
+        // FIX v1.1.31 (evidenze): TUTTA la cartella. Il reel evidenza ha
+        // id "highlight:<id>" e in "items" tutti i media della cartella:
+        // niente taglio dall'ancora, si scarica dal primo all'ultimo.
+        if (highlightId != null) {
+            val authorOut = arrayOfNulls<String>(1)
+            var reelItems = highlightReelItems(mainResult.apiRaw, highlightId, authorOut)
+            if (reelItems.isEmpty()) reelItems = highlightReelItems(mainResult.apiRaw, null, authorOut)
+            if (reelItems.isEmpty()) {
+                val htmlTexts = listOf(htmlUnescaped(mainResult.html))
+                reelItems = highlightReelItems(htmlTexts, highlightId, authorOut)
+                if (reelItems.isEmpty()) reelItems = highlightReelItems(htmlTexts, null, authorOut)
+            }
+            if (reelItems.isNotEmpty()) {
+                val author = authorOut[0].orEmpty()
+                AppLogger.log(
+                    "IG",
+                    "Evidenza $highlightId: ${reelItems.size} media di TUTTA la cartella" +
+                        (if (author.isNotBlank()) " di @$author" else "")
+                )
+                return@withContext ExtractedContent(
+                    reelItems, "", author, "", 0, ContentType.HIGHLIGHT
+                )
+            }
+            // Fallback morbido: la cartella non e' arrivata nei dati
+            // catturati, si salva almeno l'item del link (story_media_id)
+            val anchor = Regex("""story_media_id=(\d+)""").find(url)?.groupValues?.get(1)
+            if (anchor != null) {
+                val single = storyMediaFromTexts(
+                    mainResult.apiRaw + listOf(htmlUnescaped(mainResult.html)), null, anchor
+                )
+                if (single.isNotEmpty()) {
+                    AppLogger.log("IG", "Evidenza $highlightId: cartella non catturata, salvo solo l'item del link (${single.size} media)")
+                    return@withContext ExtractedContent(
+                        single, "", "", "", 0, ContentType.HIGHLIGHT
+                    )
+                }
+            }
+            AppLogger.log("IG", "Evidenza $highlightId: reel non trovato, provo i fallback generici")
         }
 
         if (shortcode != null) {
