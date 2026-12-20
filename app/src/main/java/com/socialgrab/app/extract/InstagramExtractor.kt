@@ -318,7 +318,8 @@ class InstagramExtractor(
         }
         if (media.isEmpty() && priority.isEmpty()) return null
         val chosen = if (priority.isNotEmpty()) priority else media
-        val distinct = chosen.distinctBy { it.url }
+        // FIX v1.1.20: dedupe sul PERCORSO URL, non sull'URL intero (firme diverse)
+        val distinct = chosen.distinctBy { mediaKeyOf(it.url) }
         com.socialgrab.app.core.AppLogger.log(
             "IG",
             "Blob JSON: trovati ${distinct.size} media unici" +
@@ -484,17 +485,25 @@ class InstagramExtractor(
             while (idx >= 0) {
                 val obj = enclosingObjectAt(html, idx)
                 if (obj != null) {
+                    // FIX v1.1.20: walk JSON con addApiMedia (un solo media per
+                    // nodo: il video senza poster) e dedupe sul PERCORSO URL
+                    // (le firme nei query params cambiano a ogni risposta)
+                    val parsed = runCatching { JSONObject(obj) }.getOrNull()
                     val found = mutableListOf<MediaItem>()
-                    Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(obj).forEach {
-                        found.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
-                    }
-                    Regex(""""image_versions2":\{"candidates":\[\{([^}]*?)\}"""").findAll(obj).forEach { m ->
-                        val candidate = m.groupValues[1]
-                        val url = Regex(""""url":"([^"]+)"""").find(candidate)?.groupValues?.get(1)
-                            ?: return@forEach
-                        val width = Regex(""""width":(\d+)"""").find(candidate)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                        if (width >= 200) {
-                            found.add(MediaItem(JsonUtil.unescape(url), MediaKind.PHOTO))
+                    if (parsed != null) {
+                        collectSubtreeMedia(parsed, found, 0)
+                    } else {
+                        Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(obj).forEach {
+                            found.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+                        }
+                        Regex(""""image_versions2":\{"candidates":\[\{([^}]*?)\}"""").findAll(obj).forEach { m ->
+                            val candidate = m.groupValues[1]
+                            val url = Regex(""""url":"([^"]+)"""").find(candidate)?.groupValues?.get(1)
+                                ?: return@forEach
+                            val width = Regex(""""width":(\d+)"""").find(candidate)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                            if (width >= 200) {
+                                found.add(MediaItem(JsonUtil.unescape(url), MediaKind.PHOTO))
+                            }
                         }
                     }
                     if (found.isNotEmpty()) {
@@ -505,7 +514,7 @@ class InstagramExtractor(
                 idx = html.indexOf(needle, idx + needle.length)
             }
         }
-        val distinct = media.distinctBy { it.url }
+        val distinct = media.distinctBy { mediaKeyOf(it.url) }
         if (distinct.isEmpty()) return null
         val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
             .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
@@ -522,6 +531,14 @@ class InstagramExtractor(
         }
         return ExtractedContent(distinct, caption, author, "", 0, type)
     }
+
+    /**
+     * FIX v1.1.20: chiave di dedupe di un media = URL senza parametri query:
+     * le URL dei media Instagram sono firmate nei query params e la firma
+     * cambia a ogni risposta, quindi lo stesso file puo' avere URL diversi.
+     */
+    private fun mediaKeyOf(url: String): String =
+        url.substringBefore('?').lowercase()
 
     /**
      * L'oggetto JSON che contiene l'indice [idx]: cammina all'indietro fino

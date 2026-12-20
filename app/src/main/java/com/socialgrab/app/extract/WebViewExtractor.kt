@@ -821,7 +821,7 @@ class WebViewExtractor(private val context: Context) {
 
         // Storie (nessun codice nell'URL): si usa tutto quello che l'hook ha catturato
         if (mainResult.apiMedia.isNotEmpty()) {
-            val apiMedia = mainResult.apiMedia.distinctBy { it.url }
+            val apiMedia = mainResult.apiMedia.distinctBy { mediaKey(it.url) }
             AppLogger.log("IG", "Media catturati dalle API GraphQL: ${apiMedia.size}")
             val raw = mainResult.apiRaw.joinToString("").take(500000) + htmlUnescaped(mainResult.html)
             val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
@@ -907,6 +907,15 @@ class WebViewExtractor(private val context: Context) {
      * oggetti, con caption/autore presi dallo stesso oggetto. I media del
      * feed, delle pubblicita' e dei suggerimenti (caricati dalla pagina
      * quando si e' loggati) vengono scartati.
+     *
+     * FIX v1.1.20 (doppioni): lo stesso post compare in PIU' risposte
+     * catturate e nel JSON SSR della pagina, e le URL dei media sono FIRMATE
+     * (la firma cambia a ogni risposta): il dedupe sull'URL intero non le
+     * riconosceva come doppioni e i file uscivano due volte. Ora la chiave di
+     * dedupe e' il PERCORSO dell'URL (senza parametri query), che identifica
+     * il file sul CDN; a parita' di percorso vince il candidato piu' largo.
+     * Inoltre il media di un nodo video e' SOLO il video (niente immagine
+     * poster scaricata insieme).
      */
     private fun strictPostFromTexts(
         texts: List<String>,
@@ -922,7 +931,8 @@ class WebViewExtractor(private val context: Context) {
             needles.add("\"media_id\":\"$mediaId\"")
             needles.add("\"id\":\"$mediaId\"")
         }
-        val media = mutableListOf<MediaItem>()
+        val best = LinkedHashMap<String, MediaItem>()
+        val bestWidth = HashMap<String, Int>()
         var bestObj = ""
         for (text in texts) {
             if (text.length < 40) continue
@@ -931,9 +941,17 @@ class WebViewExtractor(private val context: Context) {
                 while (idx >= 0) {
                     val obj = enclosingJsonObject(text, idx)
                     if (obj != null) {
-                        val found = extractMediaFromText(obj)
+                        val parsed = runCatching { JSONObject(obj) }.getOrNull()
+                        val found = if (parsed != null) collectBestMedia(parsed)
+                        else extractMediaFromText(obj).map { Triple(mediaKey(it.url), it, 0) }
                         if (found.isNotEmpty()) {
-                            media.addAll(found)
+                            for ((key, item, width) in found) {
+                                val prevW = bestWidth[key]
+                                if (prevW == null || width > prevW) {
+                                    best[key] = item
+                                    bestWidth[key] = width
+                                }
+                            }
                             if (obj.length > bestObj.length) bestObj = obj
                         }
                     }
@@ -941,9 +959,9 @@ class WebViewExtractor(private val context: Context) {
                 }
             }
         }
-        val distinct = media.distinctBy { it.url }
+        val distinct = best.values.toList()
         if (distinct.isEmpty()) return null
-        AppLogger.log("IG", "Match rigoroso: ${distinct.size} media del post $shortcode")
+        AppLogger.log("IG", "Match rigoroso: ${distinct.size} media del post $shortcode (doppioni fusi per percorso URL)")
         val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
             .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
             ?: Regex(""""edge_media_to_caption":\{"edges":\[\{"node":\{"text":"((?:[^"\\]|\\.)*)"""")
@@ -972,6 +990,79 @@ class WebViewExtractor(private val context: Context) {
                 else -> ContentType.PHOTO
             }
         )
+    }
+
+    /**
+     * FIX v1.1.20: chiave di dedupe di un media = URL senza parametri query
+     * (la firma sta nei query params e cambia a ogni risposta: lo stesso file
+     * ha percorsi uguali e firme diverse).
+     */
+    private fun mediaKey(url: String): String =
+        url.substringBefore('?').lowercase()
+
+    /**
+     * FIX v1.1.20: percorre l'albero JSON e per ogni nodo media restituisce
+     * UN solo media (il video a larghezza massima, OPPURE la foto piu'
+     * larga: mai il poster di un video) con la sua chiave di dedupe.
+     */
+    private fun collectBestMedia(root: Any?): List<Triple<String, MediaItem, Int>> {
+        val out = mutableListOf<Triple<String, MediaItem, Int>>()
+        fun walk(node: Any?, depth: Int) {
+            if (depth > 24) return
+            when (node) {
+                is JSONObject -> {
+                    if (node.has("image_versions2") || node.has("video_versions")) {
+                        bestNodeMedia(node)?.let { out.add(it) }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        walk(node.opt(keys.next()), depth + 1)
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        walk(node.opt(i), depth + 1)
+                    }
+                }
+            }
+        }
+        walk(root, 0)
+        return out
+    }
+
+    /** Il migliore media del nodo: il video piu' largo, o la foto piu' larga (>=200px). */
+    private fun bestNodeMedia(node: JSONObject): Triple<String, MediaItem, Int>? {
+        val videos = node.optJSONArray("video_versions")
+        var bestWidth = -1
+        var bestUrl: String? = null
+        for (i in 0 until (videos?.length() ?: 0)) {
+            val v = videos!!.optJSONObject(i) ?: continue
+            val w = v.optInt("width", 0)
+            val u = v.optString("url")
+            if (u.startsWith("http") && w > bestWidth) {
+                bestWidth = w
+                bestUrl = u
+            }
+        }
+        if (bestUrl != null) {
+            return Triple(mediaKey(bestUrl), MediaItem(bestUrl, MediaKind.VIDEO), bestWidth)
+        }
+        val candidates = node.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return null
+        var bw = -1
+        var bu: String? = null
+        for (i in 0 until candidates.length()) {
+            val c = candidates.optJSONObject(i) ?: continue
+            val w = c.optInt("width", 0)
+            val u = c.optString("url")
+            if (u.startsWith("http") && w > bw) {
+                bw = w
+                bu = u
+            }
+        }
+        if (bu != null && bw >= 200) {
+            return Triple(mediaKey(bu), MediaItem(bu, MediaKind.PHOTO), bw)
+        }
+        return null
     }
 
     private fun parseInstagramCapture(url: String, capture: CaptureResult, isEmbed: Boolean): ExtractedContent? {
@@ -1031,7 +1122,7 @@ class WebViewExtractor(private val context: Context) {
         val result = loadAndCapture(url, 30, requireMedia = true, wantCode = postCode)
         // Per primo: i media catturati dall'hook nelle risposte API della pagina
         if (result.apiMedia.isNotEmpty()) {
-            val apiMedia = result.apiMedia.distinctBy { it.url }
+            val apiMedia = result.apiMedia.distinctBy { mediaKey(it.url) }
             AppLogger.log("THREADS", "Media catturati dalle API GraphQL: ${apiMedia.size}")
             val raw = result.apiRaw.joinToString("").take(500000) + htmlUnescaped(result.html)
             val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
