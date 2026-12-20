@@ -45,7 +45,7 @@ object MediaDownloader {
      * 4 post diversi, mentre video e storie (URL vecchio formato) scaricavano
      * con lo stesso identico client. Ora, se la foto Instagram esce vuota o
      * arriva HTML/placeholder, si riprova con gli header ESATTI che manda
-     * Chrome quando carica un <img> cross-site: Accept image/*, Sec-Fetch-Dest:
+     * Chrome quando carica un <img> cross-site: Accept per immagini, Sec-Fetch-Dest:
      * image, Sec-Fetch-Mode: no-cors, Sec-Fetch-Site: cross-site e NESSUN
      * Referer (la policy strict-origin-when-cross-origin del browser non lo
      * manda sulle immagini cross-site). Il primo tentativo resta identico a
