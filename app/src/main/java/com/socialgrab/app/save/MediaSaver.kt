@@ -155,4 +155,85 @@ object MediaSaver {
     fun deleteByUri(context: Context, uri: Uri) {
         runCatching { context.contentResolver.delete(uri, null, null) }
     }
+
+    /**
+     * FIX v1.1.27 (richiesta di Ale: "Elimina post + file" deve cancellare
+     * anche le copie sul telefono): cancella TUTTE le copie con quel nome in
+     * Galleria (Immagini e Video, incluse le sottocartelle delle categorie).
+     * Ritorna quante ne ha cancellate.
+     */
+    fun deleteAllGalleryCopies(context: Context, displayName: String, isVideo: Boolean): Int {
+        if (Build.VERSION.SDK_INT < 29) {
+            @Suppress("DEPRECATION")
+            val dirs = listOf(
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "SocialGrab"),
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SocialGrab")
+            )
+            var n = 0
+            for (d in dirs) {
+                val f = File(d, displayName)
+                if (f.isFile && f.delete()) n++
+                // sottocartelle delle categorie
+                d.listFiles()?.forEach { sub ->
+                    val sf = File(sub, displayName)
+                    if (sf.isFile && sf.delete()) n++
+                }
+            }
+            return n
+        }
+        val collection = if (isVideo)
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        var n = 0
+        context.contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { cursor ->
+            val ids = mutableListOf<Long>()
+            while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+            for (id in ids) {
+                val uri = Uri.withAppendedPath(collection, id.toString())
+                if (runCatching { context.contentResolver.delete(uri, null, null) }.isSuccess) n++
+            }
+        }
+        return n
+    }
+
+    /**
+     * FIX v1.1.27: cancella TUTTE le copie con quel nome in Download (le
+     * vecchie copie dei media e i file metadata.txt). Ritorna il numero.
+     */
+    fun deleteAllDownloadsCopies(context: Context, displayName: String): Int {
+        if (Build.VERSION.SDK_INT < 29) {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            var n = 0
+            val f = File(dir, displayName)
+            if (f.isFile && f.delete()) n++
+            val sub = File(dir, "SocialGrab")
+            val sf = File(sub, displayName)
+            if (sf.isFile && sf.delete()) n++
+            return n
+        }
+        var n = 0
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { cursor ->
+            val ids = mutableListOf<Long>()
+            while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+            for (id in ids) {
+                val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+                if (runCatching { context.contentResolver.delete(uri, null, null) }.isSuccess) n++
+            }
+        }
+        return n
+    }
 }

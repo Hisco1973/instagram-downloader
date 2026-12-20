@@ -110,10 +110,10 @@ class HomeViewModel : ViewModel() {
     }
 
     /**
-     * FIX v1.1.26 (richiesta di Ale): pulsante "Riprova" nei riquadri in
-     * errore: rilancia il download dello stesso link da capo, con tutte le
-     * funzionalita' (estrazione nativa, WebView, cobalt se serve), senza che
-     * Ale debba reincollare il link a mano.
+     * FIX v1.1.27 (richiesta di Ale: "quando clicco riprova non deve generarmi
+     * un altro riquadro"): il pulsante Riprova RESETTA lo stesso record
+     * (status in coda, errore e file puliti) e riavvia il download sullo
+     * STESSO riquadro dove si e' cliccato, senza crearne uno nuovo.
      */
     fun retryDownload(content: ContentEntity) {
         viewModelScope.launch {
@@ -128,10 +128,19 @@ class HomeViewModel : ViewModel() {
                 _events.emit(HomeEvent.Message("Questo link e' gia' in corso: aspetta che finisca"))
                 return@launch
             }
-            com.socialgrab.app.core.AppLogger.log("HOME", "Riprova dal riquadro in errore: ${content.originalUrl.take(120)}")
-            val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
-            DownloadScheduler.enqueue(app, id, content.originalUrl, useExternal = false)
-            _events.emit(HomeEvent.Message("Riprova avviata"))
+            com.socialgrab.app.core.AppLogger.log(
+                "HOME",
+                "Riprova nello STESSO riquadro #${content.id}: reset del record e riavvio (${content.originalUrl.take(120)})"
+            )
+            // Reset dello stesso record: torna "in coda" nel riquadro di prima
+            // (caption/autore/data restano, i file vecchi si tolgono dalla card)
+            repo.updateExtraction(
+                content.id, ContentStatus.QUEUED, null, emptyList(), null,
+                content.contentType, content.caption, content.author,
+                content.postedAt, content.likes, false
+            )
+            DownloadScheduler.enqueue(app, content.id, content.originalUrl, useExternal = false)
+            _events.emit(HomeEvent.Message("Riprova avviata nello stesso riquadro"))
         }
     }
 

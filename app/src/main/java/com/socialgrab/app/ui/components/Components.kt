@@ -200,8 +200,7 @@ fun EmptyState(message: String) {
 @Composable
 fun ContentCardActions(
     content: ContentEntity,
-    onSaveGallery: () -> Unit,
-    onSaveDownloads: () -> Unit,
+    onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetryExternal: (() -> Unit)? = null,
@@ -213,9 +212,9 @@ fun ContentCardActions(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        // FIX v1.1.26 (richiesta di Ale): nei riquadri in ERRORE Galleria e
-        // Download sono inutili (non e' stato scaricato nulla): al loro posto
-        // c'e' RIPROVA che rilancia il download da capo nello stesso riquadro
+        // FIX v1.1.26 (richiesta di Ale): nei riquadri in ERRORE il download
+        // e' inutile (non e' stato scaricato nulla): al suo posto c'e'
+        // RIPROVA che rilancia il download nello stesso riquadro
         if (isError) {
             if (onRetry != null) {
                 TextButton(
@@ -238,31 +237,19 @@ fun ContentCardActions(
                 }
             }
         } else {
+            // FIX v1.1.27 (richiesta di Ale: le foto uscivano DUE volte in
+            // galleria perche' "Galleria" salvava in Pictures e "Download"
+            // salvava in Download/SocialGrab, che la galleria del telefono
+            // indicizza pure): UN SOLO pulsante Download che salva le foto
+            // in Immagini/SocialGrab e i video in Video/SocialGrab. La
+            // cartella Download/SocialGrab resta SOLO per log e crash.
             TextButton(
-                onClick = onSaveGallery,
-                modifier = Modifier.height(34.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-            ) {
-                Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(15.dp))
-                Text(" Galleria", style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(
-                onClick = onSaveDownloads,
+                onClick = onDownload,
                 modifier = Modifier.height(34.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
                 Text(" Download", style = MaterialTheme.typography.labelMedium)
-            }
-            if (onRetryExternal != null) {
-                TextButton(
-                    onClick = onRetryExternal,
-                    modifier = Modifier.height(34.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                ) {
-                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
-                    Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
-                }
             }
         }
         TextButton(

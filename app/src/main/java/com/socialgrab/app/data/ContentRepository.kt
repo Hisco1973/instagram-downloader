@@ -1,10 +1,15 @@
 package com.socialgrab.app.data
 
 import android.content.Context
+import com.socialgrab.app.core.AppLogger
+import com.socialgrab.app.save.MediaSaver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class ContentRepository(private val context: Context) {
     private val dao = AppDatabase.get(context).contentDao()
@@ -56,9 +61,59 @@ class ContentRepository(private val context: Context) {
                 entity.localPaths.firstOrNull()?.let { first ->
                     File(first).parentFile?.takeIf { it.isDirectory }?.deleteRecursively()
                 }
+                // FIX v1.1.27 (richiesta di Ale: "il file scaricato resta sul
+                // telefono, vivo e vegeto sia in Pictures che in Download"):
+                // "Post + file" ora cancella ANCHE le copie salvate in Galleria
+                // (Immagini/SocialGrab e Video/SocialGrab, incluse le
+                // sottocartelle delle categorie) e le vecchie copie in
+                // Download/SocialGrab. I nomi si ricostruiscono con la STESSA
+                // formula usata al salvataggio (HomeViewModel e HistoryViewModel).
+                runCatching { deleteSavedCopies(entity) }
+                    .onFailure { AppLogger.log("REPO", "Copie in galleria non cancellate: ${it.message}") }
             }
         }
         dao.deleteById(id)
+    }
+
+    /**
+     * FIX v1.1.27: cancella dal telefono le copie salvate in Galleria/Download
+     * per questo record. I nomi dei file salvati sono deterministici, quindi
+     * si ricostruiscono dall'entity (funziona anche per i salvataggi fatti
+     * con le versioni precedenti, senza nuove colonne nel database).
+     */
+    private fun deleteSavedCopies(entity: ContentEntity) {
+        val mediaPaths = entity.localPaths.filter { !it.endsWith("metadata.txt") }
+        if (mediaPaths.isEmpty()) return
+        val names = mutableSetOf<String>()
+        // 1) Nomi usati da HomeViewModel.performSave / saveSingleFile:
+        //    {piattaforma}_{autore}_{yyyyMMdd_HHmmss}(_N).{est}
+        val platform = entity.platform.name.lowercase()
+        val homeAuthor = entity.author.ifBlank { "autore" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val date = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ITALY).format(Date(entity.createdAt))
+        mediaPaths.forEachIndexed { index, path ->
+            val file = File(path)
+            val suffix = if (entity.localPaths.size > 1) "_${index + 1}" else ""
+            names.add("${platform}_${homeAuthor}_${date}${suffix}.${file.extension}")
+        }
+        // 2) Nomi usati da HistoryViewModel.saveToGallery:
+        //    SocialGrab_{autore}_{id}_{nomefile}
+        val histAuthor = entity.author.ifBlank { "post" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "")
+        mediaPaths.forEach { path ->
+            names.add("SocialGrab_${histAuthor}_${entity.id}_${File(path).name}")
+        }
+        // 3) Il file metadata_*.txt salvato in Download/SocialGrab
+        names.add("metadata_${platform}_${entity.author.ifBlank { "autore" }}.txt")
+        var removed = 0
+        for (name in names) {
+            val isVideo = name.endsWith(".mp4", true) || name.endsWith(".webm", true)
+            removed += MediaSaver.deleteAllGalleryCopies(context, name, isVideo)
+            removed += MediaSaver.deleteAllDownloadsCopies(context, name)
+        }
+        if (removed > 0) {
+            AppLogger.log("REPO", "Copie sul telefono cancellate per il record #${entity.id}: $removed file")
+        }
     }
 
     // ---------- v1.1.18: categorie/tag ----------

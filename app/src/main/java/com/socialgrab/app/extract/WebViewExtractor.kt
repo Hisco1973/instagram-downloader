@@ -58,6 +58,18 @@ class WebViewExtractor(private val context: Context) {
     )
 
     /**
+     * FIX v1.1.27 (dal log di Ale: le storie richieste arrivavano con i media
+     * di ALTRI account, tipo serenarossiofficial/gothcons, piu' le pubblicita'
+     * del feed): quando la WebView loggata apre una storia, Instagram carica
+     * anche il VASSOIO delle storie del feed (tutti gli account seguiti) e
+     * l'hook cattura TUTTO. Questo filtro dice quale storia e' quella GIUSTA:
+     * lo username del proprietario (dall'URL /stories/{user}/) e/o il pk del
+     * media (dall'URL /stories/{user}/{mediaId}). Solo i media dell'oggetto
+     * con quel pk, o dentro il sottoalbero di quell'utente, vengono accettati.
+     */
+    private class StoryFilter(val username: String?, val mediaId: String?)
+
+    /**
      * Hook JS iniettato nella pagina: wrappa fetch e XMLHttpRequest prima
      * che la web app li usi e salva in window.__sgMedia le risposte che
      * contengono i media (video_versions / image_versions2). Idempotente:
@@ -106,6 +118,7 @@ class WebViewExtractor(private val context: Context) {
         apiRaw: MutableList<String>,
         requireMedia: Boolean,
         wantCode: String?,
+        storyFilter: StoryFilter?,
         finishCount: AtomicInteger
     ) {
         if (done.get()) return
@@ -133,7 +146,7 @@ class WebViewExtractor(private val context: Context) {
                 var added = 0
                 for (t in texts) {
                     apiRaw.add(t)
-                    val found = walkCapturedText(t, wantCode)
+                    val found = walkCapturedText(t, wantCode, storyFilter)
                     found.forEach { apiMedia.add(it) }
                     added += found.size
                 }
@@ -151,7 +164,13 @@ class WebViewExtractor(private val context: Context) {
             ) {
                 AppLogger.log("WEBVIEW", "Instagram/Threads sta mostrando il muro anonimo (titolo='$title')")
             }
-            val mediaFound = captured.isNotEmpty() || apiMedia.isNotEmpty()
+            // FIX v1.1.27: per le STORIE i media contano SOLO se sono della
+            // storia giusta (filtro pk/proprietario). Le URL intercettate a
+            // rete (captured) sono quasi sempre il vassoio di altri account
+            // e le pubblicita': non fanno chiudere l'attesa. Cosi' la WebView
+            // resta viva finche' non arriva la risposta della storia GIUSTA.
+            val mediaFound = if (storyFilter != null) apiMedia.isNotEmpty()
+            else captured.isNotEmpty() || apiMedia.isNotEmpty()
             // FIX v1.1.13: con requireMedia aspetta la TERZA lettura prima di
             // chiudere a vuoto: l'hook ha piu' tempo per catturare le API
             val htmlEnough = html.length > 20000 &&
@@ -176,7 +195,8 @@ class WebViewExtractor(private val context: Context) {
         timeoutSeconds: Long,
         stopAtUrl: ((String) -> Boolean)? = null,
         requireMedia: Boolean = false,
-        wantCode: String? = null
+        wantCode: String? = null,
+        storyFilter: StoryFilter? = null
     ): CaptureResult {
         AppLogger.log("WEBVIEW", "Avvio caricamento pagina: $url")
         val captured = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -271,7 +291,7 @@ class WebViewExtractor(private val context: Context) {
                             }
                         }
                         if (u.contains("/api/graphql") && request.method.equals("GET", ignoreCase = true)) {
-                            sniffApiBody(u, apiMedia, wantCode)
+                            sniffApiBody(u, apiMedia, wantCode, storyFilter)
                         }
                         if (isMediaUrl(u)) {
                             AppLogger.log("WEBVIEW", "Media intercettato: $u")
@@ -336,7 +356,7 @@ class WebViewExtractor(private val context: Context) {
                             mainHandler.postDelayed({
                                 evaluateAndCapture(
                                     view, finishedUrl, latch, resultRef, done, pageUrls,
-                                    captured, apiMedia, apiRaw, requireMedia, wantCode, finishCount
+                                    captured, apiMedia, apiRaw, requireMedia, wantCode, storyFilter, finishCount
                                 )
                             }, delay)
                         }
@@ -515,7 +535,7 @@ class WebViewExtractor(private val context: Context) {
     }
 
     /** Sniffer: esegue una GET /api/graphql con OkHttp e cattura i media nel body. */
-    private fun sniffApiBody(url: String, apiMedia: MutableList<MediaItem>, wantCode: String?) {
+    private fun sniffApiBody(url: String, apiMedia: MutableList<MediaItem>, wantCode: String?, storyFilter: StoryFilter? = null) {
         Thread {
             runCatching {
                 val request = okhttp3.Request.Builder()
@@ -531,8 +551,13 @@ class WebViewExtractor(private val context: Context) {
                         "WEBVIEW",
                         "Sniffer /api/graphql GET: HTTP ${response.code}, ${body.length} byte"
                     )
-                    extractMediaFromText(body).forEach { apiMedia.add(it) }
-                    walkCapturedText(body, wantCode).forEach { apiMedia.add(it) }
+                    // FIX v1.1.27: per le storie l'estrazione regex libera
+                    // (senza filtro) immetterebbe il vassoio di altri account:
+                    // si usa solo il walk filtrato
+                    if (storyFilter == null) {
+                        extractMediaFromText(body).forEach { apiMedia.add(it) }
+                    }
+                    walkCapturedText(body, wantCode, storyFilter).forEach { apiMedia.add(it) }
                 }
             }
         }.start()
@@ -544,12 +569,17 @@ class WebViewExtractor(private val context: Context) {
      * video_versions / image_versions2 (caroselli inclusi). Se wantCode e'
      * impostato (il codice del post nell'URL), i media del post GIUSTO hanno
      * la priorita' su quelli di risposte/quote di altri post.
+     *
+     * FIX v1.1.27: se storyFilter e' impostato (storie), si accettano SOLO i
+     * media della storia giusta: l'oggetto con il pk del media dell'URL, o
+     * dentro il sottoalbero dell'utente proprietario. Il vassoio delle storie
+     * del feed (altri account) e le pubblicita' vengono scartati.
      */
-    private fun walkCapturedText(text: String, wantCode: String?): List<MediaItem> {
+    private fun walkCapturedText(text: String, wantCode: String?, storyFilter: StoryFilter? = null): List<MediaItem> {
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
         val priority = mutableListOf<MediaItem>()
         val all = mutableListOf<MediaItem>()
-        walkJsonNode(json, priority, all, wantCode, 0)
+        walkJsonNode(json, priority, all, wantCode, 0, storyFilter, false)
         val chosen = if (wantCode != null && priority.isNotEmpty()) priority else all
         return chosen.distinctBy { it.url }
     }
@@ -559,30 +589,105 @@ class WebViewExtractor(private val context: Context) {
         priority: MutableList<MediaItem>,
         all: MutableList<MediaItem>,
         wantCode: String?,
-        depth: Int
+        depth: Int,
+        story: StoryFilter? = null,
+        storyMatch: Boolean = false
     ) {
         if (depth > 24) return
         when (node) {
             is JSONObject -> {
+                // FIX v1.1.27 (storie): questo oggetto "parla" della storia
+                // giusta se ha il pk/id del media dell'URL, o se contiene lo
+                // username del proprietario (diretto, in "user" o in
+                // "owner"."user"). Il match vale per tutto il sottoalbero.
+                val selfMatch = story != null && (
+                    (story.mediaId != null &&
+                        (node.optString("pk") == story.mediaId || node.optString("id") == story.mediaId)) ||
+                        (story.username != null && (
+                            node.optString("username") == story.username ||
+                                node.optJSONObject("user")?.optString("username") == story.username ||
+                                node.optJSONObject("owner")?.optJSONObject("user")?.optString("username") == story.username
+                            ))
+                    )
+                val inMatch = storyMatch || selfMatch
                 if (node.has("video_versions") || node.has("image_versions2")) {
                     val items = mutableListOf<MediaItem>()
                     addNodeMedia(items, node)
-                    all.addAll(items)
-                    if (wantCode != null && node.optString("code") == wantCode) {
-                        priority.addAll(items)
+                    if (story != null) {
+                        // Storie: SOLO i media della storia giusta, e MAI i
+                        // creativi delle pubblicita' (bucket t45/t51.71878) o
+                        // le risorse statiche (t39)
+                        if (inMatch) {
+                            items.removeAll { isAdOrStaticUrl(it.url) }
+                            all.addAll(items)
+                        }
+                    } else {
+                        all.addAll(items)
+                        if (wantCode != null && node.optString("code") == wantCode) {
+                            priority.addAll(items)
+                        }
                     }
                 }
                 val keys = node.keys()
                 while (keys.hasNext()) {
-                    walkJsonNode(node.opt(keys.next()), priority, all, wantCode, depth + 1)
+                    walkJsonNode(node.opt(keys.next()), priority, all, wantCode, depth + 1, story, inMatch)
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
-                    walkJsonNode(node.opt(i), priority, all, wantCode, depth + 1)
+                    walkJsonNode(node.opt(i), priority, all, wantCode, depth + 1, story, storyMatch)
                 }
             }
         }
+    }
+
+    /**
+     * FIX v1.1.27: bucket CDN che per le storie NON sono media della storia:
+     * t45.* = pubblicita' (la "foto che non c'entra un cazzo" del log),
+     * t51.71878 = creativi ads/statici, t39 = risorse statiche dell'app.
+     */
+    private fun isAdOrStaticUrl(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("t45.") || u.contains("t51.71878") || u.contains("/t39.")
+    }
+
+    /**
+     * FIX v1.1.27: secondo passaggio per le storie su tutti i testi catturati
+     * (risposte API + HTML SSR): riapplica il filtro rigoroso pk/proprietario
+     * in due modi: walk JSON filtrato sui testi che sono JSON, e ricerca del
+     * needle "pk":"{mediaId}" (con oggetto bilanciato intorno) per l'HTML.
+     */
+    private fun storyMediaFromTexts(texts: List<String>, username: String?, mediaId: String?): List<MediaItem> {
+        val out = mutableListOf<MediaItem>()
+        for (text in texts) {
+            if (text.length < 40) continue
+            // 1) walk JSON filtrato (risposte API catturate dall'hook)
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (json != null) {
+                walkJsonNode(json, mutableListOf(), out, null, 0, StoryFilter(username, mediaId), false)
+            }
+            // 2) needle sul pk del media (copre l'HTML, dove il JSON e'
+            //    inglobato nella pagina e i pk possono essere senza virgolette)
+            if (mediaId != null) {
+                for (needle in listOf("\"pk\":\"$mediaId\"", "\"id\":\"$mediaId\"", "\"pk\":$mediaId", "\"id\":$mediaId")) {
+                    var idx = text.indexOf(needle)
+                    while (idx >= 0) {
+                        val obj = enclosingJsonObject(text, idx)
+                        if (obj != null) {
+                            val parsed = runCatching { JSONObject(obj) }.getOrNull()
+                            val found = if (parsed != null && looksLikeMediaNode(parsed)) {
+                                collectBestMedia(parsed).map { it.second }
+                            } else {
+                                extractMediaFromText(obj)
+                            }
+                            found.forEach { f -> if (!isAdOrStaticUrl(f.url)) out.add(f) }
+                        }
+                        idx = text.indexOf(needle, idx + needle.length)
+                    }
+                }
+            }
+        }
+        return out.distinctBy { mediaKey(it.url) }
     }
 
     /** Dal nodo media: il video a larghezza massima, altrimenti la foto migliore (>=200px). */
@@ -870,7 +975,22 @@ class WebViewExtractor(private val context: Context) {
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
         val mediaId = shortcode?.let { shortcodeToMediaId(it) }
 
-        val mainResult = loadAndCapture(url, 22, requireMedia = true, wantCode = shortcode)
+        // FIX v1.1.27 (storie): si legge dall'URL il proprietario e il pk del
+        // media della storia. Con questo filtro la cattura accetta SOLO i
+        // media della storia giusta e aspetta la SUA risposta API invece di
+        // chiudersi al primo vassoio che arriva.
+        val storyMatch = Regex("""/stories/([A-Za-z0-9._]+)(?:/(\d+))?""").find(url)
+        val storyUser = storyMatch?.groupValues?.get(1)
+        val storyMediaId = storyMatch?.groupValues?.get(2)?.takeIf { it.isNotBlank() }
+
+        val mainResult = if (storyMatch != null) {
+            loadAndCapture(
+                url, 26, requireMedia = true, wantCode = null,
+                storyFilter = StoryFilter(storyUser, storyMediaId)
+            )
+        } else {
+            loadAndCapture(url, 22, requireMedia = true, wantCode = shortcode)
+        }
 
         if (shortcode != null) {
             // 1. SOLO i media del post giusto: match rigoroso su code/pk
@@ -904,28 +1024,37 @@ class WebViewExtractor(private val context: Context) {
             )
         }
 
-        // Storie (nessun codice nell'URL): si usa tutto quello che l'hook ha catturato
-        if (mainResult.apiMedia.isNotEmpty()) {
+        // Storie (FIX v1.1.27): SOLO i media della storia GIUSTA. Prima si
+        // prendeva l'unione di tutto quello che l'hook catturava e, con il
+        // login attivo, Instagram carica anche il vassoio delle storie del
+        // feed (altri account) e le pubblicita': finivano in archivio i file
+        // di serenarossiofficial/gothcons al posto di quelli richiesti.
+        if (storyMatch != null) {
+            val user = storyUser.orEmpty()
             val apiMedia = mainResult.apiMedia.distinctBy { mediaKey(it.url) }
-            AppLogger.log("IG", "Media catturati dalle API GraphQL: ${apiMedia.size}")
-            val raw = mainResult.apiRaw.joinToString("").take(500000) + htmlUnescaped(mainResult.html)
-            val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
-            val author = Regex(""""username":"([^"]+)"""")
-                .find(raw)?.groupValues?.get(1).orEmpty()
-            val hasVideo = apiMedia.any { it.kind == MediaKind.VIDEO }
-            return@withContext ExtractedContent(
-                apiMedia,
-                caption,
-                author,
-                "",
-                0,
-                when {
-                    hasVideo && apiMedia.size > 1 -> ContentType.CAROUSEL
-                    hasVideo -> ContentType.VIDEO
-                    apiMedia.size > 1 -> ContentType.CAROUSEL
-                    else -> ContentType.PHOTO
-                }
+            if (apiMedia.isNotEmpty()) {
+                AppLogger.log("IG", "Storia di @$user: ${apiMedia.size} media della storia GIUSTA (filtro pk/proprietario)")
+                return@withContext ExtractedContent(
+                    apiMedia, "", user, "", 0, ContentType.STORY
+                )
+            }
+            // Secondo passaggio sui testi grezzi (risposte API + HTML SSR):
+            // il filtro e' lo stesso del walk, qui incluso l'HTML della pagina
+            val texts = mainResult.apiRaw + listOf(htmlUnescaped(mainResult.html))
+            val strict = storyMediaFromTexts(texts, storyUser, storyMediaId)
+            if (strict.isNotEmpty()) {
+                AppLogger.log("IG", "Storia di @$user: ${strict.size} media dal secondo passaggio sui testi")
+                return@withContext ExtractedContent(
+                    strict, "", user, "", 0, ContentType.STORY
+                )
+            }
+            AppLogger.log(
+                "IG",
+                "Storia di @$user: NESSUN media della storia giusta catturato (solo vassoio di altri account, scartato)"
+            )
+            throw ExtractionException(
+                "La storia di @$user non e' stata trovata: Instagram ha caricato solo le storie di altri account " +
+                    "del feed (scartate) oppure la storia e' scaduta. Riprova tra poco. [${diag(mainResult)}]"
             )
         }
         parseInstagramCapture(url, mainResult, isEmbed = false)?.let {

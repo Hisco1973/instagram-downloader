@@ -162,7 +162,7 @@ fun SettingsScreen(
 
             SettingsCard("Cartelle di destinazione") {
                 Text(
-                    "Galleria: Immagini/Film SocialGrab · Download: Download/SocialGrab. Le cartelle sono create automaticamente al salvataggio.",
+                    "Foto in Immagini/SocialGrab · Video in Video/SocialGrab · Log e crash in Download/SocialGrab (solo file di testo, mai i media: niente doppioni in galleria). Le cartelle sono create automaticamente al salvataggio.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

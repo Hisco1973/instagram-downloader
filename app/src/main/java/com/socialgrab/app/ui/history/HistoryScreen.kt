@@ -659,7 +659,7 @@ private fun DetailDialog(
                         label = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(16.dp))
-                                Text(" Tutto in galleria")
+                                Text(" Scarica tutto")
                             }
                         }
                     )
@@ -700,7 +700,7 @@ private fun DetailDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "Tocca i file da salvare in galleria",
+                            "Tocca i file da scaricare sul telefono",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -713,7 +713,7 @@ private fun DetailDialog(
                             },
                             enabled = selectedCount > 0
                         ) {
-                            Text("Salva selezione ($selectedCount)")
+                            Text("Scarica selezione ($selectedCount)")
                         }
                     }
                 }

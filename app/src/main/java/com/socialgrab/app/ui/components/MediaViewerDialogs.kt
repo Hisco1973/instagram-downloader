@@ -7,12 +7,11 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.TransformableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,8 +64,17 @@ import kotlin.math.abs
  *   viewer segue il dito e si chiude (come fa Instagram)
  * - ROTAZIONE: solo col viewer aperto l'app si gira col telefono (foto
  *   orizzontali e video a tutto schermo); il resto dell'app resta portrait
- * - zoom con pizzico e doppio tap su foto E video (v1.1.25)
  * - pulsanti "Scarica" e "Chiudi" affiancati in basso
+ *
+ * FIX v1.1.27 (richiesta di Ale: lo swipe era "ortopedico", serviva un
+ * microzoom a due dita prima che il pager scorresse): la colpa era di
+ * Modifier.transformable, che consumava ANCHE i drag a un dito con zoom a 1:
+ * il HorizontalPager non riceveva mai il gesto e non scorreva. Ora il gesto
+ * e' custom:
+ * - 2 dita = pizzico: zoom + spostamento del centroide (consuma)
+ * - 1 dito con zoom > 1 = sposta la foto zoomata (consuma)
+ * - 1 dito a zoom 1 = NON consuma: il pager scorre subito, UN dito solo
+ * Il doppio tap per lo zoom resta (richiesta esplicita di Ale).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -109,11 +118,26 @@ fun MediaViewerDialog(
             initialPage = initialIndex.coerceIn(0, paths.size - 1)
         ) { paths.size }
 
-        // Zoom dello stato corrente: si azzera quando si cambia file
-        var scale by remember(pagerState.currentPage) { mutableFloatStateOf(1f) }
-        var offsetX by remember(pagerState.currentPage) { mutableFloatStateOf(0f) }
-        var offsetY by remember(pagerState.currentPage) { mutableFloatStateOf(0f) }
-        val transformState = rememberTransformableState { zoomChange, pan, _ ->
+        // FIX v1.1.27: gli stati dello zoom sono STABILI (remember senza
+        // chiavi) e si azzerano con un LaunchedEffect quando cambia pagina.
+        // Prima erano remember(pagerState.currentPage): a ogni pagina nasceva
+        // uno stato NUOVO e i gesti, che catturano lo stato della composizione
+        // in cui sono partiti, scrivevano su quello ORFANO (zoom che "non
+        // attacca" dopo il primo swipe). Con stati stabili ogni lambda legge e
+        // scrive sempre lo stato vivo.
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offsetX by remember { mutableFloatStateOf(0f) }
+        var offsetY by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(pagerState.currentPage) {
+            scale = 1f
+            offsetX = 0f
+            offsetY = 0f
+        }
+
+        // Lambda di gesto: catturano gli stati STABILI sopra, quindi vedono
+        // sempre il valore attuale anche se il blocco pointerInput e' partito
+        // molte ricomposizioni prima.
+        val onZoom: (Float, Offset) -> Unit = { zoomChange, pan ->
             val newScale = (scale * zoomChange).coerceIn(1f, 6f)
             if (newScale > 1f) {
                 offsetX += pan.x
@@ -123,6 +147,28 @@ fun MediaViewerDialog(
                 offsetY = 0f
             }
             scale = newScale
+        }
+        val onOneFinger: (Offset) -> Boolean = { delta ->
+            if (scale > 1f) {
+                offsetX += delta.x
+                offsetY += delta.y
+                true
+            } else {
+                false
+            }
+        }
+        val onDoubleTap: () -> Unit = {
+            if (scale > 1f) {
+                scale = 1f
+                offsetX = 0f
+                offsetY = 0f
+            } else {
+                scale = 2.5f
+            }
+        }
+        val onTapClose: () -> Unit = {
+            // tap semplice sulla FOTO a zoom 1 chiude il viewer
+            if (scale <= 1f) onDismiss()
         }
 
         // Trascinamento verso il basso per chiudere (swipe-down dismiss)
@@ -146,7 +192,7 @@ fun MediaViewerDialog(
                         var released = false
                         while (true) {
                             val event = awaitPointerEvent()
-                            // due dita = pizzico: lo lascia al transformable
+                            // due dita = pizzico: lo lascia al gesto zoom
                             if (event.changes.size > 1) break
                             val change = event.changes.firstOrNull() ?: break
                             val delta = change.positionChange()
@@ -187,20 +233,10 @@ fun MediaViewerDialog(
                     scale = scale,
                     offsetX = offsetX,
                     offsetY = offsetY,
-                    transformState = transformState,
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
-                        } else {
-                            scale = 2.5f
-                        }
-                    },
-                    onTapClose = {
-                        // tap semplice sulla FOTO a zoom 1 chiude il viewer
-                        if (scale <= 1f) onDismiss()
-                    }
+                    onZoom = onZoom,
+                    onOneFinger = onOneFinger,
+                    onDoubleTap = onDoubleTap,
+                    onTapClose = onTapClose
                 )
             }
 
@@ -227,16 +263,17 @@ fun MediaViewerDialog(
 
 /**
  * Una pagina del viewer: foto zoomabile o video. Il tap chiude solo per le
- * foto (sul video il tap serve al MediaController), il doppio tap zooma.
+ * foto (sul video il tap serve al MediaController), il doppio tap zooma
+ * (richiesta di Ale: il doppio tap zoom DEVE restare).
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ViewerPage(
     path: String,
     scale: Float,
     offsetX: Float,
     offsetY: Float,
-    transformState: TransformableState,
+    onZoom: (Float, Offset) -> Unit,
+    onOneFinger: (Offset) -> Boolean,
     onDoubleTap: () -> Unit,
     onTapClose: () -> Unit
 ) {
@@ -251,7 +288,38 @@ private fun ViewerPage(
                     onTap = { if (!isVideo) onTapClose() }
                 )
             }
-            .transformable(transformState),
+            // FIX v1.1.27: gesto custom al posto di transformable (che rubava
+            // i drag a un dito anche a zoom 1 e bloccava lo swipe del pager)
+            .pointerInput(path) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size > 1) {
+                            // due dita: pizzico = zoom (+ pan del centroide)
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                onZoom(zoomChange, panChange)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } else {
+                            // una mano: se la foto e' zoomata la sposta e
+                            // consuma; a zoom 1 NON consuma niente, cosi'
+                            // il HorizontalPager scorre subito col dito
+                            val change = pressed.first()
+                            val delta = change.positionChange()
+                            if (delta.x != 0f || delta.y != 0f) {
+                                if (onOneFinger(delta)) {
+                                    change.consume()
+                                }
+                            }
+                        }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         if (!File(path).exists()) {

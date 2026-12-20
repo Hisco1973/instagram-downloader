@@ -855,7 +855,12 @@ class InstagramExtractor(
             val keysIterator = reels.keys()
             val reelKey = if (keysIterator.hasNext()) keysIterator.next() else return null
             val items = reels.optJSONObject(reelKey)?.optJSONArray("items") ?: return null
+            // FIX v1.1.27 (dal log di Ale): se nell'URL c'e' l'id del media
+            // (/stories/{user}/{mediaId}) si scarica SOLO quella storia, non
+            // tutto il vassoio dell'account
+            val wantedId = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
             val media = mutableListOf<MediaItem>()
+            val wantedMedia = mutableListOf<MediaItem>()
             var caption = ""
             var author = ""
             var takenAt = 0L
@@ -869,12 +874,19 @@ class InstagramExtractor(
                     caption = item.optJSONObject("caption")?.optString("text").orEmpty()
                 }
                 addApiMedia(media, item)
+                if (wantedId != null && item.optString("pk") == wantedId) {
+                    addApiMedia(wantedMedia, item)
+                }
             }
-            if (media.isEmpty()) return null
-            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: ${media.size} item trovati")
+            val chosen = if (wantedId != null && wantedMedia.isNotEmpty()) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: match sul pk $wantedId, ${wantedMedia.size} media della storia GIUSTA")
+                wantedMedia
+            } else media
+            if (chosen.isEmpty()) return null
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia reels_media: ${chosen.size} item trovati")
             val postedAt = if (takenAt > 0) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
                 .format(Date(takenAt * 1000)) else ""
-            return ExtractedContent(media.distinctBy { it.url }, caption, author, postedAt, 0, ContentType.STORY)
+            return ExtractedContent(chosen.distinctBy { it.url }, caption, author, postedAt, 0, ContentType.STORY)
         }
     }
 
@@ -1021,8 +1033,21 @@ class InstagramExtractor(
                 items.add(MediaItem(JsonUtil.unescape(it.groupValues[2]), MediaKind.PHOTO))
             }
             if (items.isNotEmpty()) {
-                val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-                return ExtractedContent(items.distinctBy { it.url }, "", author, "", 0, ContentType.STORY)
+                // FIX v1.1.27 (dal log di Ale: "mi sono usciti certi file di un
+                // post vecchio che non c'entrano un cazzo"): l'HTML della
+                // pagina storia contiene anche il vassoio del feed (storie di
+                // ALTRI account). Se nell'URL c'e' l'id del media e la pagina
+                // NON lo contiene, questi media NON sono della storia giusta:
+                // li scarto e lascio proseguire verso la WebView filtrata.
+                val storyMediaId = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
+                if (storyMediaId != null && !html.contains(storyMediaId)) {
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "Storia fallback HTML: ${items.size} media trovati ma il pk $storyMediaId non e' nella pagina: SCARTO (vassoio di altri account)"
+                    )
+                } else {
+                    val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+                    return ExtractedContent(items.distinctBy { it.url }, "", author, "", 0, ContentType.STORY)
+                }
             }
         }
         // Fallback 2 (FIX v1.1.17): WebView AUTENTICATA come ultima spiaggia.

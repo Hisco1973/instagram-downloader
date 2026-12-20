@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +59,8 @@ import com.socialgrab.app.ui.theme.AccentCyan
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,6 +112,23 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    // FIX v1.1.27 (richiesta di Ale: "ODIOSO che la tastiera si apra da sola
+    // quando riapro l'app dal background"): quando l'app torna in primo
+    // piano (ON_RESUME) si toglie il focus dalla casella del link, cosi'
+    // la tastiera NON si riapre da sola. Il focus arriva SOLO se Ale clicca
+    // lui sulla casella.
+    val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                focusManager.clearFocus(force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -275,8 +295,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                             selectionMode = true
                             if (!selectedIds.contains(content.id)) selectedIds.add(content.id)
                         },
-                        onSaveGallery = { viewModel.save(content, PendingSave.GALLERY) },
-                        onSaveDownloads = { viewModel.save(content, PendingSave.DOWNLOADS) },
+                        onDownload = { viewModel.save(content, PendingSave.GALLERY) },
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
                         onRetryExternal = { viewModel.askExternal(content) },
@@ -477,8 +496,7 @@ private fun RecentCard(
     selectionMode: Boolean,
     onToggleSelect: () -> Unit,
     onLongClick: () -> Unit,
-    onSaveGallery: () -> Unit,
-    onSaveDownloads: () -> Unit,
+    onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetryExternal: () -> Unit,
@@ -595,8 +613,7 @@ private fun RecentCard(
         Column(Modifier.padding(start = 2.dp, bottom = 2.dp)) {
             ContentCardActions(
                 content = content,
-                onSaveGallery = onSaveGallery,
-                onSaveDownloads = onSaveDownloads,
+                onDownload = onDownload,
                 onOpen = onOpen,
                 onDelete = onDelete,
                 onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null,
