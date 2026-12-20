@@ -1,4 +1,5 @@
 name: Build APK
+# rebuild v1.1.23: la run #74 e' fallita durante un'interruzione dei servizi GitHub (errori di cache "services aren't available")
 
 on:
   push:
