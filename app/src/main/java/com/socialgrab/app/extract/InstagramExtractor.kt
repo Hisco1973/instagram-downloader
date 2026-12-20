@@ -936,16 +936,49 @@ class InstagramExtractor(
     }
 
     private suspend fun extractStory(url: String): ExtractedContent {
-        // Le storie pubbliche si provano prima senza login (WebView, come il browser)
+        // FIX v1.1.25 (richiesta di Ale, priorita' massima: "storysaver.net e
+        // jdownloader2 le scaricano senza login, IMPEGNATI"): i siti di
+        // download non usano la WebView sulla pagina della storia (che e' un
+        // muro di login), ma le API WEB ANONIME di Instagram. Ora le proviamo
+        // anche noi, in ordine:
+        //   1) API media/{id}/info con l'id della storia che sta nell'URL
+        //      (/stories/{user}/{mediaId}): spesso risponde senza cookie
+        //   2) reels_media del profilo risolvendo il pk dallo username
+        //      (e' quello che fa storysaver: elenca le storie attive)
+        //   3) WebView come ultima spiaggia
         if (!session.isLoggedIn()) {
-            com.socialgrab.app.core.AppLogger.log("IG", "Storia: tentativo senza login via WebView")
+            // 1) id del media della storia direttamente dall'URL
+            val storyMediaId = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
+            if (storyMediaId != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: provo API info del media $storyMediaId (come i siti di download)")
+                val viaInfo = runCatching { tryMediaInfo(storyMediaId, withSession = false) }.getOrNull()
+                if (viaInfo != null && viaInfo.media.isNotEmpty()) {
+                    com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login via API info: ${viaInfo.media.size} media")
+                    return ExtractedContent(
+                        viaInfo.media, viaInfo.caption, viaInfo.author, viaInfo.postedAt,
+                        viaInfo.likes, ContentType.STORY
+                    )
+                }
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: API info non riuscita")
+            } else {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: nell'URL non c'e' l'id del media")
+            }
+            // 2) reels_media anonimo del profilo (pk dallo username pubblico)
+            val viaReels = runCatching { extractStoryViaReelsMedia(url) }.getOrNull()
+            if (viaReels != null && viaReels.media.isNotEmpty()) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login via reels_media: ${viaReels.media.size} media")
+                return viaReels
+            }
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: reels_media non riuscita, provo la WebView")
+            // 3) WebView come il browser (nella maggior parte dei casi e' il
+            // muro di login, ma i profili molto popolari a volte caricano)
             try {
                 return webViewExtractor.extractInstagram(url)
             } catch (e: ExtractionException) {
                 com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login non riuscita: ${e.message}")
                 throw NeedsLoginException(
-                    "Storia non scaricabile senza login: apri Impostazioni e accedi a Instagram, " +
-                        "poi riprova questo link"
+                    "Storia non scaricabile senza login (provate API anonime, reels_media e WebView " +
+                        "come i siti di download). Accedi da Impostazioni e riprova"
                 )
             }
         }
