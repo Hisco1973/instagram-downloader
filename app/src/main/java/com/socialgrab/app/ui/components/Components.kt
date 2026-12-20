@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.CloudDownload
@@ -114,7 +116,7 @@ fun StatusBadge(status: ContentStatus, viaExternal: Boolean) {
 @Composable
 fun MediaThumbnails(
     content: ContentEntity,
-    onOpenFile: (String) -> Unit,
+    onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -123,10 +125,13 @@ fun MediaThumbnails(
         .map { java.io.File(it) }
         .filter { it.exists() }
     if (files.isEmpty()) return
+    // FIX v1.1.26 (richiesta di Ale): il viewer riceve TUTTI i file del post
+    // cosi' dentro si scorre col dito tra le foto/i video dello stesso post
+    val allPaths = files.map { it.absolutePath }
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(files) { file ->
+        itemsIndexed(files) { index, file ->
             val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
             // FIX v1.1.25: per i video mostro la miniatura leggera generata dal
             // worker (thumbs/{recordId}/{nome}.jpg) invece della sola icona:
@@ -143,7 +148,8 @@ fun MediaThumbnails(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     // v1.1.25: tap sulla thumb apre il viewer (il pulsante download
                     // e' stato tolto, ora si scarica da dentro la foto grande)
-                    .clickable(onClick = { onOpenFile(file.absolutePath) })
+                    // v1.1.26: apre il viewer sulla lista file, alla posizione giusta
+                    .clickable(onClick = { onOpenFile(allPaths, index) })
             ) {
                 when {
                     videoThumb != null -> {
@@ -198,37 +204,65 @@ fun ContentCardActions(
     onSaveDownloads: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onRetryExternal: (() -> Unit)? = null
+    onRetryExternal: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null
 ) {
+    val isError = content.status == ContentStatus.ERROR
     Row(
         // v1.1.25: scrollabile per non troncare i pulsanti su schermi stretti
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        TextButton(
-            onClick = onSaveGallery,
-            modifier = Modifier.height(34.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-        ) {
-            Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(15.dp))
-            Text(" Galleria", style = MaterialTheme.typography.labelMedium)
-        }
-        TextButton(
-            onClick = onSaveDownloads,
-            modifier = Modifier.height(34.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-        ) {
-            Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
-            Text(" Download", style = MaterialTheme.typography.labelMedium)
-        }
-        if (onRetryExternal != null) {
+        // FIX v1.1.26 (richiesta di Ale): nei riquadri in ERRORE Galleria e
+        // Download sono inutili (non e' stato scaricato nulla): al loro posto
+        // c'e' RIPROVA che rilancia il download da capo nello stesso riquadro
+        if (isError) {
+            if (onRetry != null) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.height(34.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(15.dp))
+                    Text(" Riprova", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (onRetryExternal != null) {
+                TextButton(
+                    onClick = onRetryExternal,
+                    modifier = Modifier.height(34.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
+                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
+                    Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        } else {
             TextButton(
-                onClick = onRetryExternal,
+                onClick = onSaveGallery,
                 modifier = Modifier.height(34.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
-                Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
-                Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(15.dp))
+                Text(" Galleria", style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(
+                onClick = onSaveDownloads,
+                modifier = Modifier.height(34.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
+                Text(" Download", style = MaterialTheme.typography.labelMedium)
+            }
+            if (onRetryExternal != null) {
+                TextButton(
+                    onClick = onRetryExternal,
+                    modifier = Modifier.height(34.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
+                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
+                    Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
         TextButton(
