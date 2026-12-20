@@ -1282,3 +1282,124 @@ class WebViewExtractor(private val context: Context) {
             val apiMedia = result.apiMedia.distinctBy { mediaKey(it.url) }
             AppLogger.log("THREADS", "Media catturati dalle API GraphQL: ${apiMedia.size}")
             val raw = result.apiRaw.joinToString("").take(500000) + htmlUnescaped(result.html)
+            val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                    .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                ?: ""
+            val author = Regex(""""username":"([^"]+)"""")
+                .find(raw)?.groupValues?.get(1).orEmpty()
+            val hasVideo = apiMedia.any { it.kind == MediaKind.VIDEO }
+            return@withContext ExtractedContent(
+                apiMedia,
+                caption,
+                author,
+                "",
+                0,
+                when {
+                    hasVideo && apiMedia.size > 1 -> ContentType.CAROUSEL
+                    hasVideo -> ContentType.VIDEO
+                    apiMedia.size > 1 -> ContentType.ALBUM
+                    else -> ContentType.PHOTO
+                }
+            )
+        }
+        val media = mutableListOf<MediaItem>()
+        val html = result.html
+        // FIX v1.1.13: il JSON SSR di Threads e' HTML-escaped nei blob data-sjs
+        // (&quot;video_versions&quot;): senza unescape le regex non trovavano
+        // nulla anche con la pagina caricata tutta
+        val htmlx = htmlUnescaped(html)
+        AppLogger.log("THREADS", "Scansione HTML: ${html.length} caratteri (${htmlx.length} dopo unescape)")
+
+        media.addAll(mediaNearCode(htmlx, postCode))
+        result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
+            media.add(MediaItem(it, MediaKind.VIDEO))
+        }
+        htmlPhotoUrls(htmlx).forEach { media.add(MediaItem(it, MediaKind.PHOTO)) }
+        result.mediaUrls
+            .filter { !it.lowercase().contains(".mp4") }
+            .sortedByDescending { urlWidth(it) }
+            .forEach { media.add(MediaItem(it, MediaKind.PHOTO)) }
+
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) {
+            // Nel DOM renderizzato i media sono <img>/<video>, non chiavi JSON
+            val dom = parseDomMedia(result.html)
+            if (dom.isNotEmpty()) {
+                val domVideos = dom.filter { it.kind == MediaKind.VIDEO }
+                val domPhotos = dom.filter { it.kind == MediaKind.PHOTO }
+                val domMedia: List<MediaItem> = when {
+                    domVideos.isNotEmpty() -> listOf(domVideos.first())
+                    else -> domPhotos
+                }
+                AppLogger.log("THREADS", "WebView DOM: ${domMedia.size} media estratti")
+                val domCaption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+                    .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                        .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+                    ?: ""
+                val domAuthor = Regex(""""username":"([^"]+)"""")
+                    .find(htmlUnescaped(result.html))?.groupValues?.get(1).orEmpty()
+                return@withContext ExtractedContent(
+                    domMedia,
+                    domCaption,
+                    domAuthor,
+                    "",
+                    0,
+                    if (domMedia.size > 1) ContentType.ALBUM else ContentType.PHOTO
+                )
+            }
+            throw ExtractionException("Nessun media trovato nella pagina Threads [${diag(result)}]")
+        }
+        // Un post Threads ha al piu' un video; i post foto hanno N immagini reali
+        val videos = distinct.filter { it.kind == MediaKind.VIDEO }
+        val photos = distinct.filter { it.kind == MediaKind.PHOTO }.take(10)
+        val finalMedia: List<MediaItem> = when {
+            videos.isNotEmpty() -> listOf(videos.first())
+            else -> photos
+        }
+
+        val caption = Regex(""""text_post_info":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: ""
+        val author = Regex(""""username":"([^"]+)"""").find(htmlx)?.groupValues?.get(1).orEmpty()
+
+        AppLogger.log("THREADS", "WebView: estratti ${finalMedia.size} media")
+        val hasVideo = finalMedia.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            hasVideo && finalMedia.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            finalMedia.size > 1 -> ContentType.ALBUM
+            else -> ContentType.PHOTO
+        }
+        return@withContext ExtractedContent(finalMedia, caption, author, "", 0, type)
+    }
+
+    /** Estrae un video TikTok dalla pagina reale (fallback). */
+    suspend fun extractTikTok(url: String): ExtractedContent = withContext(Dispatchers.IO) {
+        AppLogger.log("TIKTOK", "WebView: tentativo estrazione da $url")
+        val result = loadAndCapture(url, 30)
+        val media = mutableListOf<MediaItem>()
+        val html = result.html
+        Regex(""""playAddr":"((?:[^"\\]|\\.)*)"""").findAll(html).forEach {
+            media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+        }
+        result.mediaUrls.filter { it.lowercase().contains(".mp4") }.forEach {
+            media.add(MediaItem(it, MediaKind.VIDEO))
+        }
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) {
+            throw ExtractionException("Nessun video trovato nella pagina TikTok [${diag(result)}]")
+        }
+        val caption = Regex(""""desc":"((?:[^"\\]|\\.)*)"""")
+            .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+        val author = Regex(""""uniqueId":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+        AppLogger.log("TIKTOK", "WebView: video trovato")
+        return@withContext ExtractedContent(
+            listOf(distinct.first()), caption, author, "", 0, ContentType.VIDEO
+        )
+    }
+}
