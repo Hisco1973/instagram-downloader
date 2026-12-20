@@ -770,17 +770,60 @@ class WebViewExtractor(private val context: Context) {
         return distinct
     }
 
-    /** Estrae un contenuto Instagram (post, reel, carosello, storia) dalla pagina reale. */
+    /**
+     * Estrae un contenuto Instagram (post, reel, carosello, storia) dalla pagina reale.
+     * FIX v1.1.19 (lampo di Ale): quando si e' loggati, la pagina del post
+     * carica ANCHE feed, suggerimenti e pubblicita', e l'hook cattura TUTTE
+     * le risposte API. Restituire l'unione scaricava foto di ALTRI post,
+     * notizie e reklamo. Ora, per i post con codice nell'URL, si accettano
+     * SOLO i media dell'oggetto JSON che contiene il codice (o il pk) del
+     * post giusto: strictPostFromTexts. Se non matcha niente, si prova la
+     * pagina embed (anonima, contiene solo il post) PRIMA di arrendersi.
+     */
     suspend fun extractInstagram(url: String): ExtractedContent = withContext(Dispatchers.IO) {
         AppLogger.log("IG", "WebView: tentativo estrazione da $url")
         val shortcode = Regex("""/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
+        val mediaId = shortcode?.let { shortcodeToMediaId(it) }
 
-        var result = loadAndCapture(url, 30, requireMedia = true, wantCode = shortcode)
-        // Per primo: i media catturati dall'hook nelle risposte API della pagina
-        if (result.apiMedia.isNotEmpty()) {
-            val apiMedia = result.apiMedia.distinctBy { it.url }
+        val mainResult = loadAndCapture(url, 30, requireMedia = true, wantCode = shortcode)
+
+        if (shortcode != null) {
+            // 1. SOLO i media del post giusto: match rigoroso su code/pk
+            val texts = mainResult.apiRaw + listOf(htmlUnescaped(mainResult.html))
+            val strict = strictPostFromTexts(texts, shortcode, mediaId)
+            if (strict != null) {
+                AppLogger.log("IG", "WebView: ${strict.media.size} media del post $shortcode (match rigoroso code/pk)")
+                return@withContext strict
+            }
+            AppLogger.log(
+                "IG",
+                "WebView: nessun match rigoroso per $shortcode (apiRaw=${mainResult.apiRaw.size}, " +
+                    "apiMedia=${mainResult.apiMedia.size}): provo la pagina embed"
+            )
+            // 2. Pagina embed: anonima, contiene SOLO i media del post
+            val embedResult = loadAndCapture("https://www.instagram.com/p/$shortcode/embed/captioned/", 30)
+            parseInstagramCapture(url, embedResult, isEmbed = true)?.let {
+                AppLogger.log("IG", "WebView embed: estratti ${it.media.size} media")
+                return@withContext it
+            }
+            val domEmbed = parseDomMedia(embedResult.html)
+            if (domEmbed.isNotEmpty()) {
+                AppLogger.log("IG", "WebView embed DOM: ${domEmbed.size} media estratti")
+                return@withContext domContent(domEmbed, embedResult.html, url)
+            }
+            // Niente media VERIFICABILI del post: meglio un errore chiaro che
+            // scaricare le foto a caso del feed (era il bug di v1.1.18)
+            throw ExtractionException(
+                "Il post non ha mostrato i suoi media nella pagina (trovati solo contenuti di altri post, scartati). " +
+                    "Riprova tra poco. [${diag(mainResult)}]"
+            )
+        }
+
+        // Storie (nessun codice nell'URL): si usa tutto quello che l'hook ha catturato
+        if (mainResult.apiMedia.isNotEmpty()) {
+            val apiMedia = mainResult.apiMedia.distinctBy { it.url }
             AppLogger.log("IG", "Media catturati dalle API GraphQL: ${apiMedia.size}")
-            val raw = result.apiRaw.joinToString("").take(500000) + htmlUnescaped(result.html)
+            val raw = mainResult.apiRaw.joinToString("").take(500000) + htmlUnescaped(mainResult.html)
             val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
                 .find(raw)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
             val author = Regex(""""username":"([^"]+)"""")
@@ -800,47 +843,135 @@ class WebViewExtractor(private val context: Context) {
                 }
             )
         }
-        parseInstagramCapture(url, result, isEmbed = false)?.let {
+        parseInstagramCapture(url, mainResult, isEmbed = false)?.let {
             AppLogger.log("IG", "WebView: estratti ${it.media.size} media (tipo ${it.contentType})")
             return@withContext it
         }
-        // Secondo tentativo con la pagina embed (JS del client ufficiale)
-        if (shortcode != null) {
-            result = loadAndCapture("https://www.instagram.com/p/$shortcode/embed/captioned/", 30)
-            parseInstagramCapture(url, result, isEmbed = true)?.let {
-                AppLogger.log("IG", "WebView embed: estratti ${it.media.size} media")
-                return@withContext it
-            }
-        }
         // Ultima spiaggia: nel DOM renderizzato i media sono <img>/<video>
-        val dom = parseDomMedia(result.html)
+        val dom = parseDomMedia(mainResult.html)
         if (dom.isNotEmpty()) {
-            val domVideos = dom.filter { it.kind == MediaKind.VIDEO }
-            val domPhotos = dom.filter { it.kind == MediaKind.PHOTO }
-            val domMedia: List<MediaItem> = when {
-                (url.contains("/reel") || url.contains("/tv")) && domVideos.isNotEmpty() ->
-                    listOf(domVideos.first())
-                domVideos.isNotEmpty() && domPhotos.isEmpty() -> listOf(domVideos.first())
-                domVideos.isNotEmpty() -> domVideos
-                else -> domPhotos
-            }
-            AppLogger.log("IG", "WebView DOM: ${domMedia.size} media estratti")
-            val domCaption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                .find(htmlUnescaped(result.html))?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
-            val domAuthor = Regex(""""username":"([^"]+)"""")
-                .find(htmlUnescaped(result.html))?.groupValues?.get(1).orEmpty()
-            return@withContext ExtractedContent(
-                domMedia,
-                domCaption,
-                domAuthor,
-                "",
-                0,
-                if (domMedia.size > 1) ContentType.CAROUSEL
-                else if (domMedia.first().kind == MediaKind.VIDEO) ContentType.VIDEO
-                else ContentType.PHOTO
-            )
+            return@withContext domContent(dom, mainResult.html, url)
         }
-        throw ExtractionException("Nessun media trovato nella pagina di Instagram [${diag(result)}]")
+        throw ExtractionException("Nessun media trovato nella pagina di Instagram [${diag(mainResult)}]")
+    }
+
+    /** Contenuto dai media del DOM, con caption/autore letti dall'HTML. */
+    private fun domContent(dom: List<MediaItem>, html: String, url: String): ExtractedContent {
+        val domVideos = dom.filter { it.kind == MediaKind.VIDEO }
+        val domPhotos = dom.filter { it.kind == MediaKind.PHOTO }
+        val domMedia: List<MediaItem> = when {
+            (url.contains("/reel") || url.contains("/tv")) && domVideos.isNotEmpty() ->
+                listOf(domVideos.first())
+            domVideos.isNotEmpty() && domPhotos.isEmpty() -> listOf(domVideos.first())
+            domVideos.isNotEmpty() -> domVideos
+            else -> domPhotos
+        }
+        AppLogger.log("IG", "WebView DOM: ${domMedia.size} media estratti")
+        val htmlx = htmlUnescaped(html)
+        val domCaption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(htmlx)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
+        val domAuthor = Regex(""""username":"([^"]+)"""")
+            .find(htmlx)?.groupValues?.get(1).orEmpty()
+        return ExtractedContent(
+            domMedia,
+            domCaption,
+            domAuthor,
+            "",
+            0,
+            if (domMedia.size > 1) ContentType.CAROUSEL
+            else if (domMedia.first().kind == MediaKind.VIDEO) ContentType.VIDEO
+            else ContentType.PHOTO
+        )
+    }
+
+    /**
+     * Lo shortcode di Instagram e' il media id codificato in base64
+     * (alfabeto URL-safe): serve per il match rigoroso sul pk.
+     */
+    private fun shortcodeToMediaId(shortcode: String): String? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var id = 0L
+        for (c in shortcode) {
+            val idx = alphabet.indexOf(c)
+            if (idx < 0) return null
+            id = id * 64 + idx
+            if (id < 0) return null
+        }
+        return id.toString()
+    }
+
+    /**
+     * FIX v1.1.19: cerca in tutti i testi catturati (risposte API + HTML) gli
+     * oggetti JSON che contengono il CODICE del post ("code"/"shortcode") o
+     * il suo pk ("pk"/"media_id"/"id") e restituisce SOLO i media di quegli
+     * oggetti, con caption/autore presi dallo stesso oggetto. I media del
+     * feed, delle pubblicita' e dei suggerimenti (caricati dalla pagina
+     * quando si e' loggati) vengono scartati.
+     */
+    private fun strictPostFromTexts(
+        texts: List<String>,
+        shortcode: String,
+        mediaId: String?
+    ): ExtractedContent? {
+        val needles = mutableListOf(
+            "\"code\":\"$shortcode\"",
+            "\"shortcode\":\"$shortcode\""
+        )
+        if (mediaId != null) {
+            needles.add("\"pk\":\"$mediaId\"")
+            needles.add("\"media_id\":\"$mediaId\"")
+            needles.add("\"id\":\"$mediaId\"")
+        }
+        val media = mutableListOf<MediaItem>()
+        var bestObj = ""
+        for (text in texts) {
+            if (text.length < 40) continue
+            for (needle in needles) {
+                var idx = text.indexOf(needle)
+                while (idx >= 0) {
+                    val obj = enclosingJsonObject(text, idx)
+                    if (obj != null) {
+                        val found = extractMediaFromText(obj)
+                        if (found.isNotEmpty()) {
+                            media.addAll(found)
+                            if (obj.length > bestObj.length) bestObj = obj
+                        }
+                    }
+                    idx = text.indexOf(needle, idx + needle.length)
+                }
+            }
+        }
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) return null
+        AppLogger.log("IG", "Match rigoroso: ${distinct.size} media del post $shortcode")
+        val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: Regex(""""edge_media_to_caption":\{"edges":\[\{"node":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: ""
+        val author = Regex(""""username":"([^"]+)"""")
+            .find(bestObj)?.groupValues?.get(1).orEmpty()
+        val likes = Regex(""""like_count":(\d+)"""")
+            .find(bestObj)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val takenAt = Regex(""""taken_at":(\d+)"""")
+            .find(bestObj)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val postedAt = if (takenAt > 0) java.text.SimpleDateFormat(
+            "dd/MM/yyyy HH:mm", java.util.Locale.ITALY
+        ).format(java.util.Date(takenAt * 1000)) else ""
+        val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+        return ExtractedContent(
+            distinct,
+            caption,
+            author,
+            postedAt,
+            likes,
+            when {
+                hasVideo && distinct.size > 1 -> ContentType.CAROUSEL
+                hasVideo -> ContentType.VIDEO
+                distinct.size > 1 -> ContentType.CAROUSEL
+                else -> ContentType.PHOTO
+            }
+        )
     }
 
     private fun parseInstagramCapture(url: String, capture: CaptureResult, isEmbed: Boolean): ExtractedContent? {

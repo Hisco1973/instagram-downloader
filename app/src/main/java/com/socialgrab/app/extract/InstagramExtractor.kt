@@ -68,13 +68,13 @@ class InstagramExtractor(
             return embedded
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: marker Polaris assente, provo blob JSON")
-        val sjs = parseSjsBlobs(page.html)
+        val sjs = parseSjsBlobs(page.html, shortcode)
         if (sjs != null) {
             com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/blobJSON: OK, ${sjs.media.size} media")
             return sjs
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: blob senza media, provo regex globale")
-        val global = parseGlobalRegex(page.html)
+        val global = parseGlobalRegex(page.html, shortcode)
         if (global != null) {
             com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/regexGlobale: OK, ${global.media.size} media")
             return global
@@ -83,12 +83,12 @@ class InstagramExtractor(
         com.socialgrab.app.core.AppLogger.log("IG", "Provo la pagina del post con UA desktop")
         val desktopHtml = fetchPostPageWithUa(shortcode, UA_DESKTOP)
         if (desktopHtml != null && desktopHtml != page.html) {
-            val desktopSjs = parseSjsBlobs(desktopHtml)
+            val desktopSjs = parseSjsBlobs(desktopHtml, shortcode)
             if (desktopSjs != null) {
                 com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/blobJSON: OK, ${desktopSjs.media.size} media")
                 return desktopSjs
             }
-            val desktopGlobal = parseGlobalRegex(desktopHtml)
+            val desktopGlobal = parseGlobalRegex(desktopHtml, shortcode)
             if (desktopGlobal != null) {
                 com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/regexGlobale: OK, ${desktopGlobal.media.size} media")
                 return desktopGlobal
@@ -298,20 +298,32 @@ class InstagramExtractor(
      * attraversa RICORSIVAMENTE ogni albero JSON cercando qualsiasi oggetto
      * che contenga image_versions2 o video_versions, a prescindere dal
      * percorso esatto in cui Instagram lo nasconde oggi.
+     *
+     * FIX v1.1.19: se nella pagina c'e' anche il JSON del post GIUSTO
+     * (riconosciuto da "code"/"shortcode" uguali al codice nell'URL, o dal
+     * pk uguale al media id), si restituiscono SOLO i suoi media: nella
+     * pagina possono esserci anche post suggeriti, notizie e pubblicita'.
      */
-    private fun parseSjsBlobs(html: String): ExtractedContent? {
+    private fun parseSjsBlobs(html: String, shortcode: String? = null): ExtractedContent? {
         val blobs = Regex("""<script[^>]*type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
             .findAll(html).map { it.groupValues[1] }.toList()
         com.socialgrab.app.core.AppLogger.log("IG", "Blob JSON nella pagina: ${blobs.size}")
         val media = mutableListOf<MediaItem>()
+        val priority = mutableListOf<MediaItem>()
         val meta = MetaInfo()
+        val mediaId = shortcode?.let { mediaIdFromShortcode(it) }
         for (blob in blobs) {
             val json = runCatching { JSONObject(blob) }.getOrNull() ?: continue
-            walkForMedia(json, media, meta, 0)
+            walkForMedia(json, media, priority, meta, 0, shortcode, mediaId)
         }
-        if (media.isEmpty()) return null
-        val distinct = media.distinctBy { it.url }
-        com.socialgrab.app.core.AppLogger.log("IG", "Blob JSON: trovati ${distinct.size} media unici")
+        if (media.isEmpty() && priority.isEmpty()) return null
+        val chosen = if (priority.isNotEmpty()) priority else media
+        val distinct = chosen.distinctBy { it.url }
+        com.socialgrab.app.core.AppLogger.log(
+            "IG",
+            "Blob JSON: trovati ${distinct.size} media unici" +
+                (if (priority.isNotEmpty()) " (solo post $shortcode)" else "")
+        )
         val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
         val type = when {
             distinct.size > 1 -> ContentType.CAROUSEL
@@ -323,7 +335,15 @@ class InstagramExtractor(
         return ExtractedContent(distinct, meta.caption, meta.author, postedAt, meta.likes, type)
     }
 
-    private fun walkForMedia(node: Any?, out: MutableList<MediaItem>, meta: MetaInfo, depth: Int) {
+    private fun walkForMedia(
+        node: Any?,
+        out: MutableList<MediaItem>,
+        priority: MutableList<MediaItem>,
+        meta: MetaInfo,
+        depth: Int,
+        shortcode: String?,
+        mediaId: String?
+    ) {
         if (depth > 24) return
         when (node) {
             is JSONObject -> {
@@ -343,20 +363,73 @@ class InstagramExtractor(
                     if (meta.likes == 0L) node.optLong("like_count").let { if (it > 0) meta.likes = it }
                     if (meta.takenAt == 0L) node.optLong("taken_at").let { if (it > 0) meta.takenAt = it }
                 }
+                // FIX v1.1.19: questo nodo e' il post GIUSTO? Allora i suoi
+                // media (carosello compreso, tutto il sottoalbero) hanno la
+                // priorita' assoluta su tutto il resto trovato nella pagina
+                val isThePost = shortcode != null &&
+                    (node.optString("code") == shortcode || node.optString("shortcode") == shortcode ||
+                        (mediaId != null && node.optString("pk") == mediaId))
+                if (isThePost) {
+                    collectSubtreeMedia(node, priority, 0)
+                    if (meta.caption.isBlank()) {
+                        node.optJSONObject("caption")?.optString("text")?.let {
+                            if (it.isNotBlank()) meta.caption = it
+                        }
+                    }
+                    if (meta.author.isBlank()) {
+                        node.optJSONObject("user")?.optString("username")?.let {
+                            if (it.isNotBlank()) meta.author = it
+                        }
+                    }
+                    if (meta.likes == 0L) node.optLong("like_count").let { if (it > 0) meta.likes = it }
+                    if (meta.takenAt == 0L) node.optLong("taken_at").let { if (it > 0) meta.takenAt = it }
+                }
                 for (key in node.keys()) {
-                    walkForMedia(node.opt(key), out, meta, depth + 1)
+                    walkForMedia(node.opt(key), out, priority, meta, depth + 1, shortcode, mediaId)
                 }
             }
             is org.json.JSONArray -> {
                 for (i in 0 until node.length()) {
-                    walkForMedia(node.opt(i), out, meta, depth + 1)
+                    walkForMedia(node.opt(i), out, priority, meta, depth + 1, shortcode, mediaId)
                 }
             }
         }
     }
 
-    /** Ultima spiaggia: regex globali sull'HTML totale della pagina. */
-    private fun parseGlobalRegex(html: String): ExtractedContent? {
+    /** Raccoglie TUTTI i media del sottoalbero (caroselli inclusi). */
+    private fun collectSubtreeMedia(node: Any?, out: MutableList<MediaItem>, depth: Int) {
+        if (depth > 24) return
+        when (node) {
+            is JSONObject -> {
+                if (node.has("image_versions2") || node.has("video_versions")) {
+                    addApiMedia(out, node)
+                }
+                for (key in node.keys()) {
+                    collectSubtreeMedia(node.opt(key), out, depth + 1)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectSubtreeMedia(node.opt(i), out, depth + 1)
+                }
+            }
+        }
+    }
+
+    /**
+     * Ultima spiaggia: regex globali sull'HTML totale della pagina.
+     * FIX v1.1.19: prima si prova a prendere SOLO l'oggetto JSON che contiene
+     * il codice del post (la pagina puo' contenere anche pubblicita' e post
+     * suggeriti); il vecchio scan totale resta come fallback.
+     */
+    private fun parseGlobalRegex(html: String, shortcode: String? = null): ExtractedContent? {
+        if (shortcode != null) {
+            val strict = strictFromHtml(html, shortcode)
+            if (strict != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Regex globale: match rigoroso su $shortcode, ${strict.media.size} media")
+                return strict
+            }
+        }
         val media = mutableListOf<MediaItem>()
         Regex(""""video_url":"([^"]+)"""").findAll(html).forEach {
             media.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
@@ -387,6 +460,106 @@ class InstagramExtractor(
             .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
         val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
         return ExtractedContent(distinct, caption, author, "", 0, type)
+    }
+
+    /**
+     * FIX v1.1.19: cerca nell'HTML l'oggetto JSON che contiene il codice del
+     * post ("code"/"shortcode"/"pk" uguali a quelli dell'URL) e restituisce
+     * SOLO i suoi media. Null se non c'e' nessun match.
+     */
+    private fun strictFromHtml(html: String, shortcode: String): ExtractedContent? {
+        val mediaId = mediaIdFromShortcode(shortcode)
+        val needles = mutableListOf(
+            """"code":"$shortcode"""",
+            """"shortcode":"$shortcode""""
+        )
+        if (mediaId != null) {
+            needles.add(""""pk":"$mediaId"""")
+            needles.add(""""media_id":"$mediaId"""")
+        }
+        val media = mutableListOf<MediaItem>()
+        var bestObj = ""
+        for (needle in needles) {
+            var idx = html.indexOf(needle)
+            while (idx >= 0) {
+                val obj = enclosingObjectAt(html, idx)
+                if (obj != null) {
+                    val found = mutableListOf<MediaItem>()
+                    Regex(""""video_versions":\[\{[^}]*?"url":"([^"]+)"""").findAll(obj).forEach {
+                        found.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
+                    }
+                    Regex(""""image_versions2":\{"candidates":\[\{([^}]*?)\}"""").findAll(obj).forEach { m ->
+                        val candidate = m.groupValues[1]
+                        val url = Regex(""""url":"([^"]+)"""").find(candidate)?.groupValues?.get(1)
+                            ?: return@forEach
+                        val width = Regex(""""width":(\d+)"""").find(candidate)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        if (width >= 200) {
+                            found.add(MediaItem(JsonUtil.unescape(url), MediaKind.PHOTO))
+                        }
+                    }
+                    if (found.isNotEmpty()) {
+                        media.addAll(found)
+                        if (obj.length > bestObj.length) bestObj = obj
+                    }
+                }
+                idx = html.indexOf(needle, idx + needle.length)
+            }
+        }
+        val distinct = media.distinctBy { it.url }
+        if (distinct.isEmpty()) return null
+        val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
+            .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: Regex(""""edge_media_to_caption":\{"edges":\[\{"node":\{"text":"((?:[^"\\]|\\.)*)"""")
+                .find(bestObj)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }
+            ?: ""
+        val author = Regex(""""username":"([^"]+)"""")
+            .find(bestObj)?.groupValues?.get(1).orEmpty()
+        val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+        val type = when {
+            distinct.size > 1 -> ContentType.CAROUSEL
+            hasVideo -> ContentType.VIDEO
+            else -> ContentType.PHOTO
+        }
+        return ExtractedContent(distinct, caption, author, "", 0, type)
+    }
+
+    /**
+     * L'oggetto JSON che contiene l'indice [idx]: cammina all'indietro fino
+     * alla '{' che apre l'oggetto e avanti fino alla '}' che lo chiude.
+     * Null se non si trova o se l'oggetto e' gigantesco.
+     */
+    private fun enclosingObjectAt(text: String, idx: Int): String? {
+        var depth = 0
+        var start = -1
+        var i = idx
+        while (i >= 0) {
+            val c = text[i]
+            if (c == '}') depth++
+            else if (c == '{') {
+                if (depth == 0) {
+                    start = i
+                    break
+                }
+                depth--
+            }
+            i--
+        }
+        if (start < 0 || idx - start > 500_000) return null
+        var d = 0
+        var j = start
+        while (j < text.length) {
+            val c = text[j]
+            if (c == '{') d++
+            else if (c == '}') {
+                d--
+                if (d == 0) {
+                    if (j - start > 500_000) return null
+                    return text.substring(start, j + 1)
+                }
+            }
+            j++
+        }
+        return null
     }
 
     /**
