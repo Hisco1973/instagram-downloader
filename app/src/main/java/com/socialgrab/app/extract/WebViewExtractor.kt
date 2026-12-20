@@ -755,6 +755,32 @@ class WebViewExtractor(private val context: Context) {
             ?: node.optJSONObject("owner")?.optJSONObject("user")?.optString("username")?.ifBlank { null }
 
     /**
+     * FIX v1.1.30 (richiesta di Ale: le storie scaricavano SOLO quella del
+     * link): il reel ordinato dell'utente spesso non arriva come risposta
+     * API pura catturata dall'hook, ma sta DENTRO l'HTML di hydratazione
+     * della pagina come JSON inglobato. Si cerca ogni chiave "items" nel
+     * testo, si prende l'oggetto bilanciato che la contiene e si applica
+     * lo stesso collector ordinato (con filtro proprietario e dedupe pk).
+     */
+    private fun reelItemsFromHtml(html: String, username: String?): List<Pair<String, MediaItem>> {
+        if (username == null || html.length < 40) return emptyList()
+        val ordered = mutableListOf<Pair<String, MediaItem>>()
+        val seenPk = mutableSetOf<String>()
+        var idx = html.indexOf("\"items\":")
+        while (idx >= 0) {
+            val obj = enclosingJsonObject(html, idx)
+            if (obj != null) {
+                val parsed = runCatching { JSONObject(obj) }.getOrNull()
+                if (parsed != null) {
+                    collectStoryReelItems(parsed, username, ordered, seenPk, 0)
+                }
+            }
+            idx = html.indexOf("\"items\":", idx + 8)
+        }
+        return ordered
+    }
+
+    /**
      * FIX v1.1.28: taglia la lista ordinata del reel DALL'ANCORA in poi.
      * Se l'ancora (il pk del link) non si trova nel reel, prende tutto il
      * reel dell'utente (meglio tutte le sue storie che niente).
@@ -1113,7 +1139,10 @@ class WebViewExtractor(private val context: Context) {
             // catturate e si taglia dal pk del link in poi (link della prima
             // di 15 -> tutte e 15). Se la struttura del reel non si trova,
             // si va sui fallback qui sotto (media filtrati del walk).
+            // FIX v1.1.30: prima di arrendersi si cerca il reel anche
+            // nell'HTML di hydratazione (vedi reelItemsFromHtml)
             val reelItems = storyReelItemsFromTexts(mainResult.apiRaw, storyUser)
+                .ifEmpty { reelItemsFromHtml(htmlUnescaped(mainResult.html), storyUser) }
             if (reelItems.isNotEmpty()) {
                 val sliced = sliceStoryFromAnchor(reelItems, storyMediaId).distinctBy { mediaKey(it.url) }
                 if (sliced.isNotEmpty()) {

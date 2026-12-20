@@ -202,8 +202,11 @@ fun MediaViewerDialog(
                             dragX += delta.x
                             // swipe verso il basso deciso: solo se non stiamo
                             // zoomando e il movimento e' verticale
+                            // FIX v1.1.30 (Ale: trascinare la foto SOPRA
+                            // deve chiudere come verso il basso): il gesto
+                            // scatta in ENTRAMBE le direzioni verticali
                             if (!isVertical && scale <= 1f &&
-                                dragY > 20.dp.toPx() && abs(dragY) > abs(dragX)
+                                abs(dragY) > 20.dp.toPx() && abs(dragY) > abs(dragX)
                             ) {
                                 isVertical = true
                             }
@@ -212,14 +215,14 @@ fun MediaViewerDialog(
                                 break
                             }
                             if (isVertical) {
-                                dismissDrag = dragY.coerceAtLeast(0f)
-                                dismissAlpha = (1f - dismissDrag / 700f).coerceIn(0.25f, 1f)
+                                dismissDrag = dragY
+                                dismissAlpha = (1f - abs(dismissDrag) / 700f).coerceIn(0.25f, 1f)
                                 // consuma TUTTI i cambiamenti: il pager si
                                 // ferma e la foto segue solo il dito
                                 event.changes.forEach { it.consume() }
                             }
                         }
-                        if (isVertical && released && dismissDrag > 120.dp.toPx()) {
+                        if (isVertical && released && abs(dismissDrag) > 120.dp.toPx()) {
                             onDismiss()
                         } else {
                             dismissDrag = 0f
@@ -298,6 +301,14 @@ private fun ViewerPage(
             .pointerInput(path) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    // FIX v1.1.30 (Ale: il doppio tap non toglieva lo zoom):
+                    // il pan consumava ANCHE i micro-movimenti del secondo tap
+                    // e detectTapGestures, che per scattare vuole l'up non
+                    // consumato, non vedeva mai il doppio tap con la foto
+                    // zoomata. Ora il consumo parte solo dopo il touch slop:
+                    // il doppio tap resta pulito, il drag vero consuma come prima.
+                    var moved = 0f
+                    val slop = 8.dp.toPx()
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
@@ -312,12 +323,13 @@ private fun ViewerPage(
                             }
                         } else {
                             // una mano: se la foto e' zoomata la sposta e
-                            // consuma; a zoom 1 NON consuma niente, cosi'
-                            // il HorizontalPager scorre subito col dito
+                            // consuma (dopo lo slop); a zoom 1 NON consuma
+                            // niente, cosi' il HorizontalPager scorre col dito
                             val change = pressed.first()
                             val delta = change.positionChange()
                             if (delta.x != 0f || delta.y != 0f) {
-                                if (onOneFinger(delta)) {
+                                moved += kotlin.math.hypot(delta.x, delta.y)
+                                if (onOneFinger(delta) && moved > slop) {
                                     change.consume()
                                 }
                             }
