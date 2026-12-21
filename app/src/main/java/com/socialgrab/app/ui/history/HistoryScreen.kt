@@ -953,7 +953,6 @@ private fun MediaGridItem(
     }
 }
 
-@Composable
 /** FIX v1.1.32: etichetta leggibile per il metodo di scaricamento. */
 private fun methodLabel(method: String): String = when {
     method == "nativo" -> "Estrazione nativa dell'app"
@@ -961,6 +960,7 @@ private fun methodLabel(method: String): String = when {
     else -> method
 }
 
+@Composable
 private fun LabeledText(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
