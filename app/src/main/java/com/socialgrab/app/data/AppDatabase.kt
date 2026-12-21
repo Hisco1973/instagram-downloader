@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.TypeConverters
 
-@Database(entities = [ContentEntity::class, CategoryEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ContentEntity::class, CategoryEntity::class], version = 3, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun contentDao(): ContentDao
@@ -33,13 +33,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v1.1.32: migrazione 2 -> 3 NON distruttiva (colonne method e
+         * failedMethods nei contents, per la richiesta di Ale: vedere con
+         * quale metodo e' stato scaricato un post e quali sono falliti).
+         * La cronologia esistente non si tocca.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `contents` ADD COLUMN `method` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `contents` ADD COLUMN `failedMethods` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "socialgrab.db"
-                ).addMigrations(MIGRATION_1_2).fallbackToDestructiveMigration()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).fallbackToDestructiveMigration()
                     .build().also { instance = it }
             }
     }

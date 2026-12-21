@@ -202,24 +202,18 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsCard("Servizio esterno (fallback)") {
+            // FIX v1.1.32: cobalt rimosso (mai funzionato: API a chiave e
+            // istanze irraggiungibili). Al suo posto, quando l'estrazione
+            // nativa fallisce, l'app prova in automatico i siti di download
+            // (storysaver, snapgram, saveclip): nessuna configurazione.
+            SettingsCard("Siti di download (fallback)") {
                 Text(
-                    "Senza login Instagram i download passano prima dal servizio esterno (cobalt). " +
-                        "Se smette di funzionare, incolla qui l'indirizzo di un'istanza funzionante " +
-                        "(es. da cobalt.directory) e verrà usata per prima. Lascia vuoto per usare quelle incorporate.",
+                    "Se l'estrazione nativa non trova i media, l'app prova in automatico i siti di download " +
+                        "(storysaver.net, snapgram.io, saveclip.app) come ultima spiaggia. " +
+                        "Nessuna configurazione: il metodo usato (e quelli falliti) si vede nel dettaglio di ogni post in Cronologia.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                var instanceUrl by remember { mutableStateOf(viewModel.cobaltInstance.value) }
-                OutlinedTextField(
-                    value = instanceUrl,
-                    onValueChange = { instanceUrl = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("https://istanza-cobalt.example/") },
-                    shape = RoundedCornerShape(14.dp)
-                )
-                TextButton(onClick = { viewModel.setCobaltInstance(instanceUrl) }) { Text("Salva istanza") }
             }
 
             SettingsCard("Log diagnostico") {

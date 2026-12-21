@@ -52,11 +52,10 @@ class DownloadWorker(
         val repo = ContentRepository(applicationContext)
         val recordId = inputData.getLong(KEY_RECORD_ID, -1L)
         val url = inputData.getString(KEY_URL).orEmpty()
-        val useExternal = inputData.getBoolean(KEY_USE_EXTERNAL, false)
         if (recordId < 0 || url.isBlank()) return@withContext Result.failure()
 
         val engine = ExtractionEngine(applicationContext)
-        AppLogger.log("WORKER", "=== Download #$recordId: $url (esterno=$useExternal) ===")
+        AppLogger.log("WORKER", "=== Download #$recordId: $url ===")
         // FIX v1.1.26 (dal log di Ale: job fermati dal sistema ogni 3-20s quando
         // l'app andava in background): il worker ora gira come FOREGROUND SERVICE
         // di tipo dataSync. Android non puo' piu' ammazzare il job solo perche'
@@ -78,20 +77,27 @@ class DownloadWorker(
             showProgressNotification(recordId.toInt(), "Estrazione del contenuto in corso...")
             repo.updateExtraction(
                 recordId, ContentStatus.EXTRACTING, null, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
 
-            var content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
+            // FIX v1.1.32: cobalt e' stato rimosso (mai funzionato: API a chiave,
+            // istanze irraggiungibili). extractDirect ora fa TUTTO da solo:
+            // prima l'estrazione nativa, poi in automatico i siti di download
+            // (storysaver/snapgram/saveclip) come ultima spiaggia.
+            var content = engine.extractDirect(url)
             AppLogger.log(
                 "WORKER",
                 "Estrazione riuscita: ${content.media.size} media, tipo=${content.contentType}, " +
                     "autore='${content.author}', didascalia='${content.caption.take(80)}'"
             )
+            // FIX v1.1.32 (richiesta di Ale): nel dettaglio del post si vede
+            // CON QUALE metodo e' stato scaricato e quali metodi hanno fallito
+            runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
 
             showProgressNotification(recordId.toInt(), "Download dei media in corso...")
             repo.updateExtraction(
                 recordId, ContentStatus.DOWNLOADING, null, emptyList(), null,
-                content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
+                content.contentType, content.caption, content.author, content.postedAt, content.likes, false
             )
 
             val mediaDir = File(
@@ -107,7 +113,8 @@ class DownloadWorker(
                     "WORKER",
                     "PLACEHOLDER al posto del media (${e.message}): ri-estraggo con token freschi e riprovo"
                 )
-                content = if (useExternal) engine.extractWithFallback(url) else engine.extractDirect(url)
+                content = engine.extractDirect(url)
+                runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
                 AppLogger.log(
                     "WORKER",
                     "Seconda estrazione: ${content.media.size} media, tipo=${content.contentType}"
@@ -115,7 +122,7 @@ class DownloadWorker(
                 downloadAllMedia(content, mediaDir, recordId)
             }
 
-            val metadataText = buildMetadata(url, content, useExternal)
+            val metadataText = buildMetadata(url, content)
             val metaFile = File(mediaDir, "metadata.txt")
             metaFile.writeText(metadataText, Charsets.UTF_8)
 
@@ -183,7 +190,7 @@ class DownloadWorker(
 
             repo.updateExtraction(
                 recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumbnail,
-                content.contentType, content.caption, content.author, content.postedAt, content.likes, useExternal
+                content.contentType, content.caption, content.author, content.postedAt, content.likes, false
             )
             // FIX v1.1.21 (richiesta di Ale): notifica di fine download con
             // SUONO (canale HIGH) che dice QUANTI file e di CHE ACCOUNT:
@@ -204,7 +211,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "SERVE LOGIN: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
@@ -213,7 +220,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "PRIVATO/NON ACCESSIBILE: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Contenuto non accessibile")
             cancelProgressNotification(recordId)
@@ -226,7 +233,7 @@ class DownloadWorker(
             val msg = "Instagram ha messo in attesa le richieste anonime (~1 minuto). Accedi da Impostazioni per scaricare senza limiti."
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, msg, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Attendi 1 minuto o accedi a Instagram")
             cancelProgressNotification(recordId)
@@ -248,7 +255,7 @@ class DownloadWorker(
                 repo.updateExtraction(
                     recordId, ContentStatus.ERROR, "Download interrotto: premi Riprova",
                     emptyList(), null,
-                    com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                    com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
                 )
             }
             cancelProgressNotification(recordId)
@@ -257,7 +264,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, useExternal
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Download non riuscito")
             cancelProgressNotification(recordId)
@@ -300,26 +307,36 @@ class DownloadWorker(
                 "WORKER",
                 "Download media ${index + 1}/${content.media.size} (${item.kind}, .${ext}): ${safeUrl.take(150)}"
             )
-            MediaDownloader.download(safeUrl, dest, kind = item.kind) { pct ->
+            // FIX v1.1.32 (dal log di Ale del 21/12/2026, carosello Emilia
+            // Brooks DgvZJM1Fv7M: 6 foto "Nessun file scaricabile"): gli URL
+            // del carosello finiscono in .png ma il CDN serve image/jpeg, e
+            // MediaDownloader RINOMINA il file (1.png -> 1.jpg) restituendo
+            // quello NUOVO. Il vecchio codice controllava il file VECCHIO
+            // (mai creato): "File quasi vuoto (0 byte)" per tutte le 6 foto e
+            // post scartato. Ora si usa SEMPRE il File restituito.
+            val saved = MediaDownloader.download(safeUrl, dest, kind = item.kind) { pct ->
                 showProgressNotification(
                     recordId.toInt(),
                     "Download ${index + 1}/${content.media.size}... $pct%"
                 )
             }
+            if (saved.name != dest.name) {
+                AppLogger.log("WORKER", "Estensione corretta dal downloader: ${dest.name} -> ${saved.name}")
+            }
             // FIX v1.1.16: un file quasi vuoto (0 byte, come il 13.png scaricato
             // dal post gothcons) e' un fallimento del CDN, non un media:
             // lo scarto invece di metterlo in archivio
-            if (dest.length() < 100) {
-                AppLogger.log("WORKER", "File quasi vuoto (${dest.length()} byte): scartato")
-                runCatching { dest.delete() }
+            if (saved.length() < 100) {
+                AppLogger.log("WORKER", "File quasi vuoto (${saved.length()} byte): scartato")
+                runCatching { saved.delete() }
                 return@forEachIndexed
             }
-            AppLogger.log("WORKER", "Salvato in archivio: ${dest.absolutePath} (${dest.length()} byte)")
-            paths.add(dest.absolutePath)
+            AppLogger.log("WORKER", "Salvato in archivio: ${saved.absolutePath} (${saved.length()} byte)")
+            paths.add(saved.absolutePath)
             // FIX v1.1.16: miniatura LEGGERA (pochi KB) per la griglia in-app:
             // la cronologia non carica piu' gli originali come anteprime
             val isVideo = item.kind == MediaKind.VIDEO
-            val thumb = File(thumbsDir, "${dest.nameWithoutExtension}.jpg")
+            val thumb = File(thumbsDir, "${saved.nameWithoutExtension}.jpg")
             if (com.socialgrab.app.util.ThumbnailGenerator.generate(dest, thumb, isVideo)) {
                 AppLogger.log("WORKER", "Miniatura generata: ${thumb.name} (${thumb.length()} byte)")
             } else {
@@ -354,8 +371,7 @@ class DownloadWorker(
 
     private fun buildMetadata(
         url: String,
-        content: ExtractedContent,
-        viaExternal: Boolean
+        content: ExtractedContent
     ): String = buildString {
         appendLine("URL originale: $url")
         appendLine("Piattaforma: ${platformLabel(url)}")
@@ -363,7 +379,11 @@ class DownloadWorker(
         appendLine("Data del post: ${content.postedAt}")
         appendLine("Like: ${content.likes}")
         appendLine("Tipo: ${content.contentType.name.lowercase()}")
-        appendLine("Scaricato via servizio esterno: ${if (viaExternal) "si'" else "no"}")
+        // FIX v1.1.32: tracciamento del metodo di scaricamento nel metadata
+        appendLine("Metodo di scaricamento: ${content.method.ifBlank { "nativo" }}")
+        if (content.failedMethods.isNotEmpty()) {
+            appendLine("Metodi falliti prima di questo: ${content.failedMethods.joinToString(", ")}")
+        }
         appendLine("Didascalia:")
         appendLine(content.caption)
     }
@@ -459,6 +479,5 @@ class DownloadWorker(
     companion object {
         const val KEY_URL = "url"
         const val KEY_RECORD_ID = "record_id"
-        const val KEY_USE_EXTERNAL = "use_external"
     }
 }

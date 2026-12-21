@@ -35,6 +35,10 @@ class ContentRepository(private val context: Context) {
         postedAt: String, likes: Long, viaExternal: Boolean
     ) = dao.updateExtraction(id, status, error, paths, thumb, type, caption, author, postedAt, likes, viaExternal)
 
+    /** v1.1.32: registra con quale metodo e' riuscito il download (e quali sono falliti) */
+    suspend fun updateMethod(id: Long, method: String, failedMethods: List<String>) =
+        dao.updateMethod(id, method, failedMethods)
+
     suspend fun setSavedToGallery(id: Long, saved: Boolean) = dao.setSavedToGallery(id, saved)
     suspend fun setSavedToDownloads(id: Long, saved: Boolean) = dao.setSavedToDownloads(id, saved)
 

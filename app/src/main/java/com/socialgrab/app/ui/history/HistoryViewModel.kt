@@ -129,7 +129,7 @@ class HistoryViewModel : ViewModel() {
     fun reload(content: ContentEntity) {
         viewModelScope.launch {
             val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
-            DownloadScheduler.enqueue(SocialGrabApp.get(), id, content.originalUrl, useExternal = false)
+            DownloadScheduler.enqueue(SocialGrabApp.get(), id, content.originalUrl)
         }
     }
 }

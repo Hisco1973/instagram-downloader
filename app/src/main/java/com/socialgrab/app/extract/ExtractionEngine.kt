@@ -6,15 +6,20 @@ import com.socialgrab.app.data.Platform
 import com.socialgrab.app.net.InstagramSession
 
 /**
- * Motore di estrazione: METODO A (on-device, zero intermediari) con tutti
- * gli estrattori nativi; METODO B (cobalt) come fallback.
+ * Motore di estrazione.
  *
- * FIX v1.1.23 (richieste di Ale): senza login Instagram, i metodi anonimi
- * diretti sono morti (muro login) e al secondo download scatta la pausa
- * "riprova piu' tardi". Ora per i post/reel IG SENZA login si prova PRIMA
- * il servizio esterno (cobalt), che non passa da Instagram con l'IP di Ale;
- * solo se fallisce si proseguono i metodi diretti. Le storie restano solo
- * native (cobalt non le supporta).
+ * FIX v1.1.32 (richiesta di Ale): cobalt e' STATO RIMOSSO. Le istanze
+ * pubbliche ormai chiedono quasi tutte una chiave API, la lista delle
+ * istanze online e' irraggiungibile e ad Ale non ha mai funzionato una
+ * volta: era solo tempo perso ad ogni tentativo. Al suo posto, quando
+ * l'estrazione NATIVA di un link Instagram fallisce, l'app prova da sola
+ * i SITI DI DOWNLOAD (lista di Ale: storysaver.net, snapgram.io,
+ * saveclip.app) con la WebView headless: se uno di loro trova i media, i
+ * file finiscono nell'archivio come sempre. Ogni download registra QUALE
+ * metodo ha funzionato e quali sono falliti (nel dettaglio del post in
+ * Cronologia), cosi' Ale sa sempre cosa segnalare.
+ *
+ * Threads e TikTok restano solo nativi: la lista di Ale copre Instagram.
  */
 class ExtractionEngine(context: Context) {
 
@@ -22,34 +27,46 @@ class ExtractionEngine(context: Context) {
     private val instagram = InstagramExtractor(context, session)
     private val threads = ThreadsExtractor(context)
     private val tiktok = TikTokExtractor(context)
-    private val cobalt = CobaltClient(context.applicationContext)
+    private val sites = SiteFallback(context.applicationContext)
 
     suspend fun extractDirect(url: String): ExtractedContent {
         val platform = LinkParser.platformOf(url)
-        // FIX v1.1.31: anche le evidenze restano solo native (cobalt non capisce
-        // i link /s/ delle evidenze, come le storie)
-        if (platform == Platform.INSTAGRAM && !session.isLoggedIn() && !url.contains("/stories/") &&
-            LinkParser.highlightIdFrom(url) == null) {
-            AppLogger.log("COBALT", "Instagram senza login: provo PRIMA il servizio esterno")
-            val viaCobalt = runCatching { cobalt.extract(url) }
-            viaCobalt.getOrNull()?.let {
-                AppLogger.log("COBALT", "Servizio esterno OK: ${it.media.size} media")
-                return it
+        val failed = mutableListOf<String>()
+
+        // 1) METODO NATIVO (estrattori diretti dell'app, il piu' veloce)
+        try {
+            val content = when (platform) {
+                Platform.INSTAGRAM -> instagram.extract(url)
+                Platform.THREADS -> threads.extract(url)
+                Platform.TIKTOK -> tiktok.extract(url)
+                else -> throw ExtractionException("Link non supportato")
             }
-            AppLogger.log(
-                "COBALT",
-                "Servizio esterno non riuscito: ${viaCobalt.exceptionOrNull()?.message}, proseguo con i metodi diretti"
-            )
+            return content.copy(method = content.method.ifBlank { "nativo" })
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (platform != Platform.INSTAGRAM) throw e
+            failed.add("nativo: " + short(e))
+            AppLogger.log("ENGINE", "Estrazione nativa fallita (" + short(e) + "): provo i siti di download")
         }
-        return when (platform) {
-            Platform.INSTAGRAM -> instagram.extract(url)
-            Platform.THREADS -> threads.extract(url)
-            Platform.TIKTOK -> tiktok.extract(url)
-            else -> throw ExtractionException("Link non supportato")
+
+        // 2) SITI DI DOWNLOAD (solo Instagram, solo come ultima spiaggia)
+        val viaSite = try {
+            sites.extract(url)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed.add("siti: " + short(e))
+            null
         }
+        if (viaSite != null) {
+            return viaSite.copy(failedMethods = failed + viaSite.failedMethods)
+        }
+        throw ExtractionException("Nessun metodo ha funzionato. Falliti: " + failed.joinToString(" | "))
     }
 
-    suspend fun extractWithFallback(url: String): ExtractedContent {
-        return cobalt.extract(url)
+    private fun short(e: Exception): String {
+        val msg = (e.message ?: e.javaClass.simpleName).replace("\n", " ")
+        return if (msg.length > 200) msg.take(200) + "..." else msg
     }
 }

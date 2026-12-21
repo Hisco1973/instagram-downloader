@@ -31,6 +31,11 @@ interface ContentDao {
     @Query("UPDATE contents SET status = :status, errorMessage = :error, localPaths = :paths, thumbnailPath = :thumb, contentType = :type, caption = :caption, author = :author, postedAt = :postedAt, likes = :likes, viaExternal = :viaExternal WHERE id = :id")
     suspend fun updateExtraction(id: Long, status: ContentStatus, error: String?, paths: List<String>, thumb: String?, type: ContentType, caption: String, author: String, postedAt: String, likes: Long, viaExternal: Boolean)
 
+    // v1.1.32 (richiesta di Ale): metodo con cui il download e' riuscito
+    // ("nativo" o "sito: host") + lista dei metodi falliti prima di quello
+    @Query("UPDATE contents SET method = :method, failedMethods = :failed WHERE id = :id")
+    suspend fun updateMethod(id: Long, method: String, failed: List<String>)
+
     @Query("UPDATE contents SET savedToGallery = :saved WHERE id = :id")
     suspend fun setSavedToGallery(id: Long, saved: Boolean)
 

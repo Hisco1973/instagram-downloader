@@ -1,0 +1,134 @@
+package com.socialgrab.app.extract
+
+import android.content.Context
+import com.socialgrab.app.core.AppLogger
+import com.socialgrab.app.data.ContentType
+
+/**
+ * FIX v1.1.32 (richiesta di Ale): fallback SITI DI DOWNLOAD. Quando
+ * l'estrazione nativa di un link Instagram fallisce, l'app apre da sola i
+ * siti che scaricano da Instagram (lista scelta da Ale), incolla il link
+ * (o il nome utente) nel loro form con la WebView headless, preme il
+ * bottone e raccoglie i link dei media che il sito produce. I file
+ * finiscono nell'archivio come per qualunque altro download.
+ *
+ * I siti si usano SOLO come ultima spiaggia: prima c'e' sempre il metodo
+ * nativo, che resta il piu' veloce e completo.
+ *
+ * Lista di Ale (dicembre 2026), per tipo di contenuto:
+ * - STORIE: storysaver.net (x2 pagine), snapgram.io story, saveclip.app
+ * - REEL: snapgram.io reels, saveclip.app
+ * - EVIDENZE: storysaver.net, snapgram.io highlights, saveclip.app
+ * - POST (foto/video): snapgram.io photo, snapgram.io video,
+ *   storysaver.net videos, saveclip.app
+ *
+ * storysaver.net lavora per NOME UTENTE (non per link): se dal link non
+ * si ricava l'username, quel sito viene saltato con un log chiaro.
+ */
+class SiteFallback(context: Context) {
+
+    private val webView = WebViewExtractor(context.applicationContext)
+
+    private fun log(msg: String) = AppLogger.log("SITI", msg)
+
+    /** Un tentativo = un sito + il valore da incollare nel suo form. */
+    private data class SiteAttempt(
+        val url: String,
+        val value: String,
+        val section: String?,
+        val needsUsername: Boolean = false
+    )
+
+    suspend fun extract(url: String): ExtractedContent {
+        val type = LinkParser.infoFor(url)?.contentType ?: ContentType.UNKNOWN
+        val username = storyUsername(url)
+        val failed = mutableListOf<String>()
+        val attempts = planFor(type, url, username)
+        log("Fallback siti: ${attempts.size} candidati per tipo=$type")
+        for (attempt in attempts) {
+            if (attempt.needsUsername && username == null) {
+                log("${host(attempt.url)}: saltato, dal link non si ricava il nome utente")
+                failed.add("${host(attempt.url)}: saltato (niente nome utente)")
+                continue
+            }
+            log("Provo ${host(attempt.url)}" +
+                (attempt.section?.let { " (sezione '$it')" } ?: "") +
+                " con '${attempt.value.take(80)}'")
+            val mediaUrls = try {
+                webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, 40)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("${host(attempt.url)} non riuscito: ${e.message}")
+                failed.add("${host(attempt.url)}: ${(e.message ?: "errore").take(120)}")
+                continue
+            }
+            if (mediaUrls.isEmpty()) {
+                log("${host(attempt.url)}: nessun media trovato")
+                failed.add("${host(attempt.url)}: nessun media")
+                continue
+            }
+            val media = mediaUrls
+                .map { MediaItem(it, if (it.lowercase().contains(".mp4")) MediaKind.VIDEO else MediaKind.PHOTO) }
+                .distinctBy { it.url }
+            val hasVideo = media.any { it.kind == MediaKind.VIDEO }
+            val contentType = when {
+                hasVideo && media.size > 1 -> ContentType.CAROUSEL
+                hasVideo -> ContentType.VIDEO
+                media.size > 1 -> ContentType.ALBUM
+                else -> ContentType.PHOTO
+            }
+            log("${host(attempt.url)}: TROVATI ${media.size} media")
+            return ExtractedContent(
+                media, "", username.orEmpty(), "", 0, contentType,
+                method = "sito: ${host(attempt.url)}",
+                failedMethods = failed
+            )
+        }
+        throw ExtractionException("tutti i siti di download hanno fallito: " + failed.joinToString(" | "))
+    }
+
+    /** I piani per tipo, nell'ordine esatto scelto da Ale. */
+    private fun planFor(type: ContentType, url: String, username: String?): List<SiteAttempt> {
+        val saveclip = "https://saveclip.app/en8"
+        return when (type) {
+            ContentType.STORY -> listOf(
+                SiteAttempt("https://www.storysaver.net/en", username.orEmpty(), null, needsUsername = true),
+                SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
+                SiteAttempt("https://www.snapgram.io/instagram-story-downloader/", url, null),
+                SiteAttempt(saveclip, url, "stories")
+            )
+            ContentType.HIGHLIGHT -> listOf(
+                SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
+                SiteAttempt("https://www.snapgram.io/instagram-highlights-downloader/", url, null),
+                SiteAttempt(saveclip, url, "highlights")
+            )
+            ContentType.VIDEO -> listOf(
+                SiteAttempt("https://www.snapgram.io/instagram-reels-downloader/", url, null),
+                SiteAttempt(saveclip, url, "reels")
+            )
+            else -> listOf(
+                SiteAttempt("https://www.snapgram.io/instagram-photo-downloader/", url, null),
+                SiteAttempt("https://www.snapgram.io/instagram-video-downloader/", url, null),
+                SiteAttempt("https://www.storysaver.net/en/download-instagram-videos", url, null),
+                SiteAttempt(saveclip, url, "photo")
+            )
+        }
+    }
+
+    /** Nome utente dalle storie /stories/<utente>/... (per storysaver.net). */
+    private fun storyUsername(url: String): String? {
+        Regex("""/stories/([A-Za-z0-9._]+)""").find(url)?.let {
+            val u = it.groupValues[1]
+            if (u.equals("highlights", ignoreCase = true)) return null
+            return u
+        }
+        return null
+    }
+
+    private fun host(u: String): String = try {
+        java.net.URI(u).host ?: u
+    } catch (e: Exception) {
+        u.substringBefore('/')
+    }
+}

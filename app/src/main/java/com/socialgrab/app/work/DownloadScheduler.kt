@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 object DownloadScheduler {
 
-    fun enqueue(context: Context, recordId: Long, url: String, useExternal: Boolean) {
+    fun enqueue(context: Context, recordId: Long, url: String) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -22,7 +22,6 @@ object DownloadScheduler {
                 Data.Builder()
                     .putString(DownloadWorker.KEY_URL, url)
                     .putLong(DownloadWorker.KEY_RECORD_ID, recordId)
-                    .putBoolean(DownloadWorker.KEY_USE_EXTERNAL, useExternal)
                     .build()
             )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)

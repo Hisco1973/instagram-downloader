@@ -23,7 +23,6 @@ sealed class HomeEvent {
     data class Message(val text: String) : HomeEvent()
     data object RequestWritePermission : HomeEvent()
     data class ConfirmDuplicate(val action: PendingSave, val fileName: String) : HomeEvent()
-    data object ConfirmExternal : HomeEvent()
     data class ConfirmDelete(val content: ContentEntity) : HomeEvent()
     /** v1.1.18: chiedi se salvare anche nella cartella della categoria */
     data class AskCategoryFolder(val content: ContentEntity) : HomeEvent()
@@ -42,7 +41,6 @@ class HomeViewModel : ViewModel() {
     val events: SharedFlow<HomeEvent> = _events
 
     private val pendingSave = MutableStateFlow<Pair<ContentEntity, PendingSave>?>(null)
-    private val pendingExternal = MutableStateFlow<ContentEntity?>(null)
     private val pendingDelete = MutableStateFlow<ContentEntity?>(null)
     /** v1.1.18: true = salva in Galleria/SocialGrab/{categoria} sul telefono */
     private var pendingUseCategoryFolder = false
@@ -94,18 +92,9 @@ class HomeViewModel : ViewModel() {
                 return@launch
             }
             val id = repo.createQueued(url, info.platform, info.contentType)
-            DownloadScheduler.enqueue(app, id, url, useExternal = false)
+            DownloadScheduler.enqueue(app, id, url)
             link.value = ""
             _events.emit(HomeEvent.Message("Download avviato"))
-        }
-    }
-
-    fun retryWithExternal(content: ContentEntity) {
-        pendingExternal.value = null
-        viewModelScope.launch {
-            val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
-            DownloadScheduler.enqueue(app, id, content.originalUrl, useExternal = true)
-            _events.emit(HomeEvent.Message("Riprova con servizio esterno avviata"))
         }
     }
 
@@ -139,14 +128,9 @@ class HomeViewModel : ViewModel() {
                 content.contentType, content.caption, content.author,
                 content.postedAt, content.likes, false
             )
-            DownloadScheduler.enqueue(app, content.id, content.originalUrl, useExternal = false)
+            DownloadScheduler.enqueue(app, content.id, content.originalUrl)
             _events.emit(HomeEvent.Message("Riprova avviata nello stesso riquadro"))
         }
-    }
-
-    fun askExternal(content: ContentEntity) {
-        viewModelScope.launch { _events.emit(HomeEvent.ConfirmExternal) }
-        pendingExternal.value = content
     }
 
     fun save(content: ContentEntity, target: PendingSave) {
@@ -300,10 +284,6 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    fun cancelExternalConfirm() { pendingExternal.value = null }
-
-    fun pendingExternalContent(): ContentEntity? = pendingExternal.value
-
     private fun metadataText(content: ContentEntity): String = buildString {
         appendLine("URL originale: ${content.originalUrl}")
         appendLine("Piattaforma: ${content.platform.name.lowercase()}")
@@ -311,7 +291,12 @@ class HomeViewModel : ViewModel() {
         appendLine("Data del post: ${content.postedAt}")
         appendLine("Like: ${content.likes}")
         appendLine("Tipo: ${content.contentType.name.lowercase()}")
-        appendLine("Scaricato via servizio esterno: ${if (content.viaExternal) "si'" else "no"}")
+        // FIX v1.1.32: riga del metodo di scaricamento (nativo o sito di
+        // download) e dei metodi falliti, al posto del vecchio "servizio esterno"
+        appendLine("Metodo di scaricamento: ${content.method.ifBlank { "nativo" }}")
+        if (content.failedMethods.isNotEmpty()) {
+            appendLine("Metodi falliti prima di questo: ${content.failedMethods.joinToString(", ")}")
+        }
         appendLine("Didascalia:")
         appendLine(content.caption)
     }

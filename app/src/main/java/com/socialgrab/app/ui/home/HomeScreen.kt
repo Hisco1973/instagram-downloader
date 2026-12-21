@@ -89,7 +89,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
-    var showExternalDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showDeleteDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showDuplicateDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -149,7 +148,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 HomeEvent.RequestWritePermission ->
                     permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 is HomeEvent.ConfirmDuplicate -> showDuplicateDialog = true
-                HomeEvent.ConfirmExternal -> showExternalDialog = viewModel.pendingExternalContent()
                 is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
                 is HomeEvent.AskCategoryFolder -> showCategoryFolderDialog = event.content
             }
@@ -307,7 +305,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onDownload = { viewModel.save(content, PendingSave.GALLERY) },
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
-                        onRetryExternal = { viewModel.askExternal(content) },
                         onRetry = { viewModel.retryDownload(content) },
                         onOpenFile = { paths, index ->
                             viewerPaths = paths
@@ -321,31 +318,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
-    }
-
-    showExternalDialog?.let { content ->
-        AlertDialog(
-            onDismissRequest = { showExternalDialog = null; viewModel.cancelExternalConfirm() },
-            title = { Text("Download diretto non riuscito") },
-            text = {
-                Text(
-                    "Vuoi riprovare usando un servizio esterno (es. cobalt.tools)? " +
-                        "Il link verrà inviato a un server di terze parti."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showExternalDialog = null
-                    viewModel.retryWithExternal(content)
-                }) { Text("Sì, usa servizio esterno") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showExternalDialog = null
-                    viewModel.cancelExternalConfirm()
-                }) { Text("Annulla") }
-            }
-        )
     }
 
     showDeleteDialog?.let { content ->
@@ -509,7 +481,6 @@ private fun RecentCard(
     onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onRetryExternal: () -> Unit,
     onRetry: () -> Unit,
     onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit
@@ -626,7 +597,6 @@ private fun RecentCard(
                 onDownload = onDownload,
                 onOpen = onOpen,
                 onDelete = onDelete,
-                onRetryExternal = if (content.status == ContentStatus.ERROR && !content.viaExternal) onRetryExternal else null,
                 onRetry = onRetry
             )
         }

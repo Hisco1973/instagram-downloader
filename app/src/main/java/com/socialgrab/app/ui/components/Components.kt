@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -236,7 +235,6 @@ fun ContentCardActions(
     onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onRetryExternal: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null
 ) {
     val isError = content.status == ContentStatus.ERROR
@@ -257,16 +255,6 @@ fun ContentCardActions(
                 ) {
                     Icon(Icons.Filled.Refresh, null, Modifier.size(15.dp))
                     Text(" Riprova", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            if (onRetryExternal != null) {
-                TextButton(
-                    onClick = onRetryExternal,
-                    modifier = Modifier.height(34.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                ) {
-                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(15.dp))
-                    Text(" Servizio esterno", style = MaterialTheme.typography.labelMedium)
                 }
             }
         } else {

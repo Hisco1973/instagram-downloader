@@ -249,7 +249,7 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                             val app = com.socialgrab.app.SocialGrabApp.get()
                             val id = app.repository.createQueued(clean, info.platform, info.contentType)
                             com.socialgrab.app.work.DownloadScheduler.enqueue(
-                                app, id, clean, useExternal = false
+                                app, id, clean
                             )
                         }
                         android.widget.Toast.makeText(

@@ -28,6 +28,14 @@ data class ContentEntity(
     val viaExternal: Boolean = false,
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    /** v1.1.18: categorie/tag assegnate da Ale (es. "Sfondi 4K", "Meme") */
-    val categories: List<String> = emptyList()
+    /** v1.1.18: categorie/tag assegnati da Ale (es. "Sfondi 4K", "Meme") */
+    val categories: List<String> = emptyList(),
+    /**
+     * v1.1.32 (richiesta di Ale: "voglio sapere con quale metodo hai
+     * scaricato qualcosa"): metodo che HA funzionato. "nativo" = estrazione
+     * diretta dell'app; "sito: <host>" = sito di download di fallback.
+     */
+    val method: String = "",
+    /** v1.1.32: metodi provati e falliti prima di quello buono */
+    val failedMethods: List<String> = emptyList()
 )

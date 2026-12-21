@@ -622,6 +622,13 @@ private fun DetailDialog(
                 }
                 if (content.postedAt.isNotBlank()) LabeledText("Data del post", content.postedAt)
                 if (content.likes > 0) LabeledText("Like", content.likes.toString())
+                // FIX v1.1.32 (richiesta di Ale): con quale metodo e' stato
+                // scaricato il post (nativo o sito di download) e cosa ha
+                // fallito prima di riuscirci
+                if (content.method.isNotBlank()) LabeledText("Scaricato con", methodLabel(content.method))
+                if (content.failedMethods.isNotEmpty()) {
+                    LabeledText("Metodi falliti", content.failedMethods.joinToString("\n"))
+                }
                 if (content.savedToGallery) LabeledText("In galleria", "sì")
                 content.errorMessage?.let { LabeledText("Errore", it) }
                 Spacer(Modifier.height(8.dp))
@@ -947,6 +954,13 @@ private fun MediaGridItem(
 }
 
 @Composable
+/** FIX v1.1.32: etichetta leggibile per il metodo di scaricamento. */
+private fun methodLabel(method: String): String = when {
+    method == "nativo" -> "Estrazione nativa dell'app"
+    method.startsWith("sito: ") -> "Sito di download: " + method.removePrefix("sito: ")
+    else -> method
+}
+
 private fun LabeledText(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -54,7 +54,10 @@ class WebViewExtractor(private val context: Context) {
         val finalUrl: String = "",
         val pageUrls: List<String> = emptyList(),
         val apiMedia: List<MediaItem> = emptyList(),
-        val apiRaw: List<String> = emptyList()
+        val apiRaw: List<String> = emptyList(),
+        /** FIX v1.1.32: meta og:image/og:video della pagina (ultimi resort) */
+        val ogImage: String = "",
+        val ogVideo: String = ""
     )
 
     /**
@@ -119,7 +122,8 @@ class WebViewExtractor(private val context: Context) {
         requireMedia: Boolean,
         wantCode: String?,
         storyFilter: StoryFilter?,
-        finishCount: AtomicInteger
+        finishCount: AtomicInteger,
+        lastHtmlLen: AtomicInteger
     ) {
         if (done.get()) return
         view.evaluateJavascript(
@@ -171,16 +175,28 @@ class WebViewExtractor(private val context: Context) {
             // resta viva finche' non arriva la risposta della storia GIUSTA.
             val mediaFound = if (storyFilter != null) apiMedia.isNotEmpty()
             else captured.isNotEmpty() || apiMedia.isNotEmpty()
-            // FIX v1.1.13: con requireMedia aspetta la TERZA lettura prima di
-            // chiudere a vuoto: l'hook ha piu' tempo per catturare le API
+            // FIX v1.1.32 (dal log di Ale del 21/12/2026, post Threads
+            // DhKvifxGQUj): con requireMedia la cattura si chiudeva alla
+            // TERZA lettura anche con ZERO media, mentre l'HTML stava ANCORA
+            // crescendo (356k -> 381k caratteri tra una lettura e l'altra):
+            // la pagina non aveva finito di idratare il post e l'app si
+            // arrendeva prima che i media spuntassero. Ora con requireMedia e
+            // nessun media si chiude solo se l'HTML e' STABILE (entro il 2%
+            // tra due letture consecutive): se la pagina sta ancora caricando
+            // si continua ad aspettare, fino al timeout della cattura.
+            val prevLen = lastHtmlLen.get()
+            lastHtmlLen.set(html.length)
+            val stable = prevLen <= 0 || kotlin.math.abs(html.length - prevLen) * 100 / prevLen < 2
             val htmlEnough = html.length > 20000 &&
-                (!requireMedia || finishCount.incrementAndGet() >= 3)
+                (!requireMedia || (finishCount.incrementAndGet() >= 3 && stable))
             if (mediaFound || htmlEnough) {
                 if (done.compareAndSet(false, true)) {
                     resultRef.set(
                         CaptureResult(
                             captured.toList(), html, title, finishedUrl,
-                            pageUrls.toList(), apiMedia.toList(), apiRaw.toList()
+                            pageUrls.toList(), apiMedia.toList(), apiRaw.toList(),
+                            payload?.optString("ogimage").orEmpty(),
+                            payload?.optString("ogvideo").orEmpty()
                         )
                     )
                     latch.countDown()
@@ -206,6 +222,7 @@ class WebViewExtractor(private val context: Context) {
         val resultRef = AtomicReference<CaptureResult?>()
         val done = AtomicBoolean(false)
         val finishCount = AtomicInteger(0)
+        val lastHtmlLen = AtomicInteger(0)
         val consentTries = AtomicInteger(0)
         val hookInjected = AtomicBoolean(false)
         val progressHook = AtomicBoolean(false)
@@ -356,7 +373,8 @@ class WebViewExtractor(private val context: Context) {
                             mainHandler.postDelayed({
                                 evaluateAndCapture(
                                     view, finishedUrl, latch, resultRef, done, pageUrls,
-                                    captured, apiMedia, apiRaw, requireMedia, wantCode, storyFilter, finishCount
+                                    captured, apiMedia, apiRaw, requireMedia, wantCode, storyFilter, finishCount,
+                                    lastHtmlLen
                                 )
                             }, delay)
                         }
@@ -1726,6 +1744,24 @@ class WebViewExtractor(private val context: Context) {
                     if (domMedia.size > 1) ContentType.ALBUM else ContentType.PHOTO
                 )
             }
+            // FIX v1.1.32: ultima spiaggia prima di arrendersi, i meta og: della
+            // pagina (og:image / og:video). Threads li mette nell'HTML anche
+            // quando la SPA non idrata il post: meglio un media che niente.
+            val ogMedia = mutableListOf<MediaItem>()
+            if (result.ogVideo.isNotBlank()) {
+                ogMedia.add(MediaItem(JsonUtil.unescape(result.ogVideo), MediaKind.VIDEO))
+            }
+            if (result.ogImage.isNotBlank()) {
+                ogMedia.add(MediaItem(JsonUtil.unescape(result.ogImage), MediaKind.PHOTO))
+            }
+            if (ogMedia.isNotEmpty()) {
+                AppLogger.log("THREADS", "WebView: niente nel JSON/DOM, uso i meta og: (" + ogMedia.size + " media)")
+                return@withContext ExtractedContent(
+                    ogMedia.distinctBy { it.url },
+                    "", "", "", 0,
+                    if (ogMedia.first().kind == MediaKind.VIDEO) ContentType.VIDEO else ContentType.PHOTO
+                )
+            }
             throw ExtractionException("Nessun media trovato nella pagina Threads [${diag(result)}]")
         }
         // Un post Threads ha al piu' un video; i post foto hanno N immagini reali
@@ -1778,4 +1814,200 @@ class WebViewExtractor(private val context: Context) {
             listOf(distinct.first()), caption, author, "", 0, ContentType.VIDEO
         )
     }
+    /**
+     * FIX v1.1.32 (richiesta di Ale): fallback sui SITI DI DOWNLOAD. Carica
+     * un sito tipo storysaver/snapgram/saveclip nella WebView headless, gli
+     * incolla il link (o il nome utente) nel form via JavaScript, preme il
+     * bottone e raccoglie i link dei media che il sito produce: sia dalle
+     * richieste di rete intercettate sia dal DOM dei risultati. Ritorna la
+     * lista dei link media trovati (vuota se il sito non ha prodotto nulla).
+     */
+    suspend fun extractViaDownloaderSite(
+        siteUrl: String,
+        value: String,
+        sectionHint: String?,
+        timeoutSeconds: Long = 40
+    ): List<String> = withContext(Dispatchers.IO) {
+        AppLogger.log("SITI", "Apertura " + siteUrl)
+        val captured = Collections.synchronizedSet(LinkedHashSet<String>())
+        val latch = CountDownLatch(1)
+        val done = AtomicBoolean(false)
+        val sectionDone = AtomicBoolean(false)
+        val submitted = AtomicBoolean(false)
+        val webViewRef = AtomicReference<WebView?>()
+        val mainHandler = Handler(Looper.getMainLooper())
+        val section = sectionHint?.lowercase()
+
+        fun pollDom(view: WebView) {
+            view.evaluateJavascript(POLL_DOM_JS) { raw ->
+                if (done.get()) return@evaluateJavascript
+                if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
+                for (i in 0 until arr.length()) {
+                    val u = arr.optString(i)
+                    if (isDownloaderResultUrl(u)) {
+                        AppLogger.log("SITI", "Media nel DOM del sito: " + u.take(140))
+                        captured.add(u)
+                    }
+                }
+                if (captured.isNotEmpty() && done.compareAndSet(false, true)) {
+                    latch.countDown()
+                }
+            }
+        }
+
+        mainHandler.post {
+            try {
+                val webView = WebView(context.applicationContext)
+                webViewRef.set(webView)
+                webView.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    loadsImagesAutomatically = false
+                    mediaPlaybackRequiresUserGesture = false
+                    userAgentString = StealthHttpClient.UA_CHROME_MOBILE
+                }
+                runCatching {
+                    val cookies = android.webkit.CookieManager.getInstance()
+                    cookies.setAcceptCookie(true)
+                    cookies.setAcceptThirdPartyCookies(webView, true)
+                }
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): Boolean {
+                        // i deep link non web restano bloccati, la pagina resta
+                        return !request.url.toString().startsWith("http")
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): WebResourceResponse? {
+                        val u = request.url.toString()
+                        if ((isMediaUrl(u) || u.contains("snapcdn")) && isDownloaderResultUrl(u)) {
+                            AppLogger.log("SITI", "Media intercettato dalla rete: " + u.take(140))
+                            captured.add(u)
+                            if (done.compareAndSet(false, true)) latch.countDown()
+                        }
+                        return null
+                    }
+
+                    override fun onPageFinished(view: WebView, finishedUrl: String) {
+                        AppLogger.log("SITI", "Pagina caricata: " + finishedUrl)
+                        if (done.get()) return
+                        // 1) se serve una sezione (es. saveclip) si clicca prima quella
+                        if (section != null && !sectionDone.getAndSet(true)) {
+                            view.evaluateJavascript(sectionClickJs(section)) { r ->
+                                AppLogger.log("SITI", "Click sezione: " + r)
+                            }
+                            // la sezione puo' cambiare pagina (nuovo onPageFinished) o
+                            // restare nella stessa: comunque il form si riempie dopo 2.5s
+                            mainHandler.postDelayed({
+                                if (!done.get() && !submitted.getAndSet(true)) {
+                                    view.evaluateJavascript(fillFormJs(value)) { r ->
+                                        AppLogger.log("SITI", "Form del sito: " + r)
+                                    }
+                                }
+                            }, 2500)
+                            return
+                        }
+                        // 2) incolla il valore nel form e premi il bottone (una volta sola)
+                        if (!submitted.getAndSet(true)) {
+                            mainHandler.postDelayed({
+                                if (!done.get()) {
+                                    view.evaluateJavascript(fillFormJs(value)) { r ->
+                                        AppLogger.log("SITI", "Form del sito: " + r)
+                                    }
+                                }
+                            }, 1200)
+                        }
+                        // 3) dopo l'invio si rilegge il DOM finche' non spuntano i risultati
+                        for (delay in longArrayOf(4000, 7000, 10000, 13000, 16000, 20000, 24000, 28000)) {
+                            mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, delay)
+                        }
+                    }
+                }
+                webView.loadUrl(siteUrl)
+            } catch (e: Exception) {
+                AppLogger.log("SITI", "Errore creazione WebView: " + e.message)
+                latch.countDown()
+            }
+        }
+
+        latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        done.set(true)
+        mainHandler.post {
+            runCatching {
+                webViewRef.get()?.stopLoading()
+                webViewRef.get()?.destroy()
+            }
+        }
+        return@withContext captured.toList().filter { isDownloaderResultUrl(it) }
+    }
+
+    /** True se l'URL sembra proprio un media scaricabile (CDN noti o estensione media). */
+    private fun isDownloaderResultUrl(u: String): Boolean {
+        val lower = u.lowercase()
+        if (!lower.startsWith("http")) return false
+        if (lower.contains("s150x150") || lower.contains("s320x320") || lower.contains("profile_pic") ||
+            lower.contains("/rsrc.php") || lower.contains("static.cdninstagram") || lower.contains("/t39.")
+        ) return false
+        val bad = listOf(
+            "google", "doubleclick", "googlesyndication", "gstatic", "googletagmanager",
+            "analytics", "adservice", "facebook.com/tr", "connect.facebook", "fonts.",
+            "recaptcha", "hcaptcha", "cloudflare", "schema.org", "w3.org", "apple.com", "microsoft"
+        )
+        if (bad.any { lower.contains(it) }) return false
+        val goodHosts = listOf(
+            "cdninstagram", "scontent", "fbcdn", "snapcdn", "byteoversea", "tiktokcdn"
+        )
+        if (goodHosts.any { lower.contains(it) }) return true
+        val noQuery = lower.substringBefore('?')
+        return listOf(".mp4", ".jpg", ".jpeg", ".png", ".webp").any { noQuery.endsWith(it) }
+    }
+
+    /** Stringa JS quotata in sicurezza (per incollare link/nomi nei form dei siti). */
+    private fun jsString(s: String): String {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "") + "\""
+    }
+
+    /** JS: clicca la sezione giusta del sito (es. "stories" su saveclip). */
+    private fun sectionClickJs(section: String): String {
+        return "(function(){try{var els=Array.prototype.slice.call(document.querySelectorAll('a,button,[role=tab]'));" +
+            "for(var i=0;i<els.length;i++){var t=((els[i].textContent||'')+' '+(els[i].getAttribute('href')||'')).toLowerCase();" +
+            "if(t.indexOf(" + jsString(section) + ")>=0&&t.length<80){var r=els[i].getBoundingClientRect();" +
+            "if(r.width>0&&r.height>0){els[i].click();return 'CLICKED:'+t.trim();}}}}catch(e){}return 'NO_SECTION';})()"
+    }
+
+    /** JS: incolla il valore nel primo input di testo visibile e preme il bottone di download. */
+    private fun fillFormJs(value: String): String {
+        return "(function(){try{" +
+            "var ins=Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(i){" +
+            "var t=(i.type||'text').toLowerCase();return t=='text'||t=='url'||t=='search'||t=='tel'||t=='';})" +
+            ".filter(function(i){var r=i.getBoundingClientRect();return r.width>0&&r.height>0;});" +
+            "if(ins.length==0)return 'NO_INPUT';" +
+            "var inp=ins[0];var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(inp),'value');" +
+            "if(d&&d.set){d.set.call(inp," + jsString(value) + ")}else{inp.value=" + jsString(value) + "}" +
+            "inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));" +
+            "var bs=Array.prototype.slice.call(document.querySelectorAll('button,input[type=submit],a[role=button]'));" +
+            "var btn=null;" +
+            "for(var i=0;i<bs.length;i++){var t=((bs[i].textContent||'')+' '+(bs[i].value||'')+' '+(bs[i].getAttribute('aria-label')||'')).toLowerCase();" +
+            "if(/download|scarica|search|cerca|start|convert|submit|get/.test(t)){var r=bs[i].getBoundingClientRect();" +
+            "if(r.width>0&&r.height>0){btn=bs[i];break;}}}" +
+            "if(!btn&&inp.form){btn=inp.form.querySelector('button[type=submit],input[type=submit],button');}" +
+            "if(!btn)return 'NO_BUTTON';" +
+            "btn.click();return 'SUBMITTED';}catch(e){return 'ERR:'+e.message;}})()"
+    }
+
+    /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
+    private val POLL_DOM_JS = "(function(){var out=[];var seen={}" +
+        "function add(u){if(u&&u.indexOf('http')==0&&!seen[u]){seen[u]=1;out.push(u);}}" +
+        "var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){add(as[i].href);}" +
+        "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){add(vs[i].currentSrc||vs[i].src);" +
+        "var s=vs[i].querySelector('source');if(s){add(s.src);}}" +
+        "var im=document.querySelectorAll('img');for(var i=0;i<im.length;i++){add(im[i].src);}" +
+        "return JSON.stringify(out);})()"
+
 }

@@ -22,7 +22,16 @@ data class ExtractedContent(
      * FIX v1.1.14: prima in cronologia un video TikTok mostrava una scatola
      * vuota (Coil non decodifica i .mp4), ora mostra la cover.
      */
-    val thumbnailUrl: String? = null
+    val thumbnailUrl: String? = null,
+    /**
+     * FIX v1.1.32 (richiesta di Ale: "voglio sapere con quale metodo hai
+     * scaricato qualcosa"): metodo che HA funzionato per questo download.
+     * "nativo" = estrazione diretta dell'app; "sito: <host>" = uno dei siti
+     * di download (storysaver/snapgram/saveclip) usati come ultima spiaggia.
+     */
+    val method: String = "",
+    /** Metodi provati e FALLITI prima di quello buono (visibili nel dettaglio del post). */
+    val failedMethods: List<String> = emptyList()
 )
 
 open class ExtractionException(message: String) : Exception(message)
@@ -43,7 +52,8 @@ object JsonUtil {
                     't' -> { sb.append('\t'); i += 2 }
                     'r' -> { sb.append('\r'); i += 2 }
                     'b' -> { sb.append('\b'); i += 2 }
-                    'f' -> { sb.append('\u000C'); i += 2 }                    '/' -> { sb.append('/'); i += 2 }
+                    'f' -> { sb.append('\u000C'); i += 2 }
+                    '/' -> { sb.append('/'); i += 2 }
                     '\\' -> { sb.append('\\'); i += 2 }
                     '"' -> { sb.append('"'); i += 2 }
                     '\'' -> { sb.append('\''); i += 2 }
@@ -64,8 +74,7 @@ object JsonUtil {
                     else -> { sb.append(next); i += 2 }
                 }
             } else {
-                sb.append(c)
-                i++
+                sb.append(c); i++
             }
         }
         return sb.toString()
