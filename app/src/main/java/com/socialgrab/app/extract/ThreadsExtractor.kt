@@ -103,6 +103,36 @@ class ThreadsExtractor(private val context: android.content.Context) {
         log("Post diretto: ${html.length} byte, ${distinct.size} media trovati")
 
         if (distinct.isEmpty()) {
+            // FIX v1.1.33 (post wackee_san_ai DhKvifxGQUj: la pagina non idrata
+            // i media senza login): prima della WebView, ultima spiaggia sui
+            // meta og: dell'HTML servito DIRETTAMENTE (sono quelli delle
+            // anteprime dei link). Si accettano solo i CDN dei media veri
+            // (scontent/fbcdn): il logo generico di Threads si scarta.
+            val ogMedia = mutableListOf<MediaItem>()
+            Regex("""property=["']og:video(?::url|:secure_url)?["'][^>]*content=["']([^"']+)["']""")
+                .findAll(html).forEach {
+                    val u = JsonUtil.unescape(it.groupValues[1])
+                    if (u.contains("scontent") || u.contains("fbcdn")) ogMedia.add(MediaItem(u, MediaKind.VIDEO))
+                }
+            Regex("""content=["']([^"']+)["'][^>]*property=["']og:image["']""")
+                .findAll(html).forEach {
+                    val u = JsonUtil.unescape(it.groupValues[1])
+                    if (u.contains("scontent") || u.contains("fbcdn")) ogMedia.add(MediaItem(u, MediaKind.PHOTO))
+                }
+            Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""")
+                .findAll(html).forEach {
+                    val u = JsonUtil.unescape(it.groupValues[1])
+                    if (u.contains("scontent") || u.contains("fbcdn")) ogMedia.add(MediaItem(u, MediaKind.PHOTO))
+                }
+            val ogDistinct = ogMedia.distinctBy { it.url }
+            if (ogDistinct.isNotEmpty()) {
+                log("Nessun media nel JSON: uso i meta og: dell'HTML diretto (${ogDistinct.size} media)")
+                val ogVideo = ogDistinct.any { it.kind == MediaKind.VIDEO }
+                return ExtractedContent(
+                    ogDistinct, caption, author, "", likes,
+                    if (ogVideo) ContentType.VIDEO else ContentType.PHOTO
+                )
+            }
             // Fallback con WebView headless: browser reale, aggira i blocchi
             return try {
                 webViewExtractor.extractThreads(canonical)

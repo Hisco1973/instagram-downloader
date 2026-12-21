@@ -209,7 +209,7 @@ fun SettingsScreen(
             SettingsCard("Siti di download (fallback)") {
                 Text(
                     "Se l'estrazione nativa non trova i media, l'app prova in automatico i siti di download " +
-                        "(storysaver.net, snapgram.io, saveclip.app) come ultima spiaggia. " +
+                        "(storysaver.net, snapgram.io, saveclip.app e i downloader Threads) come ultima spiaggia. " +
                         "Nessuna configurazione: il metodo usato (e quelli falliti) si vede nel dettaglio di ogni post in Cronologia.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

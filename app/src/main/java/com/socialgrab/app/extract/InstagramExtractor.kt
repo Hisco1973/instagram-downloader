@@ -782,25 +782,13 @@ class InstagramExtractor(
             // I post pubblici con media incorporato espongono i dati nel JSON della pagina
             parsePolarisInHtml(html)?.let { return it }
 
-            val items = mutableListOf<MediaItem>()
-            Regex(""""video_url":"([^"]+)"""").findAll(html).forEach {
-                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.VIDEO))
-            }
-            Regex(""""display_url":"([^"]+)"""").findAll(html).forEach {
-                items.add(MediaItem(JsonUtil.unescape(it.groupValues[1]), MediaKind.PHOTO))
-            }
-            Regex("""class="EmbeddedMediaImage"[^>]*src="([^"]+)"""").findAll(html).forEach {
-                items.add(MediaItem(it.groupValues[1].replace("&amp;", "&"), MediaKind.PHOTO))
-            }
-            if (items.isEmpty()) return null
-            val distinct = items.distinctBy { it.url }
-            val type = if (distinct.size > 1) ContentType.CAROUSEL
-            else if (distinct.first().kind == MediaKind.VIDEO) ContentType.VIDEO
-            else ContentType.PHOTO
-            val caption = Regex(""""caption":\{"text":"((?:[^"\\]|\\.)*)"""")
-                .find(html)?.groupValues?.get(1)?.let { JsonUtil.unescape(it) }.orEmpty()
-            val author = Regex(""""username":"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
-            return ExtractedContent(distinct, caption, author, "", 0, type)
+            // FIX v1.1.33 (dal log di Ale del 21/12: l'embed "largo" prendeva
+            // foto di ALTRI post e come autore il primo username nell'HTML,
+            // che con il login attivo e' quello di Ale): senza il JSON del
+            // post si restituisce null. Cosi' il flusso va in errore onesto e
+            // subentrano i siti di download. Niente piu' regex larghe.
+            com.socialgrab.app.core.AppLogger.log("IG", "embed: nessun JSON del post, niente media larghi (v1.1.33)")
+            return null
         }
     }
 

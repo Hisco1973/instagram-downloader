@@ -1249,17 +1249,28 @@ class WebViewExtractor(private val context: Context) {
                 "WebView: nessun match rigoroso per $shortcode (apiRaw=${mainResult.apiRaw.size}, " +
                     "apiMedia=${mainResult.apiMedia.size}): provo la pagina embed"
             )
-            // 2. Pagina embed: anonima, contiene SOLO i media del post
+            // 2. Pagina embed: FIX v1.1.33 (dal log di Ale delle 12:28: il
+            // post DgvZJM1Fv7M scaricava 3 foto di ALTRI post col nome del
+            // SUO account, perche' l'embed "largo" accettava qualsiasi
+            // immagine della pagina, pure le miniature s240x240, e come
+            // autore prendeva il primo username nell'HTML, che con il login
+            // attivo e' quello di Ale). Ora dall'embed si accetta SOLO il
+            // JSON rigoroso del post (match code/pk): carosello INTERO,
+            // autore e didascalia GIUSTI. Se il JSON non c'e', errore onesto
+            // e subentrano i siti di download.
             val embedResult = loadAndCapture("https://www.instagram.com/p/$shortcode/embed/captioned/", 20)
-            parseInstagramCapture(url, embedResult, isEmbed = true)?.let {
-                AppLogger.log("IG", "WebView embed: estratti ${it.media.size} media")
-                return@withContext it
+            val embedStrict = strictPostFromTexts(
+                embedResult.apiRaw + listOf(htmlUnescaped(embedResult.html)),
+                shortcode, mediaId
+            )
+            if (embedStrict != null) {
+                AppLogger.log(
+                    "IG",
+                    "WebView embed: JSON rigoroso del post, ${embedStrict.media.size} media (autore='${embedStrict.author}')"
+                )
+                return@withContext embedStrict
             }
-            val domEmbed = parseDomMedia(embedResult.html)
-            if (domEmbed.isNotEmpty()) {
-                AppLogger.log("IG", "WebView embed DOM: ${domEmbed.size} media estratti")
-                return@withContext domContent(domEmbed, embedResult.html, url)
-            }
+            AppLogger.log("IG", "WebView embed: nessun JSON verificabile del post, niente foto a caso")
             // Niente media VERIFICABILI del post: meglio un errore chiaro che
             // scaricare le foto a caso del feed (era il bug di v1.1.18)
             throw ExtractionException(
@@ -1994,7 +2005,7 @@ class WebViewExtractor(private val context: Context) {
             "var bs=Array.prototype.slice.call(document.querySelectorAll('button,input[type=submit],a[role=button]'));" +
             "var btn=null;" +
             "for(var i=0;i<bs.length;i++){var t=((bs[i].textContent||'')+' '+(bs[i].value||'')+' '+(bs[i].getAttribute('aria-label')||'')).toLowerCase();" +
-            "if(/download|scarica|search|cerca|start|convert|submit|get/.test(t)){var r=bs[i].getBoundingClientRect();" +
+            "if(/download|scarica|search|cerca|start|convert|submit|get|load/.test(t)){var r=bs[i].getBoundingClientRect();" +
             "if(r.width>0&&r.height>0){btn=bs[i];break;}}}" +
             "if(!btn&&inp.form){btn=inp.form.querySelector('button[type=submit],input[type=submit],button');}" +
             "if(!btn)return 'NO_BUTTON';" +

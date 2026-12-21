@@ -19,7 +19,8 @@ import com.socialgrab.app.net.InstagramSession
  * metodo ha funzionato e quali sono falliti (nel dettaglio del post in
  * Cronologia), cosi' Ale sa sempre cosa segnalare.
  *
- * Threads e TikTok restano solo nativi: la lista di Ale copre Instagram.
+ * Threads usa i siti di download dal v1.1.33 (downloader dedicati);
+ * TikTok resta solo nativo.
  */
 class ExtractionEngine(context: Context) {
 
@@ -45,7 +46,9 @@ class ExtractionEngine(context: Context) {
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (platform != Platform.INSTAGRAM) throw e
+            // FIX v1.1.33 (via di Ale): i siti di download subentrano anche
+            // per i post THREADS che non idratano i media senza login
+            if (platform != Platform.INSTAGRAM && platform != Platform.THREADS) throw e
             failed.add("nativo: " + short(e))
             AppLogger.log("ENGINE", "Estrazione nativa fallita (" + short(e) + "): provo i siti di download")
         }

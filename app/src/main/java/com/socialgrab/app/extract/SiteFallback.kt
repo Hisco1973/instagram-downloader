@@ -43,8 +43,19 @@ class SiteFallback(context: Context) {
         val type = LinkParser.infoFor(url)?.contentType ?: ContentType.UNKNOWN
         val username = storyUsername(url)
         val failed = mutableListOf<String>()
-        val attempts = planFor(type, url, username)
-        log("Fallback siti: ${attempts.size} candidati per tipo=$type")
+        // FIX v1.1.33 (via di Ale): i siti di download si usano anche per i
+        // post THREADS ostinati (quelli che non idratano i media senza
+        // login, come il post di wackee_san_ai). I link /share/ vanno
+        // risolti prima: i siti vogliono l'URL canonico del post.
+        var value = url
+        val isThreads = url.contains("threads.com") || url.contains("threads.net")
+        if (isThreads && url.contains("/share/")) {
+            log("Link share Threads: risolvo l'URL canonico prima dei siti")
+            value = webView.resolveUrlViaWebView(url, { it.contains("/post/") }, 20) ?: url
+            log(if (value == url) "Share non risolta: provo i siti col link share" else "Share risolta: " + value)
+        }
+        val attempts = planFor(type, url, username, value)
+        log("Fallback siti: ${attempts.size} candidati per tipo=$type" + (if (isThreads) " (Threads)" else ""))
         for (attempt in attempts) {
             if (attempt.needsUsername && username == null) {
                 log("${host(attempt.url)}: saltato, dal link non si ricava il nome utente")
@@ -88,9 +99,22 @@ class SiteFallback(context: Context) {
         throw ExtractionException("tutti i siti di download hanno fallito: " + failed.joinToString(" | "))
     }
 
-    /** I piani per tipo, nell'ordine esatto scelto da Ale. */
-    private fun planFor(type: ContentType, url: String, username: String?): List<SiteAttempt> {
+    /**
+     * I piani per tipo, nell'ordine esatto scelto da Ale. FIX v1.1.33: per i
+     * post Threads si usano i downloader dedicati (Ale aveva detto di usare
+     * storysaver/snapgram, ma nessuno dei due HA una sezione Threads:
+     * verificato, 404 e redirect. Al loro posto i downloader Threads
+     * dedicati emersi dalla ricerca, approvata da Ale).
+     */
+    private fun planFor(type: ContentType, url: String, username: String?, value: String): List<SiteAttempt> {
         val saveclip = "https://saveclip.app/en8"
+        if (url.contains("threads.com") || url.contains("threads.net")) {
+            return listOf(
+                SiteAttempt("https://www.threadsdownloader.com/", value, null),
+                SiteAttempt("https://snapthread.io/en2", value, null),
+                SiteAttempt("https://www.snapgram.io/", value, null)
+            )
+        }
         return when (type) {
             ContentType.STORY -> listOf(
                 SiteAttempt("https://www.storysaver.net/en", username.orEmpty(), null, needsUsername = true),
