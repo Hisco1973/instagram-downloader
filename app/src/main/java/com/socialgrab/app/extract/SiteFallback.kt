@@ -65,8 +65,13 @@ class SiteFallback(context: Context) {
             log("Provo ${host(attempt.url)}" +
                 (attempt.section?.let { " (sezione '$it')" } ?: "") +
                 " con '${attempt.value.take(80)}'")
+            // v1.1.40 (richiesta di Ale: "prendile tutte e poi cancello"):
+            // per storie ed evidenze i siti mostrano TUTTI i media
+            // dell'account (non solo quello del link): si raccolgono tutti
+            // e Ale cancella poi quello che non vuole
+            val collectAll = type == ContentType.STORY || type == ContentType.HIGHLIGHT
             val mediaUrls = try {
-                webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, 40)
+                webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, if (collectAll) 48L else 40L, collectAll)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -80,7 +85,7 @@ class SiteFallback(context: Context) {
                 continue
             }
             val media = mediaUrls
-                .map { MediaItem(it, if (it.lowercase().contains(".mp4")) MediaKind.VIDEO else MediaKind.PHOTO) }
+                .map { MediaItem(it, kindFor(it)) }
                 .distinctBy { it.url }
             val hasVideo = media.any { it.kind == MediaKind.VIDEO }
             val contentType = when {
@@ -154,6 +159,32 @@ class SiteFallback(context: Context) {
             return u
         }
         return null
+    }
+
+    /** v1.1.40: i proxy a token (snapcdn/rapidcdn) non hanno estensione:
+     * l'URL VERO del media sta decodificato nel payload del JWT del token,
+     * e da lì si capisce se e' un video (prima risultavano tutti PHOTO e il
+     * tipo del record era sbagliato). */
+    private fun kindFor(u: String): MediaKind {
+        val lower = u.lowercase()
+        if (lower.contains(".mp4") || lower.contains(".webm")) return MediaKind.VIDEO
+        if (lower.contains("snapcdn.app") || lower.contains("rapidcdn.app")) {
+            val token = u.substringAfter("token=", "")
+            val payload = token.substringBefore('&').split(".").getOrNull(1) ?: return MediaKind.PHOTO
+            val padded = when (payload.length % 4) {
+                2 -> payload + "=="
+                3 -> payload + "="
+                else -> payload
+            }
+            val decoded = runCatching {
+                String(
+                    android.util.Base64.decode(padded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP),
+                    Charsets.UTF_8
+                )
+            }.getOrNull() ?: return MediaKind.PHOTO
+            if (decoded.contains(".mp4") || decoded.contains("video")) return MediaKind.VIDEO
+        }
+        return MediaKind.PHOTO
     }
 
     private fun host(u: String): String = try {

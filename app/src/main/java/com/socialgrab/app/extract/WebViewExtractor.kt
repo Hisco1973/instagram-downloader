@@ -1837,7 +1837,8 @@ class WebViewExtractor(private val context: Context) {
         siteUrl: String,
         value: String,
         sectionHint: String?,
-        timeoutSeconds: Long = 40
+        timeoutSeconds: Long = 40,
+        collectAll: Boolean = false
     ): List<String> = withContext(Dispatchers.IO) {
         AppLogger.log("SITI", "Apertura " + siteUrl)
         val captured = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -1850,6 +1851,11 @@ class WebViewExtractor(private val context: Context) {
         val webViewRef = AtomicReference<WebView?>()
         val mainHandler = Handler(Looper.getMainLooper())
         val section = sectionHint?.lowercase()
+        // v1.1.40 (richiesta di Ale: "prendile tutte e poi cancello"): in
+        // modalita' collectAll non si chiude al primo media: si raccoglie
+        // finche' il sito non tace per 8s (stabilita'), cosi' tutte le
+        // storie del reel arrivano, non solo la prima che il sito auto-carica
+        val lastCaptureAt = AtomicLong(0)
 
         // FIX v1.1.39 (dal log di Ale, IL BUG RADICE): il poll del DOM non ha
         // MAI catturato niente da v1.1.32. POLL_DOM_JS ritornava una STRINGA
@@ -1873,9 +1879,10 @@ class WebViewExtractor(private val context: Context) {
                     if (isDownloaderResultUrl(u)) {
                         AppLogger.log("SITI", "Media nel DOM del sito: " + u.take(140))
                         captured.add(u)
+                        lastCaptureAt.set(System.currentTimeMillis())
                     }
                 }
-                if (captured.isNotEmpty() &&
+                if (!collectAll && captured.isNotEmpty() &&
                     (hasVideoUrl() || System.currentTimeMillis() - startedAt >= 18000) &&
                     done.compareAndSet(false, true)
                 ) {
@@ -1912,19 +1919,49 @@ class WebViewExtractor(private val context: Context) {
         val watchScheduled = AtomicBoolean(false)
         fun scheduleResultsWatch(view: WebView) {
             if (!watchScheduled.compareAndSet(false, true)) return
-            for (i in 1..14) {
+            val polls = (timeoutSeconds / 3).toInt().coerceAtLeast(14)
+            for (i in 1..polls) {
                 mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 3000L)
             }
-            // il click dei bottoni si tenta a 15s e a 30s: i risultati dei
-            // siti lenti arrivano dopo
-            for (at in longArrayOf(15000, 30000)) {
-                mainHandler.postDelayed({
-                    if (!done.get() && !hasVideoUrl()) {
-                        view.evaluateJavascript(clickDownloadButtonsJs()) { r ->
-                            AppLogger.log("SITI", "Click bottoni download: " + r)
+            if (collectAll) {
+                // v1.1.40: per le storie si cliccano TUTTI i bottoni download
+                // delle card del reel (max 12, tre round: i risultati arrivano
+                // a ~15s) e si chiude solo dopo 8s di silenzio dall'ultimo
+                // media catturato
+                for (at in longArrayOf(18000, 26000, 34000)) {
+                    mainHandler.postDelayed({
+                        if (!done.get()) {
+                            view.evaluateJavascript(clickDownloadButtonsJs(12)) { r ->
+                                AppLogger.log("SITI", "Click bottoni storie: " + r)
+                            }
                         }
-                    }
-                }, at)
+                    }, at)
+                }
+                for (i in 1..timeoutSeconds.toInt()) {
+                    mainHandler.postDelayed({
+                        if (done.get()) return@postDelayed
+                        val total = captured.size + downloadUrls.size
+                        val last = lastCaptureAt.get()
+                        if (total > 0 && last > 0 && System.currentTimeMillis() - last >= 8000) {
+                            if (done.compareAndSet(false, true)) {
+                                AppLogger.log("SITI", "Silenzio da 8s con " + total + " media: chiudo la raccolta")
+                                latch.countDown()
+                            }
+                        }
+                    }, i * 1000L)
+                }
+            } else {
+                // il click dei bottoni si tenta a 15s e a 30s: i risultati dei
+                // siti lenti arrivano dopo
+                for (at in longArrayOf(15000, 30000)) {
+                    mainHandler.postDelayed({
+                        if (!done.get() && !hasVideoUrl()) {
+                            view.evaluateJavascript(clickDownloadButtonsJs(4)) { r ->
+                                AppLogger.log("SITI", "Click bottoni download: " + r)
+                            }
+                        }
+                    }, at)
+                }
             }
         }
 
@@ -1961,7 +1998,9 @@ class WebViewExtractor(private val context: Context) {
                         if ((isMediaUrl(u) || u.contains("snapcdn") || u.contains("rapidcdn")) && isDownloaderResultUrl(u)) {
                             AppLogger.log("SITI", "Media intercettato dalla rete: " + u.take(140))
                             captured.add(u)
-                            if (done.compareAndSet(false, true)) latch.countDown()
+                            lastCaptureAt.set(System.currentTimeMillis())
+                            // v1.1.40: in collectAll NON si chiude al primo media
+                            if (!collectAll && done.compareAndSet(false, true)) latch.countDown()
                         }
                         return null
                     }
@@ -2003,7 +2042,9 @@ class WebViewExtractor(private val context: Context) {
                     ) {
                         AppLogger.log("SITI", "Media da download del sito: " + u.take(140))
                         downloadUrls.add(u)
-                        if (done.compareAndSet(false, true)) latch.countDown()
+                        lastCaptureAt.set(System.currentTimeMillis())
+                        // v1.1.40: in collectAll NON si chiude al primo media
+                        if (!collectAll && done.compareAndSet(false, true)) latch.countDown()
                     }
                 }
                 webView.loadUrl(siteUrl)
@@ -2127,7 +2168,7 @@ class WebViewExtractor(private val context: Context) {
      * [onclick] e i div/span foglia (i bottoni di saveclip non sono ne'
      * <button> ne' <a>: la diagnostica dl non li vedeva). I link di navigazione
      * reali restano VIETATI. */
-    private fun clickDownloadButtonsJs(): String {
+    private fun clickDownloadButtonsJs(maxClicks: Int = 4): String {
         return "(function(){try{var cands=[];" +
             "function vis(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0;}" +
             "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button],[onclick],div,span'));" +
@@ -2144,7 +2185,7 @@ class WebViewExtractor(private val context: Context) {
             "if(/video/.test(t))score+=4;else if(/image|foto|photo/.test(t))score+=3;else if(/thumb|miniatura/.test(t))score+=1;" +
             "cands.push([score,i,b]);}" +
             "cands.sort(function(x,y){return y[0]-x[0]||x[1]-y[1];});" +
-            "var n=0;for(var j=0;j<cands.length&&n<4;j++){cands[j][2].click();n++;}" +
+            "var n=0;for(var j=0;j<cands.length&&n<" + maxClicks + ";j++){cands[j][2].click();n++;}" +
             "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
     }
 
