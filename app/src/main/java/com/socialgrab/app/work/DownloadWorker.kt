@@ -53,6 +53,11 @@ class DownloadWorker(
         val recordId = inputData.getLong(KEY_RECORD_ID, -1L)
         val url = inputData.getString(KEY_URL).orEmpty()
         if (recordId < 0 || url.isBlank()) return@withContext Result.failure()
+        // FIX v1.1.41: un download alla volta (vedi downloadGate): gli altri
+        // aspettano il loro turno in coda
+        downloadGate.acquire()
+        AppLogger.log("WORKER", "Turno preso: questo download gira da solo")
+        try {
 
         val engine = ExtractionEngine(applicationContext)
         AppLogger.log("WORKER", "=== Download #$recordId: $url ===")
@@ -119,6 +124,28 @@ class DownloadWorker(
                     "WORKER",
                     "Seconda estrazione: ${content.media.size} media, tipo=${content.contentType}"
                 )
+                downloadAllMedia(content, mediaDir, recordId)
+            } catch (e: IllegalStateException) {
+                // FIX v1.1.41 (richiesta di Ale: "i post che il bot di Telegram
+                // scarica subito li devi far scaricare anche a me, anche con
+                // siti esterni e senza account"): l'estrazione era riuscita ma
+                // NESSUN media e' stato scaricabile (es. i video Threads
+                // catturati erano solo frammenti DASH audio). I siti di
+                // download lavorano lato server con i loro account, come i
+                // bot di Telegram: ultima chance prima di arrendersi.
+                if (!e.message.orEmpty().startsWith("Nessun file scaricato")) throw e
+                AppLogger.log("WORKER", "Nessun file dai media estratti: provo i SITI esterni (come i bot di Telegram)")
+                val viaSiti = try {
+                    com.socialgrab.app.extract.SiteFallback(applicationContext).extract(url)
+                } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                    throw ce
+                } catch (se: Exception) {
+                    null
+                }
+                if (viaSiti == null || viaSiti.media.isEmpty()) throw e
+                AppLogger.log("WORKER", "Siti esterni: ${viaSiti.media.size} media, tipo=${viaSiti.contentType}")
+                content = viaSiti
+                runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
                 downloadAllMedia(content, mediaDir, recordId)
             }
 
@@ -275,6 +302,10 @@ class DownloadWorker(
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "errore").take(140))
             cancelProgressNotification(recordId)
             Result.failure()
+        }
+        } finally {
+            // FIX v1.1.41: libero il turno: parte il prossimo download in coda
+            downloadGate.release()
         }
     }
 
@@ -517,5 +548,14 @@ class DownloadWorker(
     companion object {
         const val KEY_URL = "url"
         const val KEY_RECORD_ID = "record_id"
+
+        /**
+         * FIX v1.1.41 (dal log di Ale con 3 download lanciati insieme): i
+         * download girano UNO ALLA VOLTA. Le WebView dei siti sono condivise
+         * nel processo: con piu' download in parallelo si navigavano a
+         * vicenda le pagine (form riempiti dal download sbagliato,
+         * "Diagnostica pagina fallita: null", siti che non trovavano niente).
+         */
+        private val downloadGate = java.util.concurrent.Semaphore(1, true)
     }
 }

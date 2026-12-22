@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
@@ -50,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +80,9 @@ import com.socialgrab.app.ui.components.PlatformLabel
 import com.socialgrab.app.ui.components.StatusBadge
 import com.socialgrab.app.ui.components.TypeIcon
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
@@ -150,8 +155,53 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 is HomeEvent.ConfirmDuplicate -> showDuplicateDialog = true
                 is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
                 is HomeEvent.AskCategoryFolder -> showCategoryFolderDialog = event.content
+                is HomeEvent.AlreadyDownloaded -> alreadyDownloaded = event
             }
         }
+    }
+
+    // v1.1.41 (richiesta di Ale: "quando metto a scaricare qualcosa, in
+    // qualsiasi parte dell'app sono, deve focussarsi sul nuovo post cosi'
+    // che vedo che e' partito"): alla partenza di un NUOVO download la
+    // lista scrolla in cima, dove spunta il post nuovo. Il Riprova NON
+    // sposta nulla: se sto guardando un post fallito ci resto.
+    val listState = rememberLazyListState()
+    val focusTick by SharedLinkBus.focusNewDownload.collectAsState()
+    var lastFocusTick by rememberSaveable { mutableStateOf(-1) }
+    LaunchedEffect(focusTick) {
+        if (focusTick > 0 && lastFocusTick != focusTick) {
+            lastFocusTick = focusTick
+            val target = minOf(3, maxOf(0, listState.layoutInfo.totalItemsCount - 1))
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    // v1.1.41 (richiesta di Ale): "se condivido o inserisco un link deve
+    // controllare se l'ho gia' scaricato prima anche se l'ho messo 3 mesi
+    // prima": dialog che dice QUANDO l'ho gia' scaricato, con scelta.
+    var alreadyDownloaded by remember { mutableStateOf<HomeEvent.AlreadyDownloaded?>(null) }
+    alreadyDownloaded?.let { event ->
+        AlertDialog(
+            onDismissRequest = { alreadyDownloaded = null },
+            title = { Text("Gia' scaricato") },
+            text = {
+                val quando = SimpleDateFormat("dd/MM/yyyy", Locale.ITALY).format(Date(event.existing.createdAt))
+                val nFile = event.existing.localPaths.count { !it.endsWith("metadata.txt") }
+                Text(
+                    if (nFile > 1) "Hai gia' scaricato questo post il $quando ($nFile file). Vuoi scaricarlo di nuovo?"
+                    else "Hai gia' scaricato questo post il $quando. Vuoi scaricarlo di nuovo?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    alreadyDownloaded = null
+                    viewModel.confirmDownloadAnyway(event.url)
+                }) { Text("Scarica comunque") }
+            },
+            dismissButton = {
+                TextButton(onClick = { alreadyDownloaded = null }) { Text("Annulla") }
+            }
+        )
     }
 
     Scaffold(
@@ -159,6 +209,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)

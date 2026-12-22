@@ -26,6 +26,8 @@ sealed class HomeEvent {
     data class ConfirmDelete(val content: ContentEntity) : HomeEvent()
     /** v1.1.18: chiedi se salvare anche nella cartella della categoria */
     data class AskCategoryFolder(val content: ContentEntity) : HomeEvent()
+    /** v1.1.41: il link e' gia' stato scaricato in passato (anche mesi fa) */
+    data class AlreadyDownloaded(val existing: ContentEntity, val url: String) : HomeEvent()
 }
 
 enum class PendingSave { GALLERY, DOWNLOADS }
@@ -91,11 +93,43 @@ class HomeViewModel : ViewModel() {
                 _events.emit(HomeEvent.Message("Questo link e' gia' in corso: aspetta che finisca"))
                 return@launch
             }
+            // v1.1.41 (richiesta di Ale): "se condivido o inserisco un link
+            // deve controllare se l'ho gia' scaricato prima, anche se l'ho
+            // messo 3 mesi prima": cerca in TUTTA la cronologia un post con
+            // lo stesso link (senza parametri) gia' salvato con i file.
+            val giaScaricato = repo.findAlreadyDownloaded(url)
+            if (giaScaricato != null) {
+                com.socialgrab.app.core.AppLogger.log("HOME", "Post gia' scaricato in passato (id=${giaScaricato.id}): chiedo ad Ale")
+                _events.emit(HomeEvent.AlreadyDownloaded(giaScaricato, url))
+                return@launch
+            }
+            doStart(url)
+        }
+    }
+
+    /**
+     * v1.1.41: avvia davvero il download (dal pulsante Scarica o dallo
+     * "Scarica comunque" del dialog "Gia' scaricato") e chiede alla Home
+     * di focalizzarsi sul post nuovo appena partito.
+     */
+    private fun doStart(url: String) {
+        viewModelScope.launch {
+            val info = LinkParser.infoFor(url) ?: run {
+                _events.emit(HomeEvent.Message("Link non supportato: usa Instagram, Threads o TikTok"))
+                return@launch
+            }
             val id = repo.createQueued(url, info.platform, info.contentType)
             DownloadScheduler.enqueue(app, id, url)
             link.value = ""
+            // v1.1.41 (richiesta di Ale): focus sul nuovo download
+            SharedLinkBus.requestFocusOnNewDownload()
             _events.emit(HomeEvent.Message("Download avviato"))
         }
+    }
+
+    /** v1.1.41: "Scarica comunque" dal dialog "Gia' scaricato" */
+    fun confirmDownloadAnyway(url: String) {
+        doStart(url)
     }
 
     /**

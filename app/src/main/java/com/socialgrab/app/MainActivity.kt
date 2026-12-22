@@ -214,7 +214,27 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         )
     }
 
-    incomingLink?.let { url ->
+    // v1.1.41 (richiesta di Ale): "se condivido un link deve controllare se
+    // l'ho gia' scaricato prima, anche se l'ho messo 3 mesi prima" + focus
+    // sul nuovo post da qualsiasi schermata dell'app.
+    var duplicateShare by remember { mutableStateOf<com.socialgrab.app.data.ContentEntity?>(null) }
+    var pendingShareUrl by remember { mutableStateOf("") }
+    var pendingSharePlatform by remember { mutableStateOf(com.socialgrab.app.data.Platform.INSTAGRAM) }
+    var pendingShareType by remember { mutableStateOf(com.socialgrab.app.data.ContentType.UNKNOWN) }
+    val startSharedDownload = { u: String, p: com.socialgrab.app.data.Platform, t: com.socialgrab.app.data.ContentType ->
+        scope.launch(Dispatchers.IO) {
+            val app = com.socialgrab.app.SocialGrabApp.get()
+            val id = app.repository.createQueued(u, p, t)
+            com.socialgrab.app.work.DownloadScheduler.enqueue(app, id, u)
+        }
+        // v1.1.41: focus sul nuovo download, da qualsiasi schermata sia partito
+        SharedLinkBus.requestFocusOnNewDownload()
+        scope.launch {
+            pagerState.animateScrollToPage(0)
+            android.widget.Toast.makeText(context, "Download avviato", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+        incomingLink?.let { url ->
         // FIX v1.1.21 (richiesta di Ale): il dialog del link condiviso ora
         // ha la TEXTBOX modificabile e DUE azioni: "Scarica" parte subito,
         // "Nella casella" lo mette nel campo della Home come prima.
@@ -245,16 +265,20 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                             context, "Link non supportato", android.widget.Toast.LENGTH_LONG
                         ).show()
                     } else {
+                        // v1.1.41: controllo "gia' scaricato" su TUTTA la
+                        // cronologia (anche di mesi fa) prima di partire
                         scope.launch(Dispatchers.IO) {
                             val app = com.socialgrab.app.SocialGrabApp.get()
-                            val id = app.repository.createQueued(clean, info.platform, info.contentType)
-                            com.socialgrab.app.work.DownloadScheduler.enqueue(
-                                app, id, clean
-                            )
+                            val giaScaricato = app.repository.findAlreadyDownloaded(clean)
+                            if (giaScaricato != null) {
+                                pendingShareUrl = clean
+                                pendingSharePlatform = info.platform
+                                pendingShareType = info.contentType
+                                duplicateShare = giaScaricato
+                            } else {
+                                startSharedDownload(clean, info.platform, info.contentType)
+                            }
                         }
-                        android.widget.Toast.makeText(
-                            context, "Download avviato", android.widget.Toast.LENGTH_SHORT
-                        ).show()
                     }
                 }) { Text("Scarica") }
             },
@@ -263,9 +287,35 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                     TextButton(onClick = {
                         SharedLinkBus.accepted.value = LinkParser.firstUrlIn(editUrl) ?: editUrl.trim()
                         SharedLinkBus.incoming.value = null
+                        // v1.1.41: si va sulla Home cosi' si vede la casella
+                        scope.launch { pagerState.animateScrollToPage(0) }
                     }) { Text("Nella casella") }
                     TextButton(onClick = { SharedLinkBus.incoming.value = null }) { Text("Annulla") }
                 }
+            }
+        )
+    }
+
+    // v1.1.41 (richiesta di Ale): "gia' scaricato" anche per i link condivisi
+    // da altre app: dialog gemello di quello della Home.
+    duplicateShare?.let { vecchio ->
+        AlertDialog(
+            onDismissRequest = { duplicateShare = null },
+            title = { Text("Gia' scaricato") },
+            text = {
+                val quando = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.ITALY)
+                    .format(java.util.Date(vecchio.createdAt))
+                Text("Hai gia' scaricato questo post il $quando. Vuoi scaricarlo di nuovo?")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val u = pendingShareUrl
+                    duplicateShare = null
+                    if (u.isNotBlank()) startSharedDownload(u, pendingSharePlatform, pendingShareType)
+                }) { Text("Scarica comunque") }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateShare = null }) { Text("Annulla") }
             }
         )
     }

@@ -313,7 +313,10 @@ class WebViewExtractor(private val context: Context) {
                         }
                         if (isMediaUrl(u)) {
                             AppLogger.log("WEBVIEW", "Media intercettato: $u")
-                            captured.add(u)
+                            // FIX v1.1.41: i video DASH arrivano con parametri di
+                            // range (bytestart/byteend): senza strip il download
+                            // prendeva un frammento da ~1200 byte
+                            captured.add(stripByteRange(u))
                         } else {
                             val lower = u.lowercase()
                             if ((lower.contains("cdninstagram") || lower.contains("scontent") ||
@@ -384,7 +387,7 @@ class WebViewExtractor(private val context: Context) {
                             if (!done.get()) {
                                 view.evaluateJavascript(
                                     "window.scrollTo(0, 3000); " +
-                                        "document.querySelectorAll('video').forEach(function(v){try{v.load()}catch(e){}}); " +
+                                        "document.querySelectorAll('video').forEach(function(v){try{v.muted=true;v.load();v.play().catch(function(e){})}catch(e){}}); " +
                                         "document.querySelectorAll('img').forEach(function(i){i.loading='eager';try{i.src=i.src}catch(e){}});"
                                 ) { }
                                 AppLogger.log("WEBVIEW", "Piano B: scroll per forzare il lazy-load dei media")
@@ -490,7 +493,22 @@ class WebViewExtractor(private val context: Context) {
         }
         // 2) Fast path: media URL intercettati a rete (immagini/video del CDN)
         if (result.mediaUrls.isNotEmpty()) {
-            val videos = result.mediaUrls.filter { it.lowercase().contains(".mp4") }
+            // FIX v1.1.41 (post Threads che non scaricavano): il player dei
+            // video Threads chiede il file a PEZZETTI (DASH, bytestart/byteend
+            // gia' ripuliti da stripByteRange alla cattura) e spesso l'hook
+            // vede SOLO la traccia AUDIO (efg "..._audio"): scaricare un
+            // pezzetto d'audio non e' scaricare il post. Se tra gli mp4 non
+            // c'e' nessuna traccia video, lascio perdere il fast path e passo
+            // al percorso normale (scan dell'HTML e poi siti esterni, che
+            // lavorano lato server come i bot di Telegram).
+            val allVideos = result.mediaUrls.filter { it.lowercase().contains(".mp4") }
+            val soloAudioDash = allVideos.isNotEmpty() && allVideos.all { efgSaysAudio(it) }
+            val videos = if (soloAudioDash) {
+                AppLogger.log("THREADS", "Fast path share: solo tracce AUDIO DASH (${allVideos.size} url), niente video vero: passo al percorso normale")
+                emptyList()
+            } else {
+                allVideos
+            }
             val photos = result.mediaUrls
                 .filter { !it.lowercase().contains(".mp4") }
                 .sortedByDescending { urlWidth(it) }
@@ -1054,6 +1072,39 @@ class WebViewExtractor(private val context: Context) {
         return "WebView: urlFinale=${result.finalUrl.ifBlank { "-" }}, titolo=${result.title ?: "-"}, " +
             "html=${result.html.length} caratteri, richiesteMedia=${result.mediaUrls.size}, " +
             "mediaAPI=${result.apiMedia.size}"
+    }
+
+    /**
+     * FIX v1.1.41 (post Threads che non scaricavano, log delle 21:28): il
+     * player dei video Threads chiede il file a PEZZETTI (streaming DASH)
+     * con i parametri bytestart/byteend negli URL: senza questo strip il
+     * download prendeva un frammento da ~1200 byte e moriva con "200 ma
+     * non ha mandato un video". Senza i parametri di range il CDN serve
+     * il file INTERO.
+     */
+    private fun stripByteRange(url: String): String {
+        if (!url.contains("bytestart=")) return url
+        var r = Regex("[?&]bytestart=[0-9]+").replace(url, "")
+        r = Regex("[?&]byteend=[0-9]+").replace(r, "")
+        return r.replace("?&", "?")
+    }
+
+    /**
+     * FIX v1.1.41: nei video Threads il parametro efg (base64) dice CHE
+     * traccia e' quell'URL: "dash_aacp_48_frag_2_audio" = SOLO AUDIO. Se
+     * tra gli mp4 catturati ci sono solo tracce audio, non va spacciato
+     * l'audio per il video del post.
+     */
+    private fun efgSaysAudio(url: String): Boolean {
+        return try {
+            val efg = Regex("[?&]efg=([^&]+)").find(url)?.groupValues?.get(1) ?: return false
+            var b64 = java.net.URLDecoder.decode(efg, "UTF-8").replace('-', '+').replace('_', '/')
+            while (b64.length % 4 != 0) b64 += "="
+            val json = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            json.contains("audio")
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun isMediaUrl(url: String): Boolean {

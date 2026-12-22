@@ -51,21 +51,42 @@ class HistoryViewModel : ViewModel() {
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * v1.1.41 (richiesta di Ale: "se metto 2000 post scaricati diventa
+     * pesantissima l'app... fai in modo che ne escano una ventina alla
+     * volta... quando scendo giu' a tutto automatico se ne caricano altri
+     * 20"): la cronologia mostra 20 post alla volta; arrivando in fondo
+     * se ne aggiungono altri 20.
+     */
+    private val visibleCount = MutableStateFlow(20)
+    val shown: StateFlow<List<ContentEntity>> =
+        combine(contents, visibleCount) { list, n -> list.take(n) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** v1.1.41: chiamata dalla lista quando si arriva vicino al fondo */
+    fun loadMore() {
+        if (visibleCount.value < contents.value.size) visibleCount.value += 20
+    }
+
     fun setQuery(query: String) {
         filters.value = filters.value.copy(query = query)
+        visibleCount.value = 20
     }
 
     fun setPlatform(platform: Platform?) {
         filters.value = filters.value.copy(platform = platform)
+        visibleCount.value = 20
     }
 
     fun setType(type: String?) {
         filters.value = filters.value.copy(typeFilter = type)
+        visibleCount.value = 20
     }
 
     /** v1.1.18: filtro per categoria (null = via, "" = senza categoria). */
     fun setCategory(category: String?) {
         filters.value = filters.value.copy(category = category)
+        visibleCount.value = 20
     }
 
     /** v1.1.18: assegna/toglie categorie (tag multipli) a un contenuto. */

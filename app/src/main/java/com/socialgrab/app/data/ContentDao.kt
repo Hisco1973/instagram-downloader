@@ -28,6 +28,12 @@ interface ContentDao {
     @Query("SELECT * FROM contents ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<ContentEntity>
 
+    // v1.1.41 (richiesta di Ale): cerca se un link e' gia' stato scaricato
+    // in passato (anche mesi prima) confrontando il prefisso dell'URL senza
+    // parametri di tracking
+    @Query("SELECT * FROM contents WHERE originalUrl LIKE :prefix || '%' ORDER BY createdAt DESC LIMIT 5")
+    suspend fun findByUrlPrefix(prefix: String): List<ContentEntity>
+
     @Query("UPDATE contents SET status = :status, errorMessage = :error, localPaths = :paths, thumbnailPath = :thumb, contentType = :type, caption = :caption, author = :author, postedAt = :postedAt, likes = :likes, viaExternal = :viaExternal WHERE id = :id")
     suspend fun updateExtraction(id: Long, status: ContentStatus, error: String?, paths: List<String>, thumb: String?, type: ContentType, caption: String, author: String, postedAt: String, likes: Long, viaExternal: Boolean)
 

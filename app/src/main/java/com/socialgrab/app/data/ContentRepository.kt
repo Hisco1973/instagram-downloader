@@ -19,6 +19,23 @@ class ContentRepository(private val context: Context) {
 
     suspend fun getById(id: Long): ContentEntity? = dao.getById(id)
 
+    /**
+     * v1.1.41 (richiesta di Ale: "se condivido o inserisco un link deve
+     * controllare se l'ho gia' scaricato prima, anche se l'ho messo 3 mesi
+     * prima"): cerca in TUTTA la cronologia un record con lo stesso link
+     * (senza parametri) che sia stato davvero salvato con i file. Ritorna
+     * il piu' recente, o null se non risulta mai scaricato.
+     */
+    suspend fun findAlreadyDownloaded(url: String): ContentEntity? {
+        val base = url.substringBefore('?').trimEnd('/')
+        if (base.isBlank()) return null
+        val candidates = dao.findByUrlPrefix(base)
+        return candidates.firstOrNull { c ->
+            c.status == ContentStatus.SAVED_LOCALLY &&
+                c.localPaths.any { p -> !p.endsWith("metadata.txt") && File(p).exists() }
+        }
+    }
+
     suspend fun createQueued(url: String, platform: Platform, type: ContentType): Long {
         val entity = ContentEntity(
             originalUrl = url,

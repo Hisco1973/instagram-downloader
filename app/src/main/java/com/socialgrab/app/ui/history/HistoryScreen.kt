@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -57,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -67,7 +71,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -99,6 +105,8 @@ fun HistoryScreen(
 ) {
     val viewModel: HistoryViewModel = viewModel { HistoryViewModel() }
     val contents by viewModel.contents.collectAsState()
+    // v1.1.41: i post visibili (paginati 20 alla volta)
+    val shown by viewModel.shown.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val allCategories by viewModel.categories.collectAsState()
 
@@ -284,8 +292,27 @@ fun HistoryScreen(
             if (contents.isEmpty()) {
                 EmptyState("Nessun contenuto in cronologia con questi filtri.")
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(contents, key = { it.id }) { content ->
+                // v1.1.41 (richiesta di Ale): "una ventina alla volta... quando
+                // scendo se ne caricano altri 20... una barretta che mi faccia
+                // capire quanto sto scendendo": paginazione + indicatore.
+                Box(modifier = Modifier.weight(1f)) {
+                    val listState = rememberLazyListState()
+                    val nearEnd by remember {
+                        derivedStateOf {
+                            val info = listState.layoutInfo
+                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            lastVisible >= info.totalItemsCount - 3
+                        }
+                    }
+                    LaunchedEffect(nearEnd, shown.size) {
+                        if (nearEnd) viewModel.loadMore()
+                    }
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                    items(shown, key = { it.id }) { content ->
                         HistoryCard(
                             content = content,
                             selectionMode = selectionMode,
@@ -305,7 +332,9 @@ fun HistoryScreen(
                             }
                         )
                     }
-                    item { Spacer(Modifier.height(16.dp)) }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
+                    ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, visibleN = shown.size, total = contents.size)
                 }
             }
         }
@@ -567,7 +596,11 @@ private fun DetailDialog(
         }
     }
 
-    val files = remember(content.id) {
+    // FIX v1.1.41 (screenshot di Ale): la chiave era content.id, che NON
+    // cambia quando si cancellano file singoli: le miniature cancellate
+    // restavano "fantasma" finche' il dettaglio non si riapriva. La chiave
+    // e' la lista dei file: cancellare un file rinfresca la griglia subito.
+    val files = remember(content.localPaths) {
         content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }
     }
     val thumbsDir = remember(content.id) {
@@ -1062,5 +1095,50 @@ private fun LabeledText(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * v1.1.41 (richiesta di Ale: "metti sulla destra una barretta che mi faccia
+ * capire quanto sto scendendo e salendo"): barretta di scorrimento stile
+ * lista rapida di Android. La LUNGHEZZA della barretta dice quanta lista si
+ * vede rispetto al totale (20 caricati su 2000 = barretta corta), la
+ * POSIZIONE dice a che punto della lista sono arrivato.
+ */
+@Composable
+private fun ScrollThumb(
+    modifier: Modifier = Modifier,
+    listState: LazyListState,
+    visibleN: Int,
+    total: Int
+) {
+    if (total <= 0 || visibleN <= 0) return
+    val first = listState.layoutInfo.visibleItemsInfo.firstOrNull() ?: return
+    var trackH by remember { mutableStateOf(0f) }
+    val thumbFrac = (visibleN.toFloat() / total).coerceIn(0.08f, 1f)
+    val firstFrac = (first.index.toFloat() / total).coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(14.dp)
+            .onGloballyPositioned { trackH = it.size.height.toFloat() }
+    ) {
+        // binario fisso
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(2.dp))
+        )
+        // barretta mobile
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .graphicsLayer { translationY = firstFrac * trackH * (1f - thumbFrac) }
+                .width(3.dp)
+                .fillMaxHeight(thumbFrac)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
+        )
     }
 }
