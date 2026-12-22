@@ -2147,7 +2147,6 @@ class WebViewExtractor(private val context: Context) {
             "var n=0;for(var j=0;j<cands.length&&n<4;j++){cands[j][2].click();n++;}" +
             "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
     }
-    }
 
     /** JS (v1.1.39): fotografia della pagina quando un sito non produce media.
      * dl = href o tag dei primi 8 bottoni "download" (gli href relativi che
