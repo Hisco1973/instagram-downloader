@@ -1851,6 +1851,18 @@ class WebViewExtractor(private val context: Context) {
         val mainHandler = Handler(Looper.getMainLooper())
         val section = sectionHint?.lowercase()
 
+        // FIX v1.1.39 (dal log di Ale, IL BUG RADICE): il poll del DOM non ha
+        // MAI catturato niente da v1.1.32. POLL_DOM_JS ritornava una STRINGA
+        // (JSON.stringify) e evaluateJavascript consegna il valore gia'
+        // JSON-encoded, quindi raw arrivava quotato e JSONArray(raw) falliva
+        // sempre, in silenzio. Ora POLL_DOM_JS ritorna l'ARRAY e il parse
+        // funziona. Inoltre: se tra i catturati non c'e' un video si aspettano
+        // 18s prima di chiudere, cosi' il click dei bottoni (a 15s) fa in
+        // tempo a far partire il download del video
+        val startedAt = System.currentTimeMillis()
+        fun hasVideoUrl(): Boolean = captured.any {
+            it.lowercase().contains(".mp4") || it.contains("/video") || it.contains("v2?token")
+        } || downloadUrls.isNotEmpty()
         fun pollDom(view: WebView) {
             view.evaluateJavascript(POLL_DOM_JS) { raw ->
                 if (done.get()) return@evaluateJavascript
@@ -1863,7 +1875,10 @@ class WebViewExtractor(private val context: Context) {
                         captured.add(u)
                     }
                 }
-                if (captured.isNotEmpty() && done.compareAndSet(false, true)) {
+                if (captured.isNotEmpty() &&
+                    (hasVideoUrl() || System.currentTimeMillis() - startedAt >= 18000) &&
+                    done.compareAndSet(false, true)
+                ) {
                     latch.countDown()
                 }
             }
@@ -1904,7 +1919,7 @@ class WebViewExtractor(private val context: Context) {
             // siti lenti arrivano dopo
             for (at in longArrayOf(15000, 30000)) {
                 mainHandler.postDelayed({
-                    if (!done.get() && captured.isEmpty() && downloadUrls.isEmpty()) {
+                    if (!done.get() && !hasVideoUrl()) {
                         view.evaluateJavascript(clickDownloadButtonsJs()) { r ->
                             AppLogger.log("SITI", "Click bottoni download: " + r)
                         }
@@ -1943,7 +1958,7 @@ class WebViewExtractor(private val context: Context) {
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val u = request.url.toString()
-                        if ((isMediaUrl(u) || u.contains("snapcdn")) && isDownloaderResultUrl(u)) {
+                        if ((isMediaUrl(u) || u.contains("snapcdn") || u.contains("rapidcdn")) && isDownloaderResultUrl(u)) {
                             AppLogger.log("SITI", "Media intercettato dalla rete: " + u.take(140))
                             captured.add(u)
                             if (done.compareAndSet(false, true)) latch.countDown()
@@ -2032,7 +2047,10 @@ class WebViewExtractor(private val context: Context) {
         val lower = u.lowercase()
         if (!lower.startsWith("http")) return false
         if (lower.contains("s150x150") || lower.contains("s320x320") || lower.contains("profile_pic") ||
-            lower.contains("/rsrc.php") || lower.contains("static.cdninstagram") || lower.contains("/t39.")
+            lower.contains("/rsrc.php") || lower.contains("static.cdninstagram") || lower.contains("/t39.") ||
+            // FIX v1.1.39: le miniature di snapinsta arrivano da rapidcdn /thumb:
+            // sono anteprime, i media veri sono i link /v2?token=
+            lower.contains("rapidcdn.app/thumb")
         ) return false
         val bad = listOf(
             "google", "doubleclick", "googlesyndication", "gstatic", "googletagmanager",
@@ -2041,7 +2059,7 @@ class WebViewExtractor(private val context: Context) {
         )
         if (bad.any { lower.contains(it) }) return false
         val goodHosts = listOf(
-            "cdninstagram", "scontent", "fbcdn", "snapcdn", "byteoversea", "tiktokcdn"
+            "cdninstagram", "scontent", "fbcdn", "snapcdn", "rapidcdn", "byteoversea", "tiktokcdn"
         )
         if (goodHosts.any { lower.contains(it) }) return true
         val noQuery = lower.substringBefore('?')
@@ -2102,18 +2120,17 @@ class WebViewExtractor(private val context: Context) {
             "return 'NO_BUTTON_ENTER';}catch(e){return 'ERR:'+e.message;}})()"
     }
 
-    /** JS (v1.1.38, dal log di Ale): clicca i bottoni "Download" dei risultati
-     * senza mai navigare: la v1.1.37 cliccava anche le voci del menu' tipo
-     * "Instagram Video Downloader" e la WebView vagava per il sito (nel log
-     * il giro della morte su storysaver/snapgram/snapinsta). Regole: bottoni
-     * e [role=button] sempre candidati; <a> con href reale SOLO se ha
-     * l'attributo download (scaricamento vero, lo prende il listener); <a>
-     * che punta a un media diretto saltato (lo prende il poll del DOM). */
+    /** JS (v1.1.39, dal log di Ale): clicca i bottoni "Download" dei risultati
+     * dando PRIORITA' ai video (poi immagini, poi miniature): su saveclip la
+     * prima voce di ogni card e' "Download Thumbnail" e la v1.1.38 la cliccava
+     * per prima chiudendo il tentativo con la miniatura. Ora si matchano anche
+     * [onclick] e i div/span foglia (i bottoni di saveclip non sono ne'
+     * <button> ne' <a>: la diagnostica dl non li vedeva). I link di navigazione
+     * reali restano VIETATI. */
     private fun clickDownloadButtonsJs(): String {
-        return "(function(){try{var n=0;" +
+        return "(function(){try{var cands=[];" +
             "function vis(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0;}" +
-            "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button]'));" +
-            "var withM=[],plain=[];" +
+            "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button],[onclick],div,span'));" +
             "for(var i=0;i<bs.length;i++){var b=bs[i];" +
             "var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();" +
             "if(!/download|scarica|salva|save/.test(t))continue;if(!vis(b))continue;" +
@@ -2121,37 +2138,50 @@ class WebViewExtractor(private val context: Context) {
             "var real=h&&h.charAt(0)!='#'&&h.indexOf('javascript')!=0;" +
             "if(real){if(!b.hasAttribute('download'))continue;" +
             "if(/play\\.google|apps\\.apple/i.test(h))continue;}}" +
+            "if((b.tagName=='DIV'||b.tagName=='SPAN')&&b.children.length>0)continue;" +
             "var p=b.closest('div,li,article,section');" +
-            "if(p&&p.querySelector('img,video')){withM.push(b);}else{plain.push(b);}}" +
-            "var all=withM.concat(plain);" +
-            "for(var j=0;j<all.length&&n<4;j++){all[j].click();n++;}" +
+            "var score=(p&&p.querySelector('img,video'))?2:0;" +
+            "if(/video/.test(t))score+=4;else if(/image|foto|photo/.test(t))score+=3;else if(/thumb|miniatura/.test(t))score+=1;" +
+            "cands.push([score,i,b]);}" +
+            "cands.sort(function(x,y){return y[0]-x[0]||x[1]-y[1];});" +
+            "var n=0;for(var j=0;j<cands.length&&n<4;j++){cands[j][2].click();n++;}" +
             "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
     }
+    }
 
-    /** JS (v1.1.38): fotografia della pagina quando un sito non produce media.
-     * NOVITA' (dal log di Ale): dl = href o tag dei primi 8 bottoni "download"
-     * (per capire come il sito serve i media: link diretto, proxy, bottone JS)
-     * e imgs = i primi 3 src delle immagini (per capire se le anteprime sono
-     * URL diretti del CDN che il poll del DOM dovrebbe catturare). */
+    /** JS (v1.1.39): fotografia della pagina quando un sito non produce media.
+     * dl = href o tag dei primi 8 bottoni "download" (gli href relativi che
+     * iniziano con / sono rumore di menu' e vengono saltati), dh = outerHTML
+     * dei primi 3 elementi con testo esatto "Download Video"/"Download
+     * Thumbnail"/"Download Image"/"Scarica video" (dal log: i bottoni di
+     * saveclip non sono ne' <button> ne' <a>, cosi' la prossima volta si vede
+     * il tag esatto), imgs = i primi 3 src delle immagini. */
     private val DIAG_JS = "(function(){try{var t=(document.title||'').slice(0,80);" +
         "var txt=((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,300);" +
         "var links=document.querySelectorAll('a[href]').length;" +
         "var imgs=document.querySelectorAll('img').length;" +
         "var vids=document.querySelectorAll('video').length;" +
         "var captcha=document.querySelector('iframe[src*=captcha],iframe[src*=challenge],[class*=captcha],[id*=captcha]')?1:0;" +
-        "var dls=[];var es=document.querySelectorAll('a,button,[role=button]');" +
+        "var dls=[];var es=document.querySelectorAll('a,button,[role=button],[onclick]');" +
         "for(var i=0;i<es.length&&dls.length<8;i++){var el=es[i];" +
         "var et=((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase();" +
-        "if(/download|scarica|salva/.test(et)){dls.push((el.getAttribute('href')||('btn:'+el.tagName)).slice(0,90));}}" +
+        "if(/download|scarica|salva/.test(et)){var hh=el.getAttribute('href')||('btn:'+el.tagName);" +
+        "if(hh.charAt(0)=='/')continue;dls.push(hh.slice(0,90));}}" +
+        "var dh=[];try{var snap=document.evaluate(\"//*[text()='Download Video' or text()='Download Thumbnail' or text()='Download Image' or text()='Scarica video']\",document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null);" +
+        "for(var q=0;q<snap.snapshotLength&&dh.length<3;q++){dh.push((snap.snapshotItem(q).outerHTML||'').slice(0,150));}}catch(e){}" +
         "var isrc=[];var ims=document.querySelectorAll('img');" +
-        "for(var j=0;j<ims.length&&isrc.length<3;j++){isrc.push((ims[j].src||'').slice(0,100));}" +
-        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha,dl:dls,imgs:isrc});}catch(e){return 'ERR:'+e.message;}})()"
+        "for(var j=0;j<ims.length&&isrc.length<3;j++){isrc.push((ims[j].src||'').slice(0,100));}}" +
+        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha,dl:dls,dh:dh,imgs:isrc});}catch(e){return 'ERR:'+e.message;}})()"
 
     /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
-    /** JS (v1.1.37): raccoglie tutti gli URL media presenti nel DOM dei
-     * risultati del sito, ANCHE dentro gli iframe same-origin: alcuni siti
-     * (vedi log di Ale) disegnano form e risultati dentro un iframe e il
-     * poll del documento principale non li vedeva. */
+    /** JS (v1.1.39): raccoglie tutti gli URL media del DOM dei risultati
+     * (anche dentro gli iframe same-origin) e in piu' scanna l'HTML della
+     * pagina con una regex per i proxy CDN a token (snapcdn/rapidcdn): i
+     * link dei video spesso stanno negli script o negli attributi, non
+     * ancora nel DOM visibile. FIX RADICE (log di Ale del 22/12): prima
+     * ritornava JSON.stringify(out), cioe' una STRINGA, e evaluateJavascript
+     * consegna il valore gia' JSON-encoded, quindi arrivava quotata e il
+     * parse lato Kotlin falliva sempre, in silenzio. Ora ritorna l'ARRAY. */
     private val POLL_DOM_JS = "(function(){var out=[];var seen={}" +
         "function add(u){if(u&&u.indexOf('http')==0&&!seen[u]){seen[u]=1;out.push(u);}}" +
         "function scan(doc){var as=doc.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){add(as[i].href);}" +
@@ -2159,8 +2189,10 @@ class WebViewExtractor(private val context: Context) {
         "var s=vs[i].querySelector('source');if(s){add(s.src);}}" +
         "var im=doc.querySelectorAll('img');for(var i=0;i<im.length;i++){add(im[i].src);}}" +
         "try{scan(document);}catch(e){}" +
-        "var fr=document.querySelectorAll('iframe');for(var f=0;f<fr.length;f++){" +
-        "try{if(fr[f].contentDocument){scan(fr[f].contentDocument);}}catch(e){}}" +
-        "return JSON.stringify(out);})()"
+        "try{var fr=document.querySelectorAll('iframe');for(var f=0;f<fr.length;f++){if(fr[f].contentDocument){scan(fr[f].contentDocument);}}}catch(e){}" +
+        "try{var html=document.documentElement.innerHTML;" +
+        "var re=/https?:\\/\\/[a-zA-Z0-9.-]*(snapcdn|rapidcdn)\\.app\\/[a-zA-Z0-9]+\\?token=[A-Za-z0-9._-]+/g;" +
+        "var m;while((m=re.exec(html))!==null){add(m[0]);}}catch(e){}" +
+        "return out;})()"
 
 }
