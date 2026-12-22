@@ -672,8 +672,11 @@ class InstagramExtractor(
                 if (session.isLoggedIn()) {
                     // FIX v1.1.16: loggato -> niente pausa del dominio:
                     // il tentativo con la sessione deve poter partire
+                    // FIX v1.1.34 (dal log del 22/12): require_login con la
+                    // sessione attiva significa che Instagram RIFIUTA la sessione:
+                    // scaduta o con verifica di sicurezza pendente.
                     com.socialgrab.app.core.AppLogger.log(
-                        "IG", "mediaInfo: Instagram chiede attesa (sessione attiva: niente pausa, proseguo)"
+                        "IG", "mediaInfo: Instagram RIFIUTA la sessione (require_login col login attivo: sessione scaduta o verifica pendente)"
                     )
                     return null
                 }
@@ -1067,6 +1070,22 @@ class InstagramExtractor(
             return viaWebView
         } catch (e: Exception) {
             com.socialgrab.app.core.AppLogger.log("IG", "Storia via WebView non riuscita: ${e.message}")
+            val webViewError = e.message.orEmpty()
+            if (webViewError.contains("update_risky_contactpoint") ||
+                webViewError.contains("challenge_context") ||
+                webViewError.contains("/challenge/") ||
+                webViewError.contains("/accounts/login")
+            ) {
+                // FIX v1.1.34 (dal log del 22/12): Instagram dirotta OGNI pagina
+                // sulla verifica di sicurezza update_risky_contactpoint quando
+                // la sessione e' mezza bloccata (o la manda al login se scaduta).
+                // La storia non c'entra: serve rifare il login e completare la
+                // verifica. Errore chiaro e niente minuti persi sui siti.
+                throw SessionBlockedException(
+                    "Instagram ha bloccato o fatto scadere la sessione: apri Impostazioni, " +
+                        "rifai il login e COMPLETA la verifica di sicurezza che ti propone (email o telefono)"
+                )
+            }
         }
         throw ExtractionException(
             if (!username.isNullOrBlank())

@@ -2,33 +2,42 @@ package com.socialgrab.app.ui.settings
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.view.Gravity
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.net.InstagramSession
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * FIX v1.1.15 (login visibile ma NON CLICCABILE): la WebView di login viveva
- * DENTRO Compose (AndroidView) con layer software: sul telefono la pagina si
- * intravedeva ma NESSUN tocco arrivava alla WebView. Questa e' una Activity
- * pura: la WebView e' l'unica view della finestra, niente interop Compose,
- * niente layer software, touch e rendering sono quelli standard del sistema.
+ * FIX v1.1.34 (la mattina delle storie mute, log del 22/12): il login si
+ * chiudeva nell'istante esatto in cui comparivano i cookie sessionid e
+ * ds_user_id, che e' lo STESSO istante in cui Instagram mostra la pagina
+ * di verifica di sicurezza update_risky_contactpoint. Ale non vedeva niente
+ * ("si toglie e mi dice connesso") e la sessione restava mezza bloccata:
+ * Instagram dirottava tutte le pagine sulla challenge invisibile e le storie
+ * non si scaricavano piu'.
  *
- * Logica di prima mantenuta: UA ripulito dai token "wv"/"Version/4.0"
- * (Instagram serve alle WebView una shell degradata), retry automatico con
- * UA desktop se la pagina arriva senza campi input (interstitial "Apri
- * Instagram"), sfondo bianco forzato, cookie di sessione salvati cifrati
- * appena compaiono sessionid + ds_user_id.
+ * Ora:
+ * - i cookie vengono salvati ogni volta che ci sono (sempre freschi);
+ * - se la pagina corrente e' una challenge di sicurezza, la WebView NON si
+ *   chiude: Ale la vede, la completa, e il login si chiude da solo quando
+ *   arriva su una pagina normale (oppure col bottone "Fatto");
+ * - il retry automatico con l'UA desktop scatta SOLO sulla pagina di login
+ *   (mai su una challenge, che verrebbe ricaricata mentre Ale la compila);
+ * - bottone "Fatto" in alto a destra per chiudere a mano quando si vuole.
  *
- * I link con schema non web (instagram://, il pulsante "Apri Instagram"
- * dell'interstitial) vengono bloccati: la pagina resta caricata invece di
- * morire in errore.
+ * Logica storica mantenuta: UA ripulito dai token "wv" (Instagram serve alle
+ * WebView una shell degradata), sfondo bianco forzato, schema non web
+ * bloccati (instagram:// dell'interstitial "Apri Instagram").
  */
 class InstagramLoginActivity : ComponentActivity() {
 
@@ -39,6 +48,20 @@ class InstagramLoginActivity : ComponentActivity() {
     private var mobileUa: String = ""
     private val autoRetried = AtomicBoolean(false)
     private lateinit var webView: WebView
+
+    /** Pagine di verifica di sicurezza: qui il login NON e' finito. */
+    private fun isChallengeUrl(url: String): Boolean =
+        url.contains("update_risky_contactpoint") ||
+            url.contains("challenge_context") ||
+            url.contains("/challenge/") ||
+            url.contains("/checkpoint/")
+
+    private fun isLoginUrl(url: String): Boolean =
+        url.contains("/accounts/login")
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,7 +75,7 @@ class InstagramLoginActivity : ComponentActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             mobileUa = cleanWebViewUa(settings.userAgentString)
             settings.userAgentString = mobileUa
-            AppLogger.log("LOGIN", "UA in uso: ${settings.userAgentString}")
+            AppLogger.log("LOGIN", "UA in uso: " + settings.userAgentString)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             // La cache puo' contenere la shell rotta delle versioni prima
@@ -68,9 +91,9 @@ class InstagramLoginActivity : ComponentActivity() {
                         "(function(){try{document.documentElement.style.backgroundColor='#ffffff';" +
                             "document.body.style.backgroundColor='#ffffff'}catch(e){}})()"
                     ) { }
-                    // Diagnostica + retry automatico: se la pagina e' una shell
-                    // vuota (0 campi input, tipico dell'interstitial "Apri
-                    // Instagram"), riprovo con l'UA desktop
+                    // Diagnostica + retry automatico: se la pagina di login e'
+                    // una shell vuota (0 campi input, tipico dell'interstitial
+                    // "Apri Instagram"), riprovo con l'UA desktop
                     view.evaluateJavascript(
                         "(function(){try{var b=document.body;" +
                             "return document.querySelectorAll('input').length+'|'+(b?(b.innerText||'').length:0)" +
@@ -82,9 +105,13 @@ class InstagramLoginActivity : ComponentActivity() {
                         }
                         AppLogger.log("LOGIN", "Contenuto pagina (input|testo|sfondo): $decoded")
                         val inputs = decoded.substringBefore("|").toIntOrNull() ?: -1
-                        if (inputs == 0 && !autoRetried.get()) {
+                        // FIX v1.1.34: il retry con UA desktop scatta SOLO
+                        // sulla pagina di login: una challenge di sicurezza puo'
+                        // avere 0 input per un attimo e NON va mai ricaricata
+                        // mentre Ale la sta compilando.
+                        if (inputs == 0 && !autoRetried.get() && isLoginUrl(url)) {
                             autoRetried.set(true)
-                            AppLogger.log("LOGIN", "Pagina senza campi input: riprovo con UA desktop Chrome")
+                            AppLogger.log("LOGIN", "Pagina di login senza campi input: riprovo con UA desktop Chrome")
                             switchUa(1)
                         }
                     }
@@ -93,10 +120,27 @@ class InstagramLoginActivity : ComponentActivity() {
                     val names = cookies.split(";")
                         .mapNotNull { it.substringBefore("=").trim().takeIf { it.isNotBlank() } }
                     AppLogger.log("LOGIN", "Cookie presenti (nomi): ${names.joinToString(",")}")
-                    if (cookies.contains("sessionid=") && cookies.contains("ds_user_id=")) {
-                        AppLogger.log("LOGIN", "Login riuscito: trovo sessionid e ds_user_id")
-                        InstagramSession.get(applicationContext).saveWebCookies(cookies)
-                        view.post { finish() }
+                    val hasSession = cookies.contains("sessionid=") && cookies.contains("ds_user_id=")
+                    if (!hasSession) return
+                    // FIX v1.1.34: cookie salvati ogni volta che ci sono,
+                    // cosi' restano sempre freschi (anche durante la challenge)
+                    InstagramSession.get(applicationContext).saveWebCookies(cookies)
+                    when {
+                        isChallengeUrl(url) -> {
+                            AppLogger.log(
+                                "LOGIN",
+                                "Verifica di sicurezza Instagram rilevata ($url): NON chiudo, aspetto che Ale la completi"
+                            )
+                            toast("Instagram chiede una verifica di sicurezza: completala qui (email o telefono), poi premi Fatto")
+                        }
+                        isLoginUrl(url) -> {
+                            AppLogger.log("LOGIN", "Cookie presenti ma siamo ancora sulla pagina di login: aspetto")
+                        }
+                        else -> {
+                            AppLogger.log("LOGIN", "Login completo: raggiunta una pagina normale, chiudo")
+                            toast("Login riuscito")
+                            view.post { finish() }
+                        }
                     }
                 }
 
@@ -122,7 +166,46 @@ class InstagramLoginActivity : ComponentActivity() {
             }
             loadUrl("https://www.instagram.com/accounts/login/")
         }
-        setContentView(webView)
+
+        // FIX v1.1.34: bottone "Fatto" sempre visibile: e' Ale che decide
+        // quando chiudere, l'auto-chiusura scatta solo su una pagina normale
+        val doneButton = Button(this).apply {
+            text = "Fatto"
+            setOnClickListener {
+                val cookies = CookieManager.getInstance()
+                    .getCookie("https://www.instagram.com/").orEmpty()
+                if (cookies.contains("sessionid=") && cookies.contains("ds_user_id=")) {
+                    InstagramSession.get(applicationContext).saveWebCookies(cookies)
+                    AppLogger.log("LOGIN", "Fatto premuto: cookie di sessione salvati, chiudo")
+                    toast("Login salvato")
+                } else {
+                    AppLogger.log("LOGIN", "Fatto premuto senza cookie di sessione: login non completato")
+                    toast("Login non completato: nessuna sessione trovata")
+                }
+                finish()
+            }
+        }
+
+        val root = FrameLayout(this)
+        root.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        root.addView(
+            doneButton,
+            FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = 32
+                marginEnd = 32
+            }
+        )
+        setContentView(root)
 
         // Indietro: prima nella cronologia della WebView, poi chiudi
         onBackPressedDispatcher.addCallback(

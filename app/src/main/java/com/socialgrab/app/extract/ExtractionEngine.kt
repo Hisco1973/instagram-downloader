@@ -45,6 +45,11 @@ class ExtractionEngine(context: Context) {
             return content.copy(method = content.method.ifBlank { "nativo" })
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
+        } catch (e: SessionBlockedException) {
+            // FIX v1.1.34: sessione bloccata dalla verifica di sicurezza di
+            // Instagram: i siti di download non c'entrano (il problema e' il
+            // nostro login), si fallisce subito col messaggio chiaro per Ale
+            throw e
         } catch (e: Exception) {
             // FIX v1.1.33 (via di Ale): i siti di download subentrano anche
             // per i post THREADS che non idratano i media senza login

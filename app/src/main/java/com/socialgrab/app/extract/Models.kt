@@ -38,6 +38,8 @@ open class ExtractionException(message: String) : Exception(message)
 class NeedsLoginException(message: String) : ExtractionException(message)
 class PrivateContentException(message: String) : ExtractionException(message)
 class RateLimitException(message: String) : ExtractionException(message)
+/** FIX v1.1.34: la sessione e' bloccata da una verifica di sicurezza di Instagram (login da rifare e completare). */
+class SessionBlockedException(message: String) : ExtractionException(message)
 
 object JsonUtil {
     /** Decodifica le sequenze di escape tipiche dei JSON inline nelle pagine HTML. */
