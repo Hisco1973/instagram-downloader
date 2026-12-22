@@ -132,6 +132,8 @@ fun SettingsScreen(
                 }
             }
 
+            ThreadsAccountCard(viewModel)
+
             SettingsCard("Tema") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -296,6 +298,8 @@ fun SettingsScreen(
                 }) { Text("Controlla aggiornamenti") }
             }
 
+            BackupSection(viewModel)
+
             SettingsCard("Dati") {
                 Text(
                     "Elimina cronologia, archivio locale e sessione Instagram.",
@@ -328,7 +332,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+fun SettingsCard(title: String, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),

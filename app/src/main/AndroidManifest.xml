@@ -57,6 +57,13 @@
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- v1.1.35: login Threads separato (sessione su threads.net) -->
+        <activity
+            android:name=".ui.settings.ThreadsLoginActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- FIX v1.1.26: il DownloadWorker gira come foreground service dataSync
              cosi' Android non ammazza il job quando l'app va in background -->
         <service

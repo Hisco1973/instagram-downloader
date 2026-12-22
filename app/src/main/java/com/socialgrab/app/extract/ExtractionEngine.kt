@@ -26,7 +26,8 @@ class ExtractionEngine(context: Context) {
 
     private val session = InstagramSession.get(context)
     private val instagram = InstagramExtractor(context, session)
-    private val threads = ThreadsExtractor(context)
+    // v1.1.35: la sessione Threads serve al retry dei post che non idratano
+    private val threads = ThreadsExtractor(context, com.socialgrab.app.net.ThreadsSession.get(context))
     private val tiktok = TikTokExtractor(context)
     private val sites = SiteFallback(context.applicationContext)
 

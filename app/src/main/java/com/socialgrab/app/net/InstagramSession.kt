@@ -101,6 +101,17 @@ class InstagramSession(context: Context) {
         )
     }
 
+    /**
+     * v1.1.35 (backup): cookie grezzi per l'export del backup e ripristino
+     * completo (sessione + username) quando si importa un backup.
+     */
+    fun rawCookies(): String? = prefs.getString(KEY_COOKIES, null)
+
+    fun restore(cookies: String, savedUsername: String?) {
+        prefs.edit().putString(KEY_COOKIES, cookies).apply()
+        if (savedUsername != null) prefs.edit().putString(KEY_USERNAME, savedUsername).apply()
+    }
+
     fun logout() {
         prefs.edit().remove(KEY_COOKIES).remove(KEY_USERNAME).apply()
     }

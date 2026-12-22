@@ -11,7 +11,10 @@ import okhttp3.Request
  * (@utente/post/CODE) seguendo i redirect HTTP o cercandolo nell'HTML,
  * poi si scarica il post vero e si estraggono foto e video dal JSON.
  */
-class ThreadsExtractor(private val context: android.content.Context) {
+class ThreadsExtractor(
+    private val context: android.content.Context,
+    private val threadsSession: com.socialgrab.app.net.ThreadsSession? = null
+) {
 
     private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
@@ -72,6 +75,27 @@ class ThreadsExtractor(private val context: android.content.Context) {
                 if (bestHtml == null || html.length > bestHtml.length) {
                     bestHtml = html
                     bestUrl = candidateUrl
+                }
+            }
+        }
+        // v1.1.35 (richiesta di Ale): se da anonimi la pagina non porta
+        // media e la sessione Threads e' attiva, secondo giro con i cookie
+        // di login in prestito (stesso trucco delle storie Instagram):
+        // molti post non idratano i media da anonimi ma si aprono da
+        // autenticati.
+        val anonimoHaMedia = bestHtml?.let {
+            it.contains(""""video_versions"""") || it.contains(""""image_versions2"""")
+        } == true
+        if (!anonimoHaMedia && threadsSession?.isLoggedIn() == true) {
+            for (candidateUrl in candidates) {
+                val html = fetchPageWithSession(candidateUrl) ?: continue
+                val hasVideo = html.contains(""""video_versions"""")
+                val hasImages = html.contains(""""image_versions2"""")
+                log("Retry con sessione Threads " + candidateUrl + ": " + html.length + " byte, video_versions=" + hasVideo + ", image_versions2=" + hasImages)
+                if (hasVideo || hasImages) {
+                    bestHtml = html
+                    bestUrl = candidateUrl
+                    break
                 }
             }
         }
@@ -222,6 +246,24 @@ class ThreadsExtractor(private val context: android.content.Context) {
             return lastHttp
         }
         return url
+    }
+
+    /** v1.1.35: GET con i cookie della sessione Threads (login in prestito). */
+    private fun fetchPageWithSession(url: String): String? {
+        val client = threadsSession?.client ?: return null
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                log("GET con sessione " + url + " -> HTTP " + response.code + ", " + body.length + " byte")
+                if (response.isSuccessful) body else null
+            }
+        }.getOrNull()
     }
 
     /** GET con log di ogni risposta: codice, byte, URL, UA. */

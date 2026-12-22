@@ -55,6 +55,10 @@ interface ContentDao {
     @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
     fun observeCategories(): Flow<List<CategoryEntity>>
 
+    // v1.1.35 (backup completo): tutte le categorie in una lettura, per l'export
+    @Query("SELECT * FROM categories")
+    suspend fun getAllCategoriesOnce(): List<CategoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCategory(category: CategoryEntity)
 

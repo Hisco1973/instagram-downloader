@@ -49,15 +49,39 @@ class InstagramLoginActivity : ComponentActivity() {
     private val autoRetried = AtomicBoolean(false)
     private lateinit var webView: WebView
 
-    /** Pagine di verifica di sicurezza: qui il login NON e' finito. */
+    /**
+     * Pagine in cui il login NON e' finito. FIX v1.1.35: la lista copre
+     * TUTTI i passaggi di verifica di Meta. Il passo "Verifica mail" della
+     * challenge vive su URL (/emails, confirm_email) che la v1.1.34 non
+     * riconosceva: per quello la WebView si chiudeva dicendo "loggato"
+     * mentre Ale non aveva ancora messo la password.
+     */
     private fun isChallengeUrl(url: String): Boolean =
         url.contains("update_risky_contactpoint") ||
             url.contains("challenge_context") ||
             url.contains("/challenge/") ||
-            url.contains("/checkpoint/")
+            url.contains("/checkpoint/") ||
+            url.contains("/emails") ||
+            url.contains("confirm_email") ||
+            url.contains("two_factor") ||
+            url.contains("/accounts/signup") ||
+            url.contains("/signup") ||
+            url.contains("/login_activity")
 
     private fun isLoginUrl(url: String): Boolean =
         url.contains("/accounts/login")
+
+    /**
+     * FIX v1.1.35: l'UNICA pagina che chiude il login da sola. Qualsiasi
+     * altra pagina NON e' una prova di login riuscito: i cookie nel jar
+     * possono essere quelli VECCHI di una sessione in challenge appesa.
+     */
+    private fun isInstagramHome(url: String): Boolean {
+        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return false
+        val path = runCatching { android.net.Uri.parse(url).path }.getOrNull() ?: ""
+        return (host == "instagram.com" || host == "www.instagram.com") &&
+            (path.isNullOrEmpty() || path == "/")
+    }
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -78,6 +102,10 @@ class InstagramLoginActivity : ComponentActivity() {
             AppLogger.log("LOGIN", "UA in uso: " + settings.userAgentString)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            val stale = CookieManager.getInstance().getCookie("https://www.instagram.com/").orEmpty()
+            if (stale.contains("sessionid=")) {
+                AppLogger.log("LOGIN", "Sessione precedente trovata nella WebView (cookie vecchi): usa Ricomincia per pulire")
+            }
             // La cache puo' contenere la shell rotta delle versioni prima
             clearCache(true)
             clearFormData()
@@ -136,10 +164,18 @@ class InstagramLoginActivity : ComponentActivity() {
                         isLoginUrl(url) -> {
                             AppLogger.log("LOGIN", "Cookie presenti ma siamo ancora sulla pagina di login: aspetto")
                         }
-                        else -> {
-                            AppLogger.log("LOGIN", "Login completo: raggiunta una pagina normale, chiudo")
+                        isInstagramHome(url) -> {
+                            // FIX v1.1.35: l'unica pagina che chiude da sola.
+                            AppLogger.log("LOGIN", "Login completo: home di Instagram raggiunta, chiudo")
                             toast("Login riuscito")
                             view.post { finish() }
+                        }
+                        else -> {
+                            // FIX v1.1.35: qualsiasi altra pagina (es. il
+                            // passo "Verifica mail" della challenge) NON e'
+                            // una prova di login: si aspetta, chiude solo
+                            // Ale col bottone Fatto.
+                            AppLogger.log("LOGIN", "Pagina " + url + " non e' la home di Instagram: niente auto-chiusura, aspetto (usa Fatto per chiudere)")
                         }
                     }
                 }
@@ -167,6 +203,24 @@ class InstagramLoginActivity : ComponentActivity() {
             loadUrl("https://www.instagram.com/accounts/login/")
         }
 
+        // FIX v1.1.35: bottone "Ricomincia": butta via i cookie VECCHI (una
+        // sessione in challenge appesa avvelena la WebView: e' per questo che
+        // prima si chiudeva dicendo "loggato" senza che Ale mettesse la
+        // password) e ricarica la pagina di login pulita.
+        val restartButton = Button(this).apply {
+            text = "Ricomincia"
+            setOnClickListener {
+                AppLogger.log("LOGIN", "Ricomincia: cancello tutti i cookie e ricarico il login da zero")
+                autoRetried.set(false)
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().removeSessionCookies(null)
+                CookieManager.getInstance().flush()
+                webView.clearCache(true)
+                webView.reload()
+                toast("Cookie azzerati: pagina di login pulita")
+            }
+        }
+
         // FIX v1.1.34: bottone "Fatto" sempre visibile: e' Ale che decide
         // quando chiudere, l'auto-chiusura scatta solo su una pagina normale
         val doneButton = Button(this).apply {
@@ -176,8 +230,14 @@ class InstagramLoginActivity : ComponentActivity() {
                     .getCookie("https://www.instagram.com/").orEmpty()
                 if (cookies.contains("sessionid=") && cookies.contains("ds_user_id=")) {
                     InstagramSession.get(applicationContext).saveWebCookies(cookies)
-                    AppLogger.log("LOGIN", "Fatto premuto: cookie di sessione salvati, chiudo")
-                    toast("Login salvato")
+                    val ancoraInVerifica = webView.url?.let { isChallengeUrl(it) || isLoginUrl(it) } == true
+                    if (ancoraInVerifica) {
+                        AppLogger.log("LOGIN", "Fatto premuto ma la pagina e' ancora una verifica: sessione salvata, verifica NON completata")
+                        toast("Sessione salvata, ma la verifica di Instagram non risulta completata: se i download non vanno, rientra e completala")
+                    } else {
+                        AppLogger.log("LOGIN", "Fatto premuto: cookie di sessione salvati, chiudo")
+                        toast("Login salvato")
+                    }
                 } else {
                     AppLogger.log("LOGIN", "Fatto premuto senza cookie di sessione: login non completato")
                     toast("Login non completato: nessuna sessione trovata")
@@ -193,6 +253,17 @@ class InstagramLoginActivity : ComponentActivity() {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
+        )
+        root.addView(
+            restartButton,
+            FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                topMargin = 32
+                marginStart = 32
+            }
         )
         root.addView(
             doneButton,
