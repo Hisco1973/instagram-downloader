@@ -146,6 +146,10 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         selectedIds.clear()
     }
 
+    // v1.1.41: stato del dialog "Gia' scaricato" (dichiarato PRIMA del
+    // collector degli eventi, che lo usa nella when)
+    var alreadyDownloaded by remember { mutableStateOf<HomeEvent.AlreadyDownloaded?>(null) }
+
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
@@ -179,7 +183,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // v1.1.41 (richiesta di Ale): "se condivido o inserisco un link deve
     // controllare se l'ho gia' scaricato prima anche se l'ho messo 3 mesi
     // prima": dialog che dice QUANDO l'ho gia' scaricato, con scelta.
-    var alreadyDownloaded by remember { mutableStateOf<HomeEvent.AlreadyDownloaded?>(null) }
     alreadyDownloaded?.let { event ->
         AlertDialog(
             onDismissRequest = { alreadyDownloaded = null },
