@@ -213,7 +213,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Contenuto privato: serve il login Instagram")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: PrivateContentException) {
@@ -222,7 +222,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Contenuto non accessibile")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "contenuto non accessibile").take(140))
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: RateLimitException) {
@@ -235,7 +235,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, msg, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Attendi 1 minuto o accedi a Instagram")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "Instagram ha messo in attesa le richieste anonime (~1 minuto)")
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -258,6 +258,12 @@ class DownloadWorker(
                     com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
                 )
             }
+            // FIX v1.1.38: anche l'interruzione avvisa COSA si e' fermato
+            showErrorNotification(
+                SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
+                failureLabel(url, e),
+                "download interrotto: premi Riprova"
+            )
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: Exception) {
@@ -266,7 +272,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), e.message ?: "Download non riuscito")
+            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "errore").take(140))
             cancelProgressNotification(recordId)
             Result.failure()
         }
@@ -453,16 +459,48 @@ class DownloadWorker(
         notifySafe(id, notification)
     }
 
-    private fun showErrorNotification(id: Int, text: String) {
-        val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS)
+    /**
+     * FIX v1.1.38 (richiesta di Ale): la notifica di fallimento deve dire
+     * COSA e' fallito, non un generico "Download non riuscito": "storia di
+     * maddielena__", "post di pucchiacca2026". Ora cosa + perche', sul canale
+     * con SUONO come le notifiche di successo.
+     */
+    private fun showErrorNotification(id: Int, cosa: String, perche: String) {
+        val text = if (perche.isBlank()) cosa else cosa + ": " + perche
+        val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS_DONE)
             .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("SocialGrab")
+            .setContentTitle("Download fallito")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent())
             .setAutoCancel(true)
-            .setTimeoutAfter(8000)
+            .setTimeoutAfter(15000)
             .build()
         notifySafe(id, notification)
+    }
+
+    /**
+     * FIX v1.1.38 (richiesta di Ale): etichetta umana del contenuto fallito.
+     * L'account si prende dal messaggio d'errore (spesso cita @utente),
+     * altrimenti dall'URL (le storie contengono lo username).
+     */
+    private fun failureLabel(url: String, e: Throwable?): String {
+        val fromError = e?.message?.let { msg ->
+            Regex("""@([A-Za-z0-9._]{2,30})""").find(msg)?.groupValues?.get(1)
+        }
+        val storyUser = Regex("""/stories/([A-Za-z0-9._]+)""").find(url)?.groupValues?.get(1)
+            ?.takeIf { !it.equals("highlights", true) }
+        val account = (fromError ?: storyUser).orEmpty()
+        val isHighlight = url.contains("/stories/highlights") || url.contains("/highlight/")
+        return when {
+            isHighlight -> if (account.isBlank()) "evidenza Instagram" else "evidenza di $account"
+            storyUser != null -> "storia di $account"
+            url.contains("/reel/") -> if (account.isBlank()) "reel Instagram" else "reel di $account"
+            url.contains("/p/") || url.contains("/tv/") -> if (account.isBlank()) "post Instagram" else "post di $account"
+            url.contains("threads.") -> if (account.isBlank()) "post Threads" else "post Threads di $account"
+            url.contains("tiktok.") -> "video TikTok"
+            else -> "contenuto"
+        }
     }
 
     /** Rimuove la notifica di progresso del record: mai notifiche lasciate appiccicate. */

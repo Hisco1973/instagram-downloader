@@ -172,12 +172,25 @@ object UpdateChecker {
         runCatching { context.startActivity(intent) }
         // FIX v1.1.26 (richiesta di Ale): quando parte l'installazione
         // dell'aggiornamento l'app deve CHIUDERSI COMPLETAMENTE, non restare
-        // aperta ne' in background: altrimenti la vecchia versione rimane viva
-        // e la nuova APK installata non parte finche' Ale non la chiude a mano.
+        // aperta ne' in background.
+        // FIX v1.1.38 (dal log di Ale: "NON SI CHIUDE, resta in esecuzione nel
+        // task manager"): il kill del processo DA SOLO non basta, perche'
+        // WorkManager RIAVVIA il processo per i job pendenti (i retry dei
+        // download) e il servizio foreground e' sticky. Prima del kill:
+        // cancelAllWork + notifiche via. Poi kill + exit come cintura e
+        // bretelle.
+        runCatching {
+            androidx.work.WorkManager.getInstance(context).cancelAllWork()
+        }
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.cancelAll()
+        }
         runCatching {
             (context as? android.app.Activity)?.finishAffinity()
         }
         android.os.Process.killProcess(android.os.Process.myPid())
+        kotlin.system.exitProcess(0)
     }
 }
 

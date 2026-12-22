@@ -1889,6 +1889,30 @@ class WebViewExtractor(private val context: Context) {
             }
         }
 
+        // FIX v1.1.38 (dal log di Ale): il poll del DOM e il click dei bottoni
+        // "download" si programmano UNA volta sola per tentativo, da qualunque
+        // ramo di onPageFinished arrivi (il click della sezione su saveclip
+        // NON cambia pagina: prima il poll non partiva MAI e i risultati del
+        // sito che FUNZIONA non venivano guardati da nessuno).
+        val watchScheduled = AtomicBoolean(false)
+        fun scheduleResultsWatch(view: WebView) {
+            if (!watchScheduled.compareAndSet(false, true)) return
+            for (i in 1..14) {
+                mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 3000L)
+            }
+            // il click dei bottoni si tenta a 15s e a 30s: i risultati dei
+            // siti lenti arrivano dopo
+            for (at in longArrayOf(15000, 30000)) {
+                mainHandler.postDelayed({
+                    if (!done.get() && captured.isEmpty() && downloadUrls.isEmpty()) {
+                        view.evaluateJavascript(clickDownloadButtonsJs()) { r ->
+                            AppLogger.log("SITI", "Click bottoni download: " + r)
+                        }
+                    }
+                }, at)
+            }
+        }
+
         mainHandler.post {
             try {
                 val webView = WebView(context.applicationContext)
@@ -1938,27 +1962,20 @@ class WebViewExtractor(private val context: Context) {
                             // la sezione puo' cambiare pagina (nuovo onPageFinished) o
                             // restare nella stessa: comunque il form si riempie dopo poco
                             scheduleFormFill(view)
+                            // FIX v1.1.38 (dal log di Ale): su saveclip il click della
+                            // sezione NON cambia pagina, quindi il secondo onPageFinished
+                            // non arriva MAI e poll/clicker non partivano: si programmano
+                            // anche qui, una volta sola
+                            scheduleResultsWatch(view)
                             return
                         }
                         // 2) incolla il valore nel form e premi il bottone
-                        //    (FIX v1.1.36: con RETRY, vedi scheduleFormFill)
-                        scheduleFormFill(view)
-                        // 3) FIX v1.1.36: dopo l'invio si rilegge il DOM ogni 3 secondi
-                        //    FINO A FINE TEMPO (prima si fermava a 28s e i siti lenti
-                        //    venivano lasciati a meta')
-                        for (i in 1..14) {
-                            mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 3000L)
-                        }
-                        // FIX v1.1.36: alcuni siti mostrano i risultati dietro un
-                        // bottone "Download" dentro una card con immagine/video:
-                        // se dopo 15s non abbiamo ancora niente, li clicchiamo (max 3)
-                        mainHandler.postDelayed({
-                            if (!done.get() && captured.isEmpty()) {
-                                view.evaluateJavascript(clickDownloadButtonsJs()) { r ->
-                                    AppLogger.log("SITI", "Click bottoni download: " + r)
-                                }
-                            }
-                        }, 15000)
+                        //    (FIX v1.1.36: con RETRY, vedi scheduleFormFill).
+                        //    FIX v1.1.38: dopo il primo SUBMITTED niente piu'
+                        //    riempimenti: le pagine dei risultati hanno ancora
+                        //    l'input e ricominciare da capo buttava tempo
+                        if (!submitted.get()) scheduleFormFill(view)
+                        scheduleResultsWatch(view)
                     }
                 }
                 // FIX v1.1.37 (dal log di Ale): saveclip trova le storie ma i media
@@ -2085,12 +2102,13 @@ class WebViewExtractor(private val context: Context) {
             "return 'NO_BUTTON_ENTER';}catch(e){return 'ERR:'+e.message;}})()"
     }
 
-    /** JS (v1.1.37, dal log di Ale): clicca i bottoni "Download" dei risultati.
-     * Su saveclip i risultati c'erano ma i bottoni sono link spogli senza
-     * immagine nel contenitore e il vecchio selettore li saltava: ora si
-     * cliccano anche quelli (prima i bottoni dentro card con media, poi gli
-     * altri, max 4), saltando i link che puntano gia' a un media diretto
-     * (quelli li prende il poll del DOM) e i link agli store delle app. */
+    /** JS (v1.1.38, dal log di Ale): clicca i bottoni "Download" dei risultati
+     * senza mai navigare: la v1.1.37 cliccava anche le voci del menu' tipo
+     * "Instagram Video Downloader" e la WebView vagava per il sito (nel log
+     * il giro della morte su storysaver/snapgram/snapinsta). Regole: bottoni
+     * e [role=button] sempre candidati; <a> con href reale SOLO se ha
+     * l'attributo download (scaricamento vero, lo prende il listener); <a>
+     * che punta a un media diretto saltato (lo prende il poll del DOM). */
     private fun clickDownloadButtonsJs(): String {
         return "(function(){try{var n=0;" +
             "function vis(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0;}" +
@@ -2099,8 +2117,10 @@ class WebViewExtractor(private val context: Context) {
             "for(var i=0;i<bs.length;i++){var b=bs[i];" +
             "var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();" +
             "if(!/download|scarica|salva|save/.test(t))continue;if(!vis(b))continue;" +
-            "if(b.tagName=='A'){var h=b.href||'';" +
-            "if(/scontent|cdninstagram|fbcdn|\\.mp4|\\.jpg|\\.jpeg|\\.webp|\\.png|play\\.google|apps\\.apple/i.test(h))continue;}" +
+            "if(b.tagName=='A'){var h=b.getAttribute('href')||'';" +
+            "var real=h&&h.charAt(0)!='#'&&h.indexOf('javascript')!=0;" +
+            "if(real){if(!b.hasAttribute('download'))continue;" +
+            "if(/play\\.google|apps\\.apple/i.test(h))continue;}}" +
             "var p=b.closest('div,li,article,section');" +
             "if(p&&p.querySelector('img,video')){withM.push(b);}else{plain.push(b);}}" +
             "var all=withM.concat(plain);" +
@@ -2108,14 +2128,24 @@ class WebViewExtractor(private val context: Context) {
             "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
     }
 
-    /** JS (v1.1.36): fotografia della pagina quando un sito non produce media. */
+    /** JS (v1.1.38): fotografia della pagina quando un sito non produce media.
+     * NOVITA' (dal log di Ale): dl = href o tag dei primi 8 bottoni "download"
+     * (per capire come il sito serve i media: link diretto, proxy, bottone JS)
+     * e imgs = i primi 3 src delle immagini (per capire se le anteprime sono
+     * URL diretti del CDN che il poll del DOM dovrebbe catturare). */
     private val DIAG_JS = "(function(){try{var t=(document.title||'').slice(0,80);" +
         "var txt=((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,300);" +
         "var links=document.querySelectorAll('a[href]').length;" +
         "var imgs=document.querySelectorAll('img').length;" +
         "var vids=document.querySelectorAll('video').length;" +
         "var captcha=document.querySelector('iframe[src*=captcha],iframe[src*=challenge],[class*=captcha],[id*=captcha]')?1:0;" +
-        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha});}catch(e){return 'ERR:'+e.message;}})()"
+        "var dls=[];var es=document.querySelectorAll('a,button,[role=button]');" +
+        "for(var i=0;i<es.length&&dls.length<8;i++){var el=es[i];" +
+        "var et=((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase();" +
+        "if(/download|scarica|salva/.test(et)){dls.push((el.getAttribute('href')||('btn:'+el.tagName)).slice(0,90));}}" +
+        "var isrc=[];var ims=document.querySelectorAll('img');" +
+        "for(var j=0;j<ims.length&&isrc.length<3;j++){isrc.push((ims[j].src||'').slice(0,100));}" +
+        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha,dl:dls,imgs:isrc});}catch(e){return 'ERR:'+e.message;}})()"
 
     /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
     /** JS (v1.1.37): raccoglie tutti gli URL media presenti nel DOM dei
