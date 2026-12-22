@@ -1841,6 +1841,8 @@ class WebViewExtractor(private val context: Context) {
     ): List<String> = withContext(Dispatchers.IO) {
         AppLogger.log("SITI", "Apertura " + siteUrl)
         val captured = Collections.synchronizedSet(LinkedHashSet<String>())
+        // FIX v1.1.37: media che il sito serve come download vero (listener qui sotto)
+        val downloadUrls = Collections.synchronizedSet(LinkedHashSet<String>())
         val latch = CountDownLatch(1)
         val done = AtomicBoolean(false)
         val sectionDone = AtomicBoolean(false)
@@ -1959,6 +1961,19 @@ class WebViewExtractor(private val context: Context) {
                         }, 15000)
                     }
                 }
+                // FIX v1.1.37 (dal log di Ale): saveclip trova le storie ma i media
+                // partono come DOWNLOAD veri (Content-Disposition), che la WebView
+                // non naviga: senza questo listener quegli URL andavano persi.
+                webView.setDownloadListener { dlUrl, _, _, mime, _ ->
+                    val u = dlUrl.orEmpty()
+                    if (u.isNotEmpty() && (isDownloaderResultUrl(u) ||
+                        (mime ?: "").startsWith("video") || (mime ?: "").startsWith("image"))
+                    ) {
+                        AppLogger.log("SITI", "Media da download del sito: " + u.take(140))
+                        downloadUrls.add(u)
+                        if (done.compareAndSet(false, true)) latch.countDown()
+                    }
+                }
                 webView.loadUrl(siteUrl)
             } catch (e: Exception) {
                 AppLogger.log("SITI", "Errore creazione WebView: " + e.message)
@@ -1992,7 +2007,7 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return@withContext captured.toList().filter { isDownloaderResultUrl(it) }
+        return@withContext (captured.toList().filter { isDownloaderResultUrl(it) } + downloadUrls.toList()).distinct()
     }
 
     /** True se l'URL sembra proprio un media scaricabile (CDN noti o estensione media). */
@@ -2029,32 +2044,67 @@ class WebViewExtractor(private val context: Context) {
             "if(r.width>0&&r.height>0){els[i].click();return 'CLICKED:'+t.trim();}}}}catch(e){}return 'NO_SECTION';})()"
     }
 
-    /** JS: incolla il valore nel primo input di testo visibile e preme il bottone di download. */
+    /** JS (v1.1.37, dal log di Ale): incolla il valore nel primo input o
+     * textarea visibile, CERCANDO ANCHE DENTRO GLI IFRAME same-origin (su
+     * snapgram e storiesig l'input non risultava mai visibile nel documento
+     * principale), e preme il bottone GIUSTO: prima quello dentro il form
+     * dell'input, poi quello nel contenitore vicino, poi uno globale ma
+     * escludendo i link di navigazione (su storysaver veniva cliccata la voce
+     * "Downloader" del menu' invece del bottone del form). Ultima spiaggia:
+     * simula l'invio con il tasto Enter. */
     private fun fillFormJs(value: String): String {
         return "(function(){try{" +
-            "var ins=Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(i){" +
+            "function vis(el){var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+            "function inputsOf(doc){return Array.prototype.slice.call(doc.querySelectorAll('input,textarea'))" +
+            ".filter(function(i){if((i.tagName||'').toLowerCase()=='textarea')return true;" +
             "var t=(i.type||'text').toLowerCase();return t=='text'||t=='url'||t=='search'||t=='tel'||t=='';})" +
-            ".filter(function(i){var r=i.getBoundingClientRect();return r.width>0&&r.height>0;});" +
+            ".filter(vis);}" +
+            "var doc=document;var ins=inputsOf(doc);" +
+            "if(ins.length==0){var fr=document.querySelectorAll('iframe');" +
+            "for(var f=0;f<fr.length;f++){try{var fd=fr[f].contentDocument;" +
+            "if(fd){var fi=inputsOf(fd);if(fi.length>0){doc=fd;ins=fi;break;}}}catch(e){}}}" +
             "if(ins.length==0)return 'NO_INPUT';" +
-            "var inp=ins[0];var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(inp),'value');" +
-            "if(d&&d.set){d.set.call(inp," + jsString(value) + ")}else{inp.value=" + jsString(value) + "}" +
+            "var inp=ins[0];var pd=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(inp),'value');" +
+            "if(pd&&pd.set){pd.set.call(inp," + jsString(value) + ")}else{inp.value=" + jsString(value) + "}" +
             "inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));" +
-            "var bs=Array.prototype.slice.call(document.querySelectorAll('button,input[type=submit],a[role=button]'));" +
+            "function txt(el){return ((el.textContent||'')+' '+(el.value||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'')).toLowerCase();}" +
+            "function pick(list){for(var i=0;i<list.length;i++){var el=list[i];" +
+            "if(!/download|scarica|search|cerca|start|convert|submit|get|load|paste|incolla|go|invia/.test(txt(el)))continue;" +
+            "if(!vis(el))continue;" +
+            "if(el.tagName=='A'){var h=el.getAttribute('href')||'';if(h&&h.charAt(0)!='#'&&h.indexOf('javascript')!=0)continue;}" +
+            "return el;}return null;}" +
             "var btn=null;" +
-            "for(var i=0;i<bs.length;i++){var t=((bs[i].textContent||'')+' '+(bs[i].value||'')+' '+(bs[i].getAttribute('aria-label')||'')).toLowerCase();" +
-            "if(/download|scarica|search|cerca|start|convert|submit|get|load/.test(t)){var r=bs[i].getBoundingClientRect();" +
-            "if(r.width>0&&r.height>0){btn=bs[i];break;}}}" +
-            "if(!btn&&inp.form){btn=inp.form.querySelector('button[type=submit],input[type=submit],button');}" +
-            "if(!btn)return 'NO_BUTTON';" +
-            "btn.click();return 'SUBMITTED';}catch(e){return 'ERR:'+e.message;}})()"
+            "if(inp.form){btn=pick(Array.prototype.slice.call(inp.form.querySelectorAll('button,input[type=submit],a[role=button]')));" +
+            "if(!btn){btn=inp.form.querySelector('button[type=submit],input[type=submit],button:not([type=button])');}}" +
+            "if(!btn){var pc=inp.closest('div,section,fieldset');" +
+            "if(pc){btn=pick(Array.prototype.slice.call(pc.querySelectorAll('button,input[type=submit],a[role=button]')));}}" +
+            "if(!btn){btn=pick(Array.prototype.slice.call(doc.querySelectorAll('button,input[type=submit],a[role=button]')));}" +
+            "if(btn&&vis(btn)){btn.click();return 'SUBMITTED';}" +
+            "try{inp.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',keyCode:13,which:13}));" +
+            "inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:'Enter',keyCode:13,which:13}));}catch(e){}" +
+            "return 'NO_BUTTON_ENTER';}catch(e){return 'ERR:'+e.message;}})()"
     }
 
-    /** JS (v1.1.36): clicca i bottoni "Download" dentro le card dei risultati. */
+    /** JS (v1.1.37, dal log di Ale): clicca i bottoni "Download" dei risultati.
+     * Su saveclip i risultati c'erano ma i bottoni sono link spogli senza
+     * immagine nel contenitore e il vecchio selettore li saltava: ora si
+     * cliccano anche quelli (prima i bottoni dentro card con media, poi gli
+     * altri, max 4), saltando i link che puntano gia' a un media diretto
+     * (quelli li prende il poll del DOM) e i link agli store delle app. */
     private fun clickDownloadButtonsJs(): String {
-        return "(function(){try{var n=0;var bs=Array.prototype.slice.call(document.querySelectorAll('button,a[role=button]'));" +
-            "for(var i=0;i<bs.length&&n<3;i++){var b=bs[i];var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')).toLowerCase();" +
-            "if(!/download|scarica|salva/.test(t))continue;var r=b.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;" +
-            "var p=b.closest('div,li,article');if(!p||!p.querySelector('img,video'))continue;b.click();n++;}" +
+        return "(function(){try{var n=0;" +
+            "function vis(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0;}" +
+            "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button]'));" +
+            "var withM=[],plain=[];" +
+            "for(var i=0;i<bs.length;i++){var b=bs[i];" +
+            "var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();" +
+            "if(!/download|scarica|salva|save/.test(t))continue;if(!vis(b))continue;" +
+            "if(b.tagName=='A'){var h=b.href||'';" +
+            "if(/scontent|cdninstagram|fbcdn|\\.mp4|\\.jpg|\\.jpeg|\\.webp|\\.png|play\\.google|apps\\.apple/i.test(h))continue;}" +
+            "var p=b.closest('div,li,article,section');" +
+            "if(p&&p.querySelector('img,video')){withM.push(b);}else{plain.push(b);}}" +
+            "var all=withM.concat(plain);" +
+            "for(var j=0;j<all.length&&n<4;j++){all[j].click();n++;}" +
             "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
     }
 
@@ -2068,12 +2118,19 @@ class WebViewExtractor(private val context: Context) {
         "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha});}catch(e){return 'ERR:'+e.message;}})()"
 
     /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
+    /** JS (v1.1.37): raccoglie tutti gli URL media presenti nel DOM dei
+     * risultati del sito, ANCHE dentro gli iframe same-origin: alcuni siti
+     * (vedi log di Ale) disegnano form e risultati dentro un iframe e il
+     * poll del documento principale non li vedeva. */
     private val POLL_DOM_JS = "(function(){var out=[];var seen={}" +
         "function add(u){if(u&&u.indexOf('http')==0&&!seen[u]){seen[u]=1;out.push(u);}}" +
-        "var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){add(as[i].href);}" +
-        "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){add(vs[i].currentSrc||vs[i].src);" +
+        "function scan(doc){var as=doc.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){add(as[i].href);}" +
+        "var vs=doc.querySelectorAll('video');for(var i=0;i<vs.length;i++){add(vs[i].currentSrc||vs[i].src);" +
         "var s=vs[i].querySelector('source');if(s){add(s.src);}}" +
-        "var im=document.querySelectorAll('img');for(var i=0;i<im.length;i++){add(im[i].src);}" +
+        "var im=doc.querySelectorAll('img');for(var i=0;i<im.length;i++){add(im[i].src);}}" +
+        "try{scan(document);}catch(e){}" +
+        "var fr=document.querySelectorAll('iframe');for(var f=0;f<fr.length;f++){" +
+        "try{if(fr[f].contentDocument){scan(fr[f].contentDocument);}}catch(e){}}" +
         "return JSON.stringify(out);})()"
 
 }
