@@ -367,6 +367,11 @@ fun HistoryScreen(
                 viewModel.delete(content, deleteFiles)
                 detail = null
             },
+            onDeleteFiles = { paths, gallery ->
+                viewModel.deleteFiles(content, paths, gallery) { updated ->
+                    detail = updated
+                }
+            },
             onSaveToGallery = { paths, onDone, categoryFolder ->
                 viewModel.saveToGallery(content, paths, onDone, categoryFolder)
             },
@@ -526,6 +531,7 @@ private fun DetailDialog(
     onOpen: () -> Unit,
     onReload: () -> Unit,
     onDelete: (deleteFiles: Boolean) -> Unit,
+    onDeleteFiles: (paths: List<String>, deleteGallery: Boolean) -> Unit,
     onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit, categoryFolder: String?) -> Unit,
     onSetCategories: (List<String>) -> Unit
 ) {
@@ -537,6 +543,10 @@ private fun DetailDialog(
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     var confirmDelete by remember { mutableStateOf(false) }
     var askFiles by remember { mutableStateOf(false) }
+    // v1.1.36: cancellazione dei file selezionati (singoli) nel post
+    var warnDeleteAllFiles by remember { mutableStateOf(false) }
+    var askGalleryCopies by remember { mutableStateOf(false) }
+    var confirmDeleteFiles by remember { mutableStateOf(false) }
     // v1.1.18: categorie/tag + cartella categoria al salvataggio
     var showCategories by remember { mutableStateOf(false) }
     var askSaveFolder by remember { mutableStateOf(false) }
@@ -710,7 +720,7 @@ private fun DetailDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "Tocca i file da scaricare sul telefono",
+                            "Tocca i file da scaricare o da cancellare",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -723,9 +733,96 @@ private fun DetailDialog(
                             },
                             enabled = selectedCount > 0
                         ) {
-                            Text("Scarica selezione ($selectedCount)")
+                            Text("Scarica ($selectedCount)")
+                        }
+                        // v1.1.36 (richiesta di Ale): cancella SOLO i file
+                        // selezionati dal post (dall'archivio dell'app e, se
+                        // conferma, anche dalle copie in Galleria/Download)
+                        Button(
+                            onClick = {
+                                if (selectedCount == files.size) warnDeleteAllFiles = true
+                                else if (content.savedToGallery || content.savedToDownloads) askGalleryCopies = true
+                                else confirmDeleteFiles = true
+                            },
+                            enabled = selectedCount > 0
+                        ) {
+                            Text("Elimina ($selectedCount)", color = androidx.compose.ui.graphics.Color(0xFFEF4444))
                         }
                     }
+                }
+                if (warnDeleteAllFiles) {
+                    AlertDialog(
+                        onDismissRequest = { warnDeleteAllFiles = false },
+                        title = { Text("Cancellare tutto il post?") },
+                        text = {
+                            Text(
+                                "Hai selezionato TUTTI i ${files.size} file del post: cancellando anche l'ultimo, il post verra' eliminato dall'archivio" +
+                                    (if (content.savedToGallery || content.savedToDownloads) " insieme alle copie salvate in Galleria." else ".")
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                warnDeleteAllFiles = false
+                                onDeleteFiles(files.toList(), true)
+                                selectMode = false
+                                selected.clear()
+                            }) { Text("Si', cancella tutto") }
+                        },
+                        dismissButton = {
+                            Button(onClick = { warnDeleteAllFiles = false }) { Text("No") }
+                        }
+                    )
+                }
+                if (askGalleryCopies) {
+                    AlertDialog(
+                        onDismissRequest = { askGalleryCopies = false },
+                        title = { Text("Cancellare anche le copie in Galleria?") },
+                        text = {
+                            Text(
+                                "Questo post e' stato salvato anche sul telefono (Galleria/Download). " +
+                                    "Vuoi cancellare le copie dei file selezionati anche da li'?"
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                askGalleryCopies = false
+                                onDeleteFiles(files.filter { selected[it] == true }, true)
+                                selectMode = false
+                                selected.clear()
+                            }) { Text("Si', anche Galleria") }
+                        },
+                        dismissButton = {
+                            Button(onClick = {
+                                askGalleryCopies = false
+                                onDeleteFiles(files.filter { selected[it] == true }, false)
+                                selectMode = false
+                                selected.clear()
+                            }) { Text("No, solo archivio") }
+                        }
+                    )
+                }
+                if (confirmDeleteFiles) {
+                    AlertDialog(
+                        onDismissRequest = { confirmDeleteFiles = false },
+                        title = { Text("Cancellare i file selezionati?") },
+                        text = {
+                            Text(
+                                "${files.count { selected[it] == true }} file verranno cancellati dall'archivio dell'app. " +
+                                    "Il post resta con gli altri file."
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                confirmDeleteFiles = false
+                                onDeleteFiles(files.filter { selected[it] == true }, false)
+                                selectMode = false
+                                selected.clear()
+                            }) { Text("Si', cancella") }
+                        },
+                        dismissButton = {
+                            Button(onClick = { confirmDeleteFiles = false }) { Text("No") }
+                        }
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
 

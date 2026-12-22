@@ -85,6 +85,71 @@ class ContentRepository(private val context: Context) {
     }
 
     /**
+     * v1.1.36 (richiesta di Ale): cancellazione dei FILE SINGOLI selezionati
+     * dentro un post (es. su 5 file ne tolgo 3). Cancella dall'archivio
+     * interno dell'app (filesDir/media) i file scelti, le loro miniature
+     * leggere e, se Ale lo chiede, anche le COPIE salvate in
+     * Galleria/Download (i nomi si ricostruiscono con la stessa formula del
+     * salvataggio). La riga del post resta, con i file rimasti.
+     */
+    suspend fun deleteFiles(id: Long, paths: List<String>, deleteGalleryCopies: Boolean): Boolean {
+        val entity = dao.getById(id) ?: return false
+        val mediaPaths = entity.localPaths.filter { !it.endsWith("metadata.txt") }
+        val toDelete = paths.filter { mediaPaths.contains(it) }.distinct()
+        if (toDelete.isEmpty()) return false
+        withContext(Dispatchers.IO) {
+            toDelete.forEach { path ->
+                runCatching { File(path).takeIf { it.exists() }?.delete() }
+                runCatching {
+                    File(File(File(context.filesDir, "thumbs"), id.toString()),
+                        File(path).nameWithoutExtension + ".jpg").delete()
+                }
+            }
+            if (deleteGalleryCopies) {
+                runCatching { deleteSavedCopiesForPaths(entity, toDelete) }
+                    .onFailure { AppLogger.log("REPO", "Copie in galleria non cancellate: " + (it.message ?: "?")) }
+            }
+        }
+        val remaining = entity.localPaths - toDelete.toSet()
+        dao.updateLocalPaths(id, remaining)
+        AppLogger.log("REPO", "Eliminati " + toDelete.size + " file dal record #" + id + " (restano " + remaining.size + " percorsi)")
+        return true
+    }
+
+    /**
+     * v1.1.36: come deleteSavedCopies ma SOLO per i file selezionati (i nomi
+     * delle copie in Galleria/Download si ricostruiscono dagli indici).
+     */
+    private fun deleteSavedCopiesForPaths(entity: ContentEntity, paths: List<String>) {
+        val mediaPaths = entity.localPaths.filter { !it.endsWith("metadata.txt") }
+        if (mediaPaths.isEmpty()) return
+        val names = mutableSetOf<String>()
+        val platform = entity.platform.name.lowercase()
+        val homeAuthor = entity.author.ifBlank { "autore" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val date = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ITALY).format(Date(entity.createdAt))
+        paths.forEach { path ->
+            val index = mediaPaths.indexOf(path)
+            val suffix = if (mediaPaths.size > 1) "_" + (index + 1) else ""
+            names.add(platform + "_" + homeAuthor + "_" + date + suffix + "." + File(path).extension)
+        }
+        val histAuthor = entity.author.ifBlank { "post" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "")
+        paths.forEach { path ->
+            names.add("SocialGrab_" + histAuthor + "_" + entity.id + "_" + File(path).name)
+        }
+        var removed = 0
+        for (name in names) {
+            val isVideo = name.endsWith(".mp4", true) || name.endsWith(".webm", true)
+            removed += MediaSaver.deleteAllGalleryCopies(context, name, isVideo)
+            removed += MediaSaver.deleteAllDownloadsCopies(context, name)
+        }
+        if (removed > 0) {
+            AppLogger.log("REPO", "Copie sul telefono cancellate (" + paths.size + " file selezionati): " + removed)
+        }
+    }
+
+    /**
      * FIX v1.1.27: cancella dal telefono le copie salvate in Galleria/Download
      * per questo record. I nomi dei file salvati sono deterministici, quindi
      * si ricostruiscono dall'entity (funziona anche per i salvataggi fatti

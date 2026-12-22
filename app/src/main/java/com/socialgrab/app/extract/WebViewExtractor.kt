@@ -1867,6 +1867,26 @@ class WebViewExtractor(private val context: Context) {
             }
         }
 
+        // FIX v1.1.36 (dal log di Ale: snapgram rispondeva "NO_INPUT"): molti
+        // siti disegnano il form con JavaScript DOPO il caricamento della
+        // pagina; prima il form si riempiva UNA volta sola dopo 1.2s e se
+        // l'input non era ancora spuntato il sito veniva buttato via. Ora
+        // si riprova finche' il form non risulta SUBMITTED.
+        fun trySubmit(view: WebView) {
+            if (done.get() || submitted.get()) return
+            view.evaluateJavascript(fillFormJs(value)) { r ->
+                AppLogger.log("SITI", "Form del sito: " + r)
+                if (r != null && r.contains("SUBMITTED")) {
+                    submitted.set(true)
+                }
+            }
+        }
+        fun scheduleFormFill(view: WebView) {
+            for (delay in longArrayOf(1200, 3000, 5000, 8000, 12000, 16000)) {
+                mainHandler.postDelayed({ if (!done.get()) trySubmit(view) }, delay)
+            }
+        }
+
         mainHandler.post {
             try {
                 val webView = WebView(context.applicationContext)
@@ -1914,30 +1934,29 @@ class WebViewExtractor(private val context: Context) {
                                 AppLogger.log("SITI", "Click sezione: " + r)
                             }
                             // la sezione puo' cambiare pagina (nuovo onPageFinished) o
-                            // restare nella stessa: comunque il form si riempie dopo 2.5s
-                            mainHandler.postDelayed({
-                                if (!done.get() && !submitted.getAndSet(true)) {
-                                    view.evaluateJavascript(fillFormJs(value)) { r ->
-                                        AppLogger.log("SITI", "Form del sito: " + r)
-                                    }
-                                }
-                            }, 2500)
+                            // restare nella stessa: comunque il form si riempie dopo poco
+                            scheduleFormFill(view)
                             return
                         }
-                        // 2) incolla il valore nel form e premi il bottone (una volta sola)
-                        if (!submitted.getAndSet(true)) {
-                            mainHandler.postDelayed({
-                                if (!done.get()) {
-                                    view.evaluateJavascript(fillFormJs(value)) { r ->
-                                        AppLogger.log("SITI", "Form del sito: " + r)
-                                    }
+                        // 2) incolla il valore nel form e premi il bottone
+                        //    (FIX v1.1.36: con RETRY, vedi scheduleFormFill)
+                        scheduleFormFill(view)
+                        // 3) FIX v1.1.36: dopo l'invio si rilegge il DOM ogni 3 secondi
+                        //    FINO A FINE TEMPO (prima si fermava a 28s e i siti lenti
+                        //    venivano lasciati a meta')
+                        for (i in 1..14) {
+                            mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 3000L)
+                        }
+                        // FIX v1.1.36: alcuni siti mostrano i risultati dietro un
+                        // bottone "Download" dentro una card con immagine/video:
+                        // se dopo 15s non abbiamo ancora niente, li clicchiamo (max 3)
+                        mainHandler.postDelayed({
+                            if (!done.get() && captured.isEmpty()) {
+                                view.evaluateJavascript(clickDownloadButtonsJs()) { r ->
+                                    AppLogger.log("SITI", "Click bottoni download: " + r)
                                 }
-                            }, 1200)
-                        }
-                        // 3) dopo l'invio si rilegge il DOM finche' non spuntano i risultati
-                        for (delay in longArrayOf(4000, 7000, 10000, 13000, 16000, 20000, 24000, 28000)) {
-                            mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, delay)
-                        }
+                            }
+                        }, 15000)
                     }
                 }
                 webView.loadUrl(siteUrl)
@@ -1949,6 +1968,24 @@ class WebViewExtractor(private val context: Context) {
 
         latch.await(timeoutSeconds, TimeUnit.SECONDS)
         done.set(true)
+        // FIX v1.1.36: se il sito non ha prodotto niente, si fotografa la
+        // pagina (titolo, testo visibile, link/immagini, captcha?): il log
+        // dice PERCHE' e' fallito, non solo "nessun media trovato"
+        if (captured.isEmpty()) {
+            val diagLatch = CountDownLatch(1)
+            mainHandler.post {
+                val view = webViewRef.get()
+                if (view == null) {
+                    diagLatch.countDown()
+                } else {
+                    view.evaluateJavascript(DIAG_JS) { raw ->
+                        AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
+                        diagLatch.countDown()
+                    }
+                }
+            }
+            diagLatch.await(3, TimeUnit.SECONDS)
+        }
         mainHandler.post {
             runCatching {
                 webViewRef.get()?.stopLoading()
@@ -2011,6 +2048,24 @@ class WebViewExtractor(private val context: Context) {
             "if(!btn)return 'NO_BUTTON';" +
             "btn.click();return 'SUBMITTED';}catch(e){return 'ERR:'+e.message;}})()"
     }
+
+    /** JS (v1.1.36): clicca i bottoni "Download" dentro le card dei risultati. */
+    private fun clickDownloadButtonsJs(): String {
+        return "(function(){try{var n=0;var bs=Array.prototype.slice.call(document.querySelectorAll('button,a[role=button]'));" +
+            "for(var i=0;i<bs.length&&n<3;i++){var b=bs[i];var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')).toLowerCase();" +
+            "if(!/download|scarica|salva/.test(t))continue;var r=b.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;" +
+            "var p=b.closest('div,li,article');if(!p||!p.querySelector('img,video'))continue;b.click();n++;}" +
+            "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
+    }
+
+    /** JS (v1.1.36): fotografia della pagina quando un sito non produce media. */
+    private val DIAG_JS = "(function(){try{var t=(document.title||'').slice(0,80);" +
+        "var txt=((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').slice(0,300);" +
+        "var links=document.querySelectorAll('a[href]').length;" +
+        "var imgs=document.querySelectorAll('img').length;" +
+        "var vids=document.querySelectorAll('video').length;" +
+        "var captcha=document.querySelector('iframe[src*=captcha],iframe[src*=challenge],[class*=captcha],[id*=captcha]')?1:0;" +
+        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha});}catch(e){return 'ERR:'+e.message;}})()"
 
     /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
     private val POLL_DOM_JS = "(function(){var out=[];var seen={}" +

@@ -2,6 +2,7 @@ package com.socialgrab.app.extract
 
 import android.content.Context
 import com.socialgrab.app.core.AppLogger
+import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.net.InstagramSession
 
@@ -34,6 +35,43 @@ class ExtractionEngine(context: Context) {
     suspend fun extractDirect(url: String): ExtractedContent {
         val platform = LinkParser.platformOf(url)
         val failed = mutableListOf<String>()
+
+        // FIX v1.1.36 (richiesta di Ale: "quando non sono loggato parti
+        // direttamente con i siti"): per le STORIE senza login il metodo
+        // nativo e' quasi sempre sprecato (Instagram mostra solo il vassoio
+        // delle storie di altri account): ~30 secondi persi prima dei siti.
+        // Ora si parte dai SITI (usano account loro dietro le quinte), il
+        // nativo resta SOLO come backup. Con il login attivo il flusso e'
+        // quello di sempre (nativo prima).
+        val info = LinkParser.infoFor(url)
+        if (platform == Platform.INSTAGRAM && info?.contentType == ContentType.STORY && !session.isLoggedIn()) {
+            AppLogger.log("ENGINE", "Storia senza login: parto dai SITI di download (nativo solo come backup)")
+            val viaSite = try {
+                sites.extract(url)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed.add("siti: " + short(e))
+                null
+            }
+            if (viaSite != null) {
+                return viaSite.copy(method = viaSite.method.ifBlank { "sito" }, failedMethods = failed + viaSite.failedMethods)
+            }
+            AppLogger.log("ENGINE", "Siti falliti sulla storia senza login: provo il nativo anonimo come backup")
+            try {
+                val content = instagram.extract(url)
+                return content.copy(method = content.method.ifBlank { "nativo" })
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed.add("nativo: " + short(e))
+            }
+            throw ExtractionException(
+                "Storia non scaricata senza login: i siti di download non hanno trovato i media " +
+                    "(la storia potrebbe essere scaduta o l'account e' privato) e il metodo nativo " +
+                    "non vede le storie degli anonimi. Falliti: " + failed.joinToString(" | ")
+            )
+        }
 
         // 1) METODO NATIVO (estrattori diretti dell'app, il piu' veloce)
         try {

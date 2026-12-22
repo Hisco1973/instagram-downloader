@@ -284,6 +284,30 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /**
+     * v1.1.36 (richiesta di Ale): cancella SOLO i file selezionati dentro un
+     * post (es. 3 su 5). Se la selezione copre TUTTI i file, il post non ha
+     * piu' senso: lo elimina per intero (con le copie in galleria).
+     */
+    fun deleteFiles(content: ContentEntity, paths: List<String>, deleteGallery: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val allFiles = content.localPaths.filter { !it.endsWith("metadata.txt") }
+            if (paths.size >= allFiles.size && allFiles.isNotEmpty()) {
+                repo.delete(content.id, deleteFiles = true)
+                _events.emit(HomeEvent.Message("Post eliminato: tutti i file cancellati"))
+            } else {
+                val ok = repo.deleteFiles(content.id, paths, deleteGallery)
+                _events.emit(
+                    HomeEvent.Message(
+                        if (ok) "Eliminati ${paths.size} file dall'archivio" +
+                            (if (deleteGallery) " e dalle copie in Galleria" else "")
+                        else "Nessun file eliminato"
+                    )
+                )
+            }
+        }
+    }
+
     private fun metadataText(content: ContentEntity): String = buildString {
         appendLine("URL originale: ${content.originalUrl}")
         appendLine("Piattaforma: ${content.platform.name.lowercase()}")

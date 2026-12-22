@@ -12,8 +12,8 @@ android {
         applicationId = "com.socialgrab.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 37
-        versionName = "1.1.35"
+        versionCode = 38
+        versionName = "1.1.36"
     }
 
     val pinnedKeystore = file("signing.p12")

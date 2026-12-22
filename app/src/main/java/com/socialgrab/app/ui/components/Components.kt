@@ -1,6 +1,8 @@
 package com.socialgrab.app.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -28,14 +30,21 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,11 +154,13 @@ fun StatusBadge(status: ContentStatus, viaExternal: Boolean) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaThumbnails(
     content: ContentEntity,
     onOpenFile: (List<String>, Int) -> Unit,
-    onSaveSingle: (String) -> Unit
+    onSaveSingle: (String) -> Unit,
+    onDeleteFiles: ((paths: List<String>, deleteGallery: Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val files = content.localPaths
@@ -160,60 +171,210 @@ fun MediaThumbnails(
     // FIX v1.1.26 (richiesta di Ale): il viewer riceve TUTTI i file del post
     // cosi' dentro si scorre col dito tra le foto/i video dello stesso post
     val allPaths = files.map { it.absolutePath }
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        itemsIndexed(files) { index, file ->
-            val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
-            // FIX v1.1.25: per i video mostro la miniatura leggera generata dal
-            // worker (thumbs/{recordId}/{nome}.jpg) invece della sola icona:
-            // nella home i video apparivano come scatole vuote (richiesta di Ale)
-            val videoThumb = if (isVideo) {
-                val thumbsDir = java.io.File(java.io.File(context.filesDir, "thumbs"), content.id.toString())
-                val candidate = java.io.File(thumbsDir, file.nameWithoutExtension + ".jpg")
-                if (candidate.exists()) candidate else null
-            } else null
-            Box(
+
+    // v1.1.36 (richiesta di Ale): selezione dei FILE SINGOLI del post. Tenendo
+    // PREMUTO su una miniatura partono le spunte; il cestino cancella SOLO i
+    // file scelti dall'archivio dell'app (e, se Ale conferma, anche le copie
+    // in Galleria/Download). Se li seleziona TUTTI, l'avviso dice che il post
+    // verra' eliminato dall'archivio.
+    var fileSelect by remember { mutableStateOf(false) }
+    val fileSelected = remember { mutableStateMapOf<String, Boolean>() }
+    var askDeleteFiles by remember { mutableStateOf(false) }
+    var askGalleryCopies by remember { mutableStateOf(false) }
+    var warnDeleteAll by remember { mutableStateOf(false) }
+    val chosen: () -> List<String> = { allPaths.filter { fileSelected[it] == true } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (fileSelect) {
+            Row(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    // v1.1.25: tap sulla thumb apre il viewer (il pulsante download
-                    // e' stato tolto, ora si scarica da dentro la foto grande)
-                    // v1.1.26: apre il viewer sulla lista file, alla posizione giusta
-                    .clickable(onClick = { onOpenFile(allPaths, index) })
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                when {
-                    videoThumb != null -> {
-                        AsyncImage(
-                            model = videoThumb,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Icon(
-                            Icons.Filled.PlayArrow, null,
-                            Modifier.align(Alignment.Center).size(22.dp),
-                            tint = Color.White.copy(alpha = 0.9f)
-                        )
+                Text(
+                    "${fileSelected.count { it.value }} file selezionati",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row {
+                    IconButton(onClick = {
+                        val picked = chosen()
+                        if (picked.isEmpty() || onDeleteFiles == null) return@IconButton
+                        if (picked.size == files.size) warnDeleteAll = true
+                        else if (content.savedToGallery || content.savedToDownloads) askGalleryCopies = true
+                        else askDeleteFiles = true
+                    }) {
+                        Icon(Icons.Filled.Delete, "Elimina file selezionati", tint = Color(0xFFEF4444))
                     }
-                    isVideo -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = {
+                        fileSelect = false
+                        fileSelected.clear()
+                    }) {
+                        Icon(Icons.Filled.Close, "Fine selezione", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            itemsIndexed(files) { index, file ->
+                val isVideo = file.extension.equals("mp4", true) || file.extension.equals("webm", true)
+                // FIX v1.1.25: per i video mostro la miniatura leggera generata dal
+                // worker (thumbs/{recordId}/{nome}.jpg) invece della sola icona
+                val videoThumb = if (isVideo) {
+                    val thumbsDir = java.io.File(java.io.File(context.filesDir, "thumbs"), content.id.toString())
+                    val candidate = java.io.File(thumbsDir, file.nameWithoutExtension + ".jpg")
+                    if (candidate.exists()) candidate else null
+                } else null
+                val path = file.absolutePath
+                val picked = fileSelected[path] == true
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        // v1.1.25: tap sulla thumb apre il viewer
+                        // v1.1.36: tenendo premuto si seleziona il FILE singolo
+                        .combinedClickable(
+                            onClick = {
+                                if (fileSelect) {
+                                    fileSelected[path] = !picked
+                                } else {
+                                    onOpenFile(allPaths, index)
+                                }
+                            },
+                            onLongClick = {
+                                if (onDeleteFiles != null) {
+                                    fileSelect = true
+                                    fileSelected[path] = true
+                                }
+                            }
+                        )
+                ) {
+                    when {
+                        videoThumb != null -> {
+                            AsyncImage(
+                                model = videoThumb,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
+                            )
                             Icon(
-                                Icons.Filled.Videocam, null,
-                                Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary
+                                Icons.Filled.PlayArrow, null,
+                                Modifier.align(Alignment.Center).size(22.dp),
+                                tint = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                        isVideo -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.Videocam, null,
+                                    Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        else -> {
+                            AsyncImage(
+                                model = file,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
-                    else -> {
-                        AsyncImage(
-                            model = file,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize()
+                    if (picked) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color(0x667C3AED))
+                        )
+                        Icon(
+                            Icons.Filled.CheckCircle, null,
+                            Modifier.align(Alignment.Center).size(22.dp),
+                            tint = Color.White
                         )
                     }
                 }
             }
         }
+    }
+
+    if (warnDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { warnDeleteAll = false },
+            title = { Text("Cancellare tutto il post?") },
+            text = {
+                Text(
+                    "Hai selezionato TUTTI i ${files.size} file del post: cancellando anche l'ultimo, il post verra' eliminato dall'archivio" +
+                        (if (content.savedToGallery || content.savedToDownloads) " insieme alle copie salvate in Galleria." else ".")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    warnDeleteAll = false
+                    onDeleteFiles?.invoke(allPaths, true)
+                    fileSelect = false
+                    fileSelected.clear()
+                }) { Text("Si', cancella tutto", color = Color(0xFFEF4444)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { warnDeleteAll = false }) { Text("No") }
+            }
+        )
+    }
+    if (askGalleryCopies) {
+        AlertDialog(
+            onDismissRequest = { askGalleryCopies = false },
+            title = { Text("Cancellare anche le copie in Galleria?") },
+            text = {
+                Text(
+                    "Questo post e' stato salvato anche sul telefono (Galleria/Download). " +
+                        "Vuoi cancellare le copie dei ${chosen().size} file selezionati anche da li'?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askGalleryCopies = false
+                    onDeleteFiles?.invoke(chosen(), true)
+                    fileSelect = false
+                    fileSelected.clear()
+                }) { Text("Si', anche Galleria") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askGalleryCopies = false
+                    onDeleteFiles?.invoke(chosen(), false)
+                    fileSelect = false
+                    fileSelected.clear()
+                }) { Text("No, solo archivio") }
+            }
+        )
+    }
+    if (askDeleteFiles) {
+        AlertDialog(
+            onDismissRequest = { askDeleteFiles = false },
+            title = { Text("Cancellare i file selezionati?") },
+            text = {
+                Text(
+                    "${chosen().size} file verranno cancellati dall'archivio dell'app. " +
+                        "Il post resta in archivio con gli altri file."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDeleteFiles = false
+                    onDeleteFiles?.invoke(chosen(), false)
+                    fileSelect = false
+                    fileSelected.clear()
+                }) { Text("Si', cancella", color = Color(0xFFEF4444)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDeleteFiles = false }) { Text("No") }
+            }
+        )
     }
 }
 

@@ -312,7 +312,8 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                             viewerContent = content
                             viewerPath = paths[index]
                         },
-                        onSaveSingle = { path -> viewModel.saveSingleFile(content, path) }
+                        onSaveSingle = { path -> viewModel.saveSingleFile(content, path) },
+                        onDeleteFiles = { paths, gallery -> viewModel.deleteFiles(content, paths, gallery) }
                     )
                 }
             }
@@ -483,7 +484,8 @@ private fun RecentCard(
     onDelete: () -> Unit,
     onRetry: () -> Unit,
     onOpenFile: (List<String>, Int) -> Unit,
-    onSaveSingle: (String) -> Unit
+    onSaveSingle: (String) -> Unit,
+    onDeleteFiles: (List<String>, Boolean) -> Unit
 ) {
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
@@ -505,7 +507,8 @@ private fun RecentCard(
                 MediaThumbnails(
                     content = content,
                     onOpenFile = onOpenFile,
-                    onSaveSingle = onSaveSingle
+                    onSaveSingle = onSaveSingle,
+                    onDeleteFiles = onDeleteFiles
                 )
             }
             Row(

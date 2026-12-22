@@ -120,7 +120,11 @@ class SiteFallback(context: Context) {
                 SiteAttempt("https://www.storysaver.net/en", username.orEmpty(), null, needsUsername = true),
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
                 SiteAttempt("https://www.snapgram.io/instagram-story-downloader/", url, null),
-                SiteAttempt(saveclip, url, "stories")
+                SiteAttempt(saveclip, url, "stories"),
+                // v1.1.36 (via di Ale): due siti NUOVI per le storie, lavorano
+                // per nome utente come storysaver
+                SiteAttempt("https://storiesig.com/", username.orEmpty(), null, needsUsername = true),
+                SiteAttempt("https://snapinsta.ai/it/instagram-story-download", username.orEmpty(), null, needsUsername = true)
             )
             ContentType.HIGHLIGHT -> listOf(
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),

@@ -83,6 +83,28 @@ class HistoryViewModel : ViewModel() {
     }
 
     /**
+     * v1.1.36 (richiesta di Ale): cancella SOLO i file selezionati dentro un
+     * post (es. 3 su 5) dall'archivio dell'app e, se chiesto, anche dalle
+     * copie in Galleria/Download. Se la selezione copre TUTTI i file, il post
+     * non ha piu' senso: lo elimina per intero. Ritorna il record aggiornato
+     * (o null se il post e' stato eliminato) cosi' il dettaglio resta aperto
+     * sui file rimasti.
+     */
+    fun deleteFiles(content: ContentEntity, paths: List<String>, deleteGallery: Boolean, onDone: (ContentEntity?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val allFiles = content.localPaths.filter { !it.endsWith("metadata.txt") }
+            if (paths.size >= allFiles.size && allFiles.isNotEmpty()) {
+                repo.delete(content.id, deleteFiles = true)
+                withContext(Dispatchers.Main) { onDone(null) }
+            } else {
+                repo.deleteFiles(content.id, paths, deleteGallery)
+                val updated = repo.getById(content.id)
+                withContext(Dispatchers.Main) { onDone(updated) }
+            }
+        }
+    }
+
+    /**
      * FIX v1.1.16: salva in Galleria SOLO i file selezionati da Ale
      * (1, 3, 4... anche in un post da 20 foto).
      */

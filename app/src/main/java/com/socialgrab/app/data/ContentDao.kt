@@ -42,6 +42,10 @@ interface ContentDao {
     @Query("UPDATE contents SET savedToDownloads = :saved WHERE id = :id")
     suspend fun setSavedToDownloads(id: Long, saved: Boolean)
 
+    // v1.1.36 (richiesta di Ale): cancellazione di FILE SINGOLI dentro un post
+    @Query("UPDATE contents SET localPaths = :paths WHERE id = :id")
+    suspend fun updateLocalPaths(id: Long, paths: List<String>)
+
     @Query("DELETE FROM contents WHERE id = :id")
     suspend fun deleteById(id: Long)
 
