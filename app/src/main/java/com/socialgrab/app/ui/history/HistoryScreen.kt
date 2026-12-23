@@ -334,7 +334,7 @@ fun HistoryScreen(
                     }
                         item { Spacer(Modifier.height(16.dp)) }
                     }
-                    ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, visibleN = shown.size, total = contents.size)
+                    ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = contents.size)
                 }
             }
         }
@@ -1109,14 +1109,24 @@ private fun LabeledText(label: String, value: String) {
 private fun ScrollThumb(
     modifier: Modifier = Modifier,
     listState: LazyListState,
-    visibleN: Int,
     total: Int
 ) {
-    if (total <= 0 || visibleN <= 0) return
-    val first = listState.layoutInfo.visibleItemsInfo.firstOrNull() ?: return
+    if (total <= 0) return
+    val info = listState.layoutInfo
+    val first = info.visibleItemsInfo.firstOrNull() ?: return
+    val onScreen = info.visibleItemsInfo.size
+    if (onScreen <= 0) return
     var trackH by remember { mutableStateOf(0f) }
-    val thumbFrac = (visibleN.toFloat() / total).coerceIn(0.08f, 1f)
-    val firstFrac = (first.index.toFloat() / total).coerceIn(0f, 1f)
+    // FIX v1.1.42 (sfogo di Ale, giustissimo): la barretta era calcolata
+    // come CARICATI/totali: con la paginazione, piu' si scendeva piu' file
+    // venivano caricati e la barretta si GONFIAVA invece di restare piccola;
+    // e la posizione era primo/totali, che con tanti post non si muoveva di
+    // un millimetro. Ora: dimensione = QUANTO SI VEDE a schermo rispetto al
+    // totale (piccola e costante), posizione = primo visibile rispetto a
+    // (totali - visibili), cosi' scende davvero mentre si scorre.
+    val thumbFrac = (onScreen.toFloat() / total).coerceIn(0.08f, 1f)
+    val denom = (total - onScreen).coerceAtLeast(1)
+    val firstFrac = (first.index.toFloat() / denom).coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .fillMaxHeight()

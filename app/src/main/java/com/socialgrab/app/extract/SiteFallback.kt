@@ -39,7 +39,7 @@ class SiteFallback(context: Context) {
         val needsUsername: Boolean = false
     )
 
-    suspend fun extract(url: String): ExtractedContent {
+    suspend fun extract(url: String, canonicalUrl: String? = null): ExtractedContent {
         val type = LinkParser.infoFor(url)?.contentType ?: ContentType.UNKNOWN
         val username = storyUsername(url)
         val failed = mutableListOf<String>()
@@ -50,9 +50,23 @@ class SiteFallback(context: Context) {
         var value = url
         val isThreads = url.contains("threads.com") || url.contains("threads.net")
         if (isThreads && url.contains("/share/")) {
-            log("Link share Threads: risolvo l'URL canonico prima dei siti")
-            value = webView.resolveUrlViaWebView(url, { it.contains("/post/") }, 20) ?: url
-            log(if (value == url) "Share non risolta: provo i siti col link share" else "Share risolta: " + value)
+            // FIX v1.1.42: se il nativo ha GIA' risolto la share uso il suo
+            // canonico (il resolver WebView a volte va in timeout e i siti si
+            // beccavano il link /share/ grezzo, che non sanno gestire)
+            if (canonicalUrl != null) {
+                value = canonicalUrl
+                log("Share gia' risolta dal nativo: " + value)
+            } else {
+                log("Link share Threads: risolvo l'URL canonico prima dei siti")
+                value = webView.resolveUrlViaWebView(url, { it.contains("/post/") }, 20) ?: url
+                log(if (value == url) "Share non risolta: provo i siti col link share" else "Share risolta: " + value)
+            }
+        }
+        // FIX v1.1.42: i parametri di tracking (?xmt=...&slof=1) spaventano i
+        // siti di download: si passa l'URL PULITO
+        if (value.contains('?')) {
+            value = value.substringBefore('?')
+            log("Siti: URL pulito dai parametri di tracking: " + value)
         }
         val attempts = planFor(type, url, username, value)
         log("Fallback siti: ${attempts.size} candidati per tipo=$type" + (if (isThreads) " (Threads)" else ""))
@@ -114,10 +128,16 @@ class SiteFallback(context: Context) {
     private fun planFor(type: ContentType, url: String, username: String?, value: String): List<SiteAttempt> {
         val saveclip = "https://saveclip.app/en8"
         if (url.contains("threads.com") || url.contains("threads.net")) {
+            // FIX v1.1.42 (log 23:16): snapgram e' diventato un sito SOLO
+            // Instagram (NO_INPUT perpetuo: il form Threads non c'e' piu')
+            // e i vecchi siti non trovavano i media dei post che non
+            // idratano senza login. Due siti NUOVI dedicati Threads
+            // (verificati ora: form semplice, pagine leggere) per primi.
             return listOf(
+                SiteAttempt("https://savethread.app/", value, null),
+                SiteAttempt("https://threadsvid.com/", value, null),
                 SiteAttempt("https://www.threadsdownloader.com/", value, null),
-                SiteAttempt("https://snapthread.io/en2", value, null),
-                SiteAttempt("https://www.snapgram.io/", value, null)
+                SiteAttempt("https://snapthread.io/en2", value, null)
             )
         }
         return when (type) {

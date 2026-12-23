@@ -98,8 +98,12 @@ class ExtractionEngine(context: Context) {
         }
 
         // 2) SITI DI DOWNLOAD (solo Instagram, solo come ultima spiaggia)
+        // FIX v1.1.42: per i Threads passo ai siti l'URL canonico GIA' risolto
+        // dal nativo (se c'e'): niente ri-risoluzione della share (che a
+        // volte va in timeout) e niente parametri di tracking.
+        val canonicalHint = if (platform == Platform.THREADS) threads.lastCanonicalUrl else null
         val viaSite = try {
-            sites.extract(url)
+            sites.extract(url, canonicalHint)
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -82,7 +82,7 @@ class DownloadWorker(
             showProgressNotification(recordId.toInt(), "Estrazione del contenuto in corso...")
             repo.updateExtraction(
                 recordId, ContentStatus.EXTRACTING, null, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, null), "", 0, false
             )
 
             // FIX v1.1.32: cobalt e' stato rimosso (mai funzionato: API a chiave,
@@ -112,19 +112,29 @@ class DownloadWorker(
             // FIX v1.1.14: se il CDN serve un placeholder (il logo!) invece del
             // media, ri-estraggo UNA volta con token freschi e riprovo
             val paths = try {
-                downloadAllMedia(content, mediaDir, recordId)
-            } catch (e: BadMediaException) {
-                AppLogger.log(
-                    "WORKER",
-                    "PLACEHOLDER al posto del media (${e.message}): ri-estraggo con token freschi e riprovo"
-                )
-                content = engine.extractDirect(url)
-                runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
-                AppLogger.log(
-                    "WORKER",
-                    "Seconda estrazione: ${content.media.size} media, tipo=${content.contentType}"
-                )
-                downloadAllMedia(content, mediaDir, recordId)
+                try {
+                    downloadAllMedia(content, mediaDir, recordId)
+                } catch (e: BadMediaException) {
+                    AppLogger.log(
+                        "WORKER",
+                        "PLACEHOLDER al posto del media (${e.message}): ri-estraggo con token freschi e riprovo"
+                    )
+                    content = engine.extractDirect(url)
+                    runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
+                    AppLogger.log(
+                        "WORKER",
+                        "Seconda estrazione: ${content.media.size} media, tipo=${content.contentType}"
+                    )
+                    try {
+                        downloadAllMedia(content, mediaDir, recordId)
+                    } catch (e2: BadMediaException) {
+                        // FIX v1.1.42: nemmeno la seconda estrazione produce media
+                        // validi (es. solo frammenti DASH audio): anche QUESTO
+                        // fallimento finisce ai siti esterni, che lavorano lato
+                        // server come i bot di Telegram.
+                        throw IllegalStateException("Nessun file scaricato: il media non era valido (${e2.message})")
+                    }
+                }
             } catch (e: IllegalStateException) {
                 // FIX v1.1.41 (richiesta di Ale: "i post che il bot di Telegram
                 // scarica subito li devi far scaricare anche a me, anche con
@@ -238,7 +248,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "SERVE LOGIN: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
@@ -247,7 +257,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "PRIVATO/NON ACCESSIBILE: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "contenuto non accessibile").take(140))
             cancelProgressNotification(recordId)
@@ -260,7 +270,7 @@ class DownloadWorker(
             val msg = "Instagram ha messo in attesa le richieste anonime (~1 minuto). Accedi da Impostazioni per scaricare senza limiti."
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, msg, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "Instagram ha messo in attesa le richieste anonime (~1 minuto)")
             cancelProgressNotification(recordId)
@@ -282,7 +292,7 @@ class DownloadWorker(
                 repo.updateExtraction(
                     recordId, ContentStatus.ERROR, "Download interrotto: premi Riprova",
                     emptyList(), null,
-                    com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                    com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
                 )
             }
             // FIX v1.1.38: anche l'interruzione avvisa COSA si e' fermato
@@ -297,7 +307,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", "", "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "errore").take(140))
             cancelProgressNotification(recordId)
@@ -511,17 +521,27 @@ class DownloadWorker(
     }
 
     /**
-     * FIX v1.1.38 (richiesta di Ale): etichetta umana del contenuto fallito.
-     * L'account si prende dal messaggio d'errore (spesso cita @utente),
-     * altrimenti dall'URL (le storie contengono lo username).
+     * v1.1.42 (richiesta di Ale): il nome dell'account dal link o
+     * dall'errore. Serve per scriverlo nel RECORD del post fallito (prima
+     * restava senza nome) e nella notifica.
      */
-    private fun failureLabel(url: String, e: Throwable?): String {
+    private fun accountFrom(url: String, e: Throwable?): String {
         val fromError = e?.message?.let { msg ->
             Regex("""@([A-Za-z0-9._]{2,30})""").find(msg)?.groupValues?.get(1)
         }
         val storyUser = Regex("""/stories/([A-Za-z0-9._]+)""").find(url)?.groupValues?.get(1)
             ?.takeIf { !it.equals("highlights", true) }
-        val account = (fromError ?: storyUser).orEmpty()
+        // FIX v1.1.42: i link Threads e TikTok contengono l'utente: /@nome/
+        val urlUser = Regex("""/(@[A-Za-z0-9._]{2,30})/""").find(url)?.groupValues?.get(1)?.removePrefix("@")
+        return (fromError ?: storyUser ?: urlUser).orEmpty()
+    }
+
+    /**
+     * FIX v1.1.38 (richiesta di Ale): etichetta umana del contenuto fallito.
+     * FIX v1.1.42: l'account ora arriva anche dai link Threads e TikTok.
+     */
+    private fun failureLabel(url: String, e: Throwable?): String {
+        val account = accountFrom(url, e)
         val isHighlight = url.contains("/stories/highlights") || url.contains("/highlight/")
         return when {
             isHighlight -> if (account.isBlank()) "evidenza Instagram" else "evidenza di $account"
@@ -529,7 +549,7 @@ class DownloadWorker(
             url.contains("/reel/") -> if (account.isBlank()) "reel Instagram" else "reel di $account"
             url.contains("/p/") || url.contains("/tv/") -> if (account.isBlank()) "post Instagram" else "post di $account"
             url.contains("threads.") -> if (account.isBlank()) "post Threads" else "post Threads di $account"
-            url.contains("tiktok.") -> "video TikTok"
+            url.contains("tiktok.") -> if (account.isBlank()) "video TikTok" else "video TikTok di $account"
             else -> "contenuto"
         }
     }

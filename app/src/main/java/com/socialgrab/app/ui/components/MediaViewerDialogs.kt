@@ -101,7 +101,16 @@ fun MediaViewerDialog(
         // all'orientamento originale (portrait).
         val context = LocalContext.current
         DisposableEffect(Unit) {
-            val activity = context as? Activity
+            // FIX v1.1.42 (richiesta di Ale: la rotazione non partiva MAI):
+            // dentro un Dialog LocalContext e' un ContextThemeWrapper, NON
+            // l'Activity: il cast diretto tornava null e la rotazione non
+            // veniva mai attivata. Si scarta il wrapper fino all'Activity.
+            var activity: Activity? = context as? Activity
+            var ctx: android.content.Context = context
+            while (activity == null && ctx is android.content.ContextWrapper) {
+                ctx = ctx.baseContext
+                activity = ctx as? Activity
+            }
             val original = activity?.requestedOrientation
                 ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR

@@ -23,6 +23,14 @@ class ThreadsExtractor(
     private val UA_DESKTOP =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    /**
+     * FIX v1.1.42: URL canonico dell'ultima estrazione (se la share e' stata
+     * risolta). Lo legge l'engine per darlo ai siti di download senza far
+     * ri-risolvere la share da zero (il resolver a volte va in timeout).
+     */
+    var lastCanonicalUrl: String? = null
+        private set
+
     suspend fun extract(url: String): ExtractedContent {
         var canonical = resolveCanonicalUrl(url) ?: url
         if (canonical != url) {
@@ -45,6 +53,8 @@ class ThreadsExtractor(
                 log("share non risolvibile nemmeno via WebView")
             }
         }
+        // FIX v1.1.42: salvo l'URL canonico gia' risolto per i siti di download
+        lastCanonicalUrl = canonical
         // threads.com serve la shell con redirect all'app; threads.net serve
         // la web app con il JSON dei media. Prova entrambi i domini, con
         // entrambi gli UA, loggando i marcatori dei media nel body.

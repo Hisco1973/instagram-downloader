@@ -512,9 +512,22 @@ class WebViewExtractor(private val context: Context) {
             val photos = result.mediaUrls
                 .filter { !it.lowercase().contains(".mp4") }
                 .sortedByDescending { urlWidth(it) }
-            val media: List<MediaItem> = (if (videos.isNotEmpty()) videos.take(1) else photos.take(10))
+            var media: List<MediaItem> = (if (videos.isNotEmpty()) videos.take(1) else photos.take(10))
                 .map { MediaItem(it, if (it.lowercase().contains(".mp4")) MediaKind.VIDEO else MediaKind.PHOTO) }
                 .distinctBy { it.url }
+            // FIX v1.1.42 (il video del post mancava): il player serve il video
+            // via blob/MSE e spesso NON passa dalla rete, ma il JSON SSR
+            // dell'HTML gia' caricato ce l'ha. Se tra i catturati non c'e'
+            // nessun video, aggiungo i video trovati nell'HTML della pagina.
+            if (media.none { it.kind == MediaKind.VIDEO }) {
+                val htmlVideos = runCatching { extractMediaFromText(result.html) }.getOrDefault(emptyList())
+                    .filter { it.kind == MediaKind.VIDEO }
+                    .distinctBy { mediaKey(it.url) }
+                if (htmlVideos.isNotEmpty()) {
+                    AppLogger.log("THREADS", "Fast path share: +${htmlVideos.size} video dall'HTML della pagina (il player non li serve via rete)")
+                    media = (media + htmlVideos).distinctBy { mediaKey(it.url) }
+                }
+            }
             if (media.isNotEmpty()) {
                 AppLogger.log("THREADS", "Fast path share: ${media.size} media URL intercettati")
                 val author = resolved
@@ -2047,7 +2060,11 @@ class WebViewExtractor(private val context: Context) {
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val u = request.url.toString()
-                        if ((isMediaUrl(u) || u.contains("snapcdn") || u.contains("rapidcdn")) && isDownloaderResultUrl(u)) {
+                        // FIX v1.1.42: molti siti servono i media dal PROPRIO
+                        // dominio (es. /download?file=...): prima invisibili
+                        if ((isMediaUrl(u) || u.contains("snapcdn") || u.contains("rapidcdn")) && isDownloaderResultUrl(u) ||
+                            isSiteMediaUrl(u, url)
+                        ) {
                             AppLogger.log("SITI", "Media intercettato dalla rete: " + u.take(140))
                             captured.add(u)
                             lastCaptureAt.set(System.currentTimeMillis())
@@ -2118,13 +2135,27 @@ class WebViewExtractor(private val context: Context) {
                 if (view == null) {
                     diagLatch.countDown()
                 } else {
-                    view.evaluateJavascript(DIAG_JS) { raw ->
-                        AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
-                        diagLatch.countDown()
+                    // FIX v1.1.42: la diagnostica tornava "null" quando la
+                    // pagina stava ancora navigando: 3 tentativi prima di
+                    // arrendersi, cosi' il log dice COSA c'e' davvero sul
+                    // sito (form, errore, bottoni, risultati).
+                    val attempt = java.util.concurrent.atomic.AtomicInteger(0)
+                    val diagRunnable = object : Runnable {
+                        override fun run() {
+                            view.evaluateJavascript(DIAG_JS) { raw ->
+                                if (raw == "null" && attempt.incrementAndGet() < 3) {
+                                    mainHandler.postDelayed(diagRunnable, 1000)
+                                } else {
+                                    AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
+                                    diagLatch.countDown()
+                                }
+                            }
+                        }
                     }
+                    diagRunnable.run()
                 }
             }
-            diagLatch.await(3, TimeUnit.SECONDS)
+            diagLatch.await(6, TimeUnit.SECONDS)
         }
         mainHandler.post {
             runCatching {
@@ -2132,7 +2163,37 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return@withContext (captured.toList().filter { isDownloaderResultUrl(it) } + downloadUrls.toList()).distinct()
+        return@withContext (captured.toList().filter { isDownloaderResultUrl(it) || isSiteMediaUrl(it, url) } + downloadUrls.toList()).distinct()
+    }
+
+    /**
+     * FIX v1.1.42 (post Threads che non scaricavano): molti siti di download
+     * servono i media dal PROPRIO dominio (es. threadsdownloader.com/dl/...
+     * o /download?file=...) e non dai CDN noti: prima erano invisibili sia
+     * alla cattura di rete che al filtro finale. Un URL e' un media del sito
+     * se ha estensione video, oppure se e' dello STESSO dominio del sito e il
+     * path parla di download/media/file.
+     */
+    private fun isSiteMediaUrl(u: String, siteUrl: String): Boolean {
+        val lower = u.lowercase()
+        if (!lower.startsWith("http")) return false
+        val noQuery = lower.substringBefore('?')
+        if (noQuery.endsWith(".mp4") || noQuery.endsWith(".m4v") ||
+            noQuery.endsWith(".mov") || noQuery.endsWith(".webm")
+        ) return true
+        if (noQuery.endsWith(".jpg") || noQuery.endsWith(".jpeg") ||
+            noQuery.endsWith(".png") || noQuery.endsWith(".webp")
+        ) {
+            // immagini: solo se il path parla di download/media (no loghi)
+            if (lower.contains("download") || lower.contains("/media") || lower.contains("/dl/")) return true
+        }
+        val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null } ?: return false
+        val uHost = try { java.net.URI(u).host?.lowercase() } catch (e: Exception) { null } ?: return false
+        if (uHost == siteHost || uHost.endsWith("." + siteHost)) {
+            val path = noQuery.substringAfter("://", "").substringAfter('/', "")
+            if (listOf("download", "/dl", "/media", "/file", "/proxy", "/get").any { path.contains(it) }) return true
+        }
+        return false
     }
 
     /** True se l'URL sembra proprio un media scaricabile (CDN noti o estensione media). */
