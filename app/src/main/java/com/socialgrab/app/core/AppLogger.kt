@@ -85,7 +85,10 @@ object AppLogger {
             } else {
                 current
             }
-            val ok = MediaSaver.saveToDownloads(context, source, "socialgrab_log_$stamp.txt") != null
+            // FIX v1.1.43 (richiesta di Ale): la VERSIONE dell'app nel nome del file
+            // esportato: niente piu' dubbi su quale build ha fatto il log
+            val name = "socialgrab_v" + com.socialgrab.app.BuildConfig.VERSION_NAME + "_log_$stamp.txt"
+            val ok = MediaSaver.saveToDownloads(context, source, name) != null
             if (source !== current) source.delete()
             ok
         }.getOrDefault(false)

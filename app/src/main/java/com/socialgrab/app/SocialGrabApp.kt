@@ -16,7 +16,7 @@ class SocialGrabApp : Application() {
         appInstance = this
         repository = ContentRepository(this)
         com.socialgrab.app.core.AppLogger.init(this)
-        com.socialgrab.app.core.AppLogger.log("APP", "Avvio SocialGrab")
+        com.socialgrab.app.core.AppLogger.log("APP", "Avvio SocialGrab v" + com.socialgrab.app.BuildConfig.VERSION_NAME + " (build " + com.socialgrab.app.BuildConfig.VERSION_CODE + ")")
         // FIX v1.1.22: acchiappa ogni crash non gestito e scrive lo stack
         // trace esatto in Download/socialgrab_crash_<data>.txt, leggibile
         // con il file manager anche se l'app non resta aperta. Serve per

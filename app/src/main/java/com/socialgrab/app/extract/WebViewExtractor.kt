@@ -2174,6 +2174,9 @@ class WebViewExtractor(private val context: Context) {
     private fun isSiteMediaUrl(u: String, siteUrl: String): Boolean {
         val lower = u.lowercase()
         if (!lower.startsWith("http")) return false
+        // FIX v1.1.43: _rsc= e' il prefetch React/Next delle voci di menu del
+        // sito, non un media (savethread.app fregava la cattura con quelle)
+        if (lower.contains("_rsc=")) return false
         val noQuery = lower.substringBefore('?')
         if (noQuery.endsWith(".mp4") || noQuery.endsWith(".m4v") ||
             noQuery.endsWith(".mov") || noQuery.endsWith(".webm")
@@ -2187,8 +2190,21 @@ class WebViewExtractor(private val context: Context) {
         val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null } ?: return false
         val uHost = try { java.net.URI(u).host?.lowercase() } catch (e: Exception) { null } ?: return false
         if (uHost == siteHost || uHost.endsWith("." + siteHost)) {
+            // FIX v1.1.43 (log 07:50): "threads-photo-downloader" e' una PAGINA
+            // del sito (contiene "download" come substring) e la v1.1.42 la
+            // catturava come media: il download riceveva HTML e falliva, e i
+            // siti successivi non venivano MAI provati. Ora contano solo i
+            // SEGMENTI ESATTI di path (download, dl, media, file, proxy, get)
+            // con qualcosa DOPO il segmento o con un query param di contenuto.
             val path = noQuery.substringAfter("://", "").substringAfter('/', "")
-            if (listOf("download", "/dl", "/media", "/file", "/proxy", "/get").any { path.contains(it) }) return true
+            val segs = path.split('/').filter { it.isNotEmpty() }
+            val idx = segs.indexOfFirst { it == "download" || it == "dl" || it == "media" || it == "file" || it == "proxy" || it == "get" }
+            if (idx >= 0) {
+                val hasAfter = idx < segs.size - 1
+                val q = lower.substringAfter('?', "")
+                val hasContentQuery = listOf("file=", "url=", "link=", "video=", "u=", "id=").any { q.contains(it) }
+                if (hasAfter || hasContentQuery) return true
+            }
         }
         return false
     }
@@ -2284,7 +2300,7 @@ class WebViewExtractor(private val context: Context) {
             "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button],[onclick],div,span'));" +
             "for(var i=0;i<bs.length;i++){var b=bs[i];" +
             "var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();" +
-            "if(!/download|scarica|salva|save/.test(t))continue;if(!vis(b))continue;" +
+            "if(!/download|scarica|salva|save/.test(t))continue;if(/downloader|downloading/.test(t))continue;if(!vis(b))continue;" +
             "if(b.tagName=='A'){var h=b.getAttribute('href')||'';" +
             "var real=h&&h.charAt(0)!='#'&&h.indexOf('javascript')!=0;" +
             "if(real){if(!b.hasAttribute('download'))continue;" +
