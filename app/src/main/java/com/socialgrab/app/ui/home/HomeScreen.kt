@@ -319,13 +319,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         enabled = link.isNotBlank()
                     )
-                    IconButton(onClick = { viewModel.clearLog(context) }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Svuota log diagnostico",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
 
