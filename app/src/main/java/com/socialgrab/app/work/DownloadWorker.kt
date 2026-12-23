@@ -570,7 +570,7 @@ class DownloadWorker(
     private val authorHintCache = mutableMapOf<String, String>()
 
     private fun failAuthor(url: String, e: Throwable?): String {
-        accountFrom(url, e).ifBlank { authorHintCache.getOrPut(url) { authorHintFromWeb(url) } }
+        return accountFrom(url, e).ifBlank { authorHintCache.getOrPut(url) { authorHintFromWeb(url) } }
     }
 
     private fun authorHintFromWeb(url: String): String {
