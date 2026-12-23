@@ -261,7 +261,6 @@ fun HistoryScreen(
                             )
                         }
                     }
-                }
             }
             if (filters.errorOnly || errorCount > 0) {
                 Spacer(Modifier.height(8.dp))
