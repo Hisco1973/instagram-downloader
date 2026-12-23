@@ -28,6 +28,15 @@ class InstagramExtractor(
     private val UA_DESKTOP =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    /**
+     * FIX v1.1.48 (ricerca del 23/12): lo UA del crawler Google, per cui
+     * Meta server-renderizza il post completo coi media (trucco dei bot,
+     * documentato in yt-dlp-threads e confermato per Instagram da
+     * crawl-buddy).
+     */
+    private val UA_GOOGLEBOT =
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+
     private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
     private val apiHeaders = mapOf(
@@ -134,6 +143,30 @@ class InstagramExtractor(
             if (desktopGlobal != null) {
                 com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/regexGlobale: OK, ${desktopGlobal.media.size} media")
                 return desktopGlobal
+            }
+        }
+        // FIX v1.1.48 (ricerca del 23/12, il trucco dei bot): Meta
+        // server-renderizza il post COMPLETO coi media per i crawler dei
+        // link-preview. GET con lo UA di Googlebot e gli stessi parser (la
+        // selezione del post giusto per shortcode c'e' gia' in
+        // parseSjsBlobs/walkForMedia): senza login.
+        com.socialgrab.app.core.AppLogger.log("IG", "Provo la pagina del post con UA Googlebot (crawler dei link-preview)")
+        val botHtml = fetchPostPageWithUa(shortcode, UA_GOOGLEBOT)
+        if (botHtml != null) {
+            val botSjs = parseSjsBlobs(botHtml, shortcode)
+            if (botSjs != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/blobJSON: OK, ${botSjs.media.size} media")
+                return botSjs
+            }
+            val botGlobal = parseGlobalRegex(botHtml, shortcode)
+            if (botGlobal != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/regexGlobale: OK, ${botGlobal.media.size} media")
+                return botGlobal
+            }
+            val botPolaris = parsePolarisInHtml(botHtml)
+            if (botPolaris != null) {
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/Polaris: OK, ${botPolaris.media.size} media")
+                return botPolaris
             }
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: nessun media trovato in nessun parse")

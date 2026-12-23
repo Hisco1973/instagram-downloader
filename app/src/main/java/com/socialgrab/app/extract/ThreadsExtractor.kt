@@ -24,6 +24,16 @@ class ThreadsExtractor(
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     /**
+     * FIX v1.1.48 (ricerca del 23/12): lo UA del crawler Google. Meta
+     * server-renderizza il post COMPLETO coi media per i crawler dei
+     * link-preview: con questo UA la pagina arriva piena di media, senza
+     * login (e' il trucco che usano i bot di Telegram, documentato in
+     * yt-dlp-threads).
+     */
+    private val UA_GOOGLEBOT =
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+
+    /**
      * FIX v1.1.42: URL canonico dell'ultima estrazione (se la share e' stata
      * risolta). Lo legge l'engine per darlo ai siti di download senza far
      * ri-risolvere la share da zero (il resolver a volte va in timeout).
@@ -137,6 +147,11 @@ class ThreadsExtractor(
         log("Post diretto: ${html.length} byte, ${distinct.size} media trovati")
 
         if (distinct.isEmpty()) {
+            // FIX v1.1.48 (richiesta di Ale dopo la ricerca del 23/12): il
+            // trucco dei bot. Meta server-renderizza il post completo coi
+            // media per i crawler dei link-preview: GET con lo UA Googlebot
+            // e selezione del post per shortcode. Senza login, 2-3 secondi.
+            googlebotExtract(canonical)?.let { return it }
             // FIX v1.1.33 (post wackee_san_ai DhKvifxGQUj: la pagina non idrata
             // i media senza login): prima della WebView, ultima spiaggia sui
             // meta og: dell'HTML servito DIRETTAMENTE (sono quelli delle
@@ -294,5 +309,138 @@ class ThreadsExtractor(
                 if (response.isSuccessful) body else null
             }
         }.getOrNull()
+    }
+
+    /**
+     * FIX v1.1.48 (ricerca del 23/12, il trucco dei bot di Telegram,
+     * documentato in yt-dlp-threads): Meta server-renderizza il post
+     * COMPLETO, con gli URL dei media sul CDN, per i crawler dei
+     * link-preview. Una GET con lo User-Agent di Googlebot riceve la pagina
+     * con i blob <script type="application/json"> pieni di media, senza
+     * login e senza account. La pagina contiene MOLTI post (risposte e
+     * consigliati): il post giusto si seleziona per shortcode, MAI
+     * "il primo video della pagina" (scaricherebbe quello sbagliato).
+     */
+    private fun googlebotExtract(canonical: String): ExtractedContent? {
+        val code = Regex("""/post/([A-Za-z0-9_-]+)""").find(canonical)?.groupValues?.get(1)
+        if (code == null) {
+            log("Crawler UA: niente shortcode in $canonical, niente selezione sicura del post: salto")
+            return null
+        }
+        val candidates = mutableListOf<String>()
+        if (canonical.contains("threads.com")) {
+            candidates.add(canonical.replace("threads.com", "threads.net"))
+        }
+        candidates.add(canonical)
+        for (candidateUrl in candidates) {
+            val html = fetchPageWithUa(candidateUrl, UA_GOOGLEBOT) ?: continue
+            val posts = mutableListOf<org.json.JSONObject>()
+            Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                .findAll(html).forEach { m ->
+                    runCatching { collectCrawlerPosts(org.json.JSONObject(m.groupValues[1]), posts, 0) }
+                }
+            val target = posts.filter { it.optString("code") == code }
+            log("Crawler UA $candidateUrl: ${html.length} byte, ${posts.size} post con media nella pagina, ${target.size} col code $code")
+            for (post in target) {
+                val out = mutableListOf<MediaItem>()
+                mediaFromCrawlerPost(post, out)
+                var metaPost = post
+                if (out.isEmpty()) {
+                    // Il post non ha media suoi: puo' puntare a quelli di un
+                    // altro (reel IG incorporato, repost, citazione)
+                    val tpi = post.optJSONObject("text_post_app_info")
+                    val reposted = tpi?.optJSONObject("share_info")?.optJSONObject("reposted_post")
+                    val embedded = tpi?.optJSONObject("linked_inline_media")
+                        ?: reposted
+                        ?: tpi?.optJSONObject("share_info")?.optJSONObject("quoted_post")
+                        ?: tpi?.optJSONObject("share_info")?.optJSONObject("quoted_attachment_post")
+                    if (embedded != null) {
+                        mediaFromCrawlerPost(embedded, out)
+                        if (reposted != null) metaPost = embedded
+                    }
+                }
+                if (out.isEmpty()) continue
+                val distinct = out.distinctBy { it.url }
+                val caption = metaPost.optJSONObject("caption")?.optString("text")?.takeUnless { it.isNullOrBlank() }
+                    ?: post.optJSONObject("caption")?.optString("text")?.takeUnless { it.isNullOrBlank() }
+                    ?: metaPost.optString("accessibility_caption").takeUnless { it.isNullOrBlank() }
+                    ?: ""
+                val author = metaPost.optJSONObject("user")?.optString("username")?.takeUnless { it.isNullOrBlank() }
+                    ?: post.optJSONObject("user")?.optString("username")?.takeUnless { it.isNullOrBlank() }
+                    ?: ""
+                val likes = metaPost.optLong("like_count", 0L)
+                val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+                val type = when {
+                    hasVideo && distinct.size > 1 -> ContentType.CAROUSEL
+                    hasVideo -> ContentType.VIDEO
+                    distinct.size > 1 -> ContentType.ALBUM
+                    else -> ContentType.PHOTO
+                }
+                log("Crawler UA: TROVATI ${distinct.size} media del post $code senza login (trucco Googlebot)")
+                return ExtractedContent(distinct, caption, author, "", likes, type)
+            }
+        }
+        return null
+    }
+
+    /** Raccolta ricorsiva di tutti i post con media nei blob JSON. */
+    private fun collectCrawlerPosts(obj: Any?, out: MutableList<org.json.JSONObject>, depth: Int) {
+        if (depth > 60) return
+        when (obj) {
+            is org.json.JSONObject -> {
+                val hasMedia = obj.has("video_versions") || obj.has("video_dash_manifest") ||
+                    obj.has("image_versions2") || obj.has("carousel_media")
+                if (hasMedia && obj.optString("code").isNotBlank()) out.add(obj)
+                val keys = obj.keys()
+                while (keys.hasNext()) collectCrawlerPosts(obj.opt(keys.next()), out, depth + 1)
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until obj.length()) collectCrawlerPosts(obj.opt(i), out, depth + 1)
+            }
+        }
+    }
+
+    /** Media di un post crawler: carosello se c'e', altrimenti il nodo stesso. */
+    private fun mediaFromCrawlerPost(post: org.json.JSONObject, out: MutableList<MediaItem>) {
+        val carousel = post.optJSONArray("carousel_media")
+        if (carousel != null && carousel.length() > 0) {
+            for (i in 0 until carousel.length()) {
+                carousel.optJSONObject(i)?.let { mediaFromCrawlerNode(it, out) }
+            }
+            return
+        }
+        mediaFromCrawlerNode(post, out)
+    }
+
+    /**
+     * Da un nodo media: il primo video progressivo (mp4 gia' muxed, come il
+     * parser storico) e la foto piu' larga tra le candidates (minimo 200px,
+     * per scartare le miniature).
+     */
+    private fun mediaFromCrawlerNode(node: org.json.JSONObject, out: MutableList<MediaItem>) {
+        node.optJSONArray("video_versions")?.let { versions ->
+            for (i in 0 until versions.length()) {
+                val v = versions.optJSONObject(i) ?: continue
+                val u = JsonUtil.unescape(v.optString("url"))
+                if (u.startsWith("http")) {
+                    out.add(MediaItem(u, MediaKind.VIDEO))
+                    break
+                }
+            }
+        }
+        node.optJSONObject("image_versions2")?.optJSONArray("candidates")?.let { cands ->
+            var bestW = 0
+            var bestU: String? = null
+            for (i in 0 until cands.length()) {
+                val c = cands.optJSONObject(i) ?: continue
+                val w = c.optInt("width", 0)
+                val u = JsonUtil.unescape(c.optString("url"))
+                if (u.startsWith("http") && w > bestW) {
+                    bestW = w
+                    bestU = u
+                }
+            }
+            if (bestU != null && bestW >= 200) out.add(MediaItem(bestU, MediaKind.PHOTO))
+        }
     }
 }
