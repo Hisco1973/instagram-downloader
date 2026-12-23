@@ -305,11 +305,24 @@ class DownloadWorker(
             Result.failure()
         } catch (e: Exception) {
             AppLogger.log("WORKER", "FALLIMENTO: ${e.javaClass.simpleName}: ${e.message}")
+            // FIX v1.1.44 (richiesta di Ale): se il contenuto e' di un account
+            // PRIVATO lo dico CHIARO nel record e nella notifica, con tutti i
+            // metodi provati
+            val privateUser = privateAccountHint(url, e.message)
+            val failMsg = if (privateUser != null) {
+                "ACCOUNT PRIVATO (@$privateUser): il contenuto e' di un account privato, serve seguirlo con un profilo loggato su Instagram/Threads. Metodi provati senza successo: ${e.message ?: "errore"}"
+            } else {
+                e.message ?: "Errore sconosciuto"
+            }
             repo.updateExtraction(
-                recordId, ContentStatus.ERROR, e.message ?: "Errore sconosciuto", emptyList(), null,
+                recordId, ContentStatus.ERROR, failMsg, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "errore").take(140))
+            showErrorNotification(
+                SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e),
+                if (privateUser != null) "account privato: serve seguirlo con un profilo loggato"
+                else (e.message ?: "errore").take(140)
+            )
             cancelProgressNotification(recordId)
             Result.failure()
         }
@@ -384,8 +397,19 @@ class DownloadWorker(
             // la cronologia non carica piu' gli originali come anteprime
             val isVideo = item.kind == MediaKind.VIDEO
             val thumb = File(thumbsDir, "${saved.nameWithoutExtension}.jpg")
-            if (com.socialgrab.app.util.ThumbnailGenerator.generate(dest, thumb, isVideo)) {
+            if (com.socialgrab.app.util.ThumbnailGenerator.generate(saved, thumb, isVideo)) {
                 AppLogger.log("WORKER", "Miniatura generata: ${thumb.name} (${thumb.length()} byte)")
+            } else if (!isVideo) {
+                // FIX v1.1.44 (log 08:35): i font woff2 di snapgram sono finiti
+                // in archivio come .jpg "vuoti": se una FOTO non genera la
+                // miniatura NON e' un'immagine valida (font, html, dati):
+                // la scarto e la conto come fallita
+                AppLogger.log("WORKER", "Foto non valida (miniatura impossibile): scarto ${saved.name}")
+                runCatching { saved.delete() }
+                runCatching { thumb.delete() }
+                paths.remove(saved.absolutePath)
+                failedCount++
+                return@forEachIndexed
             } else {
                 AppLogger.log("WORKER", "Miniatura non generata per ${dest.name}")
             }
@@ -552,6 +576,44 @@ class DownloadWorker(
             url.contains("tiktok.") -> if (account.isBlank()) "video TikTok" else "video TikTok di $account"
             else -> "contenuto"
         }
+    }
+
+    /**
+     * FIX v1.1.44 (richiesta di Ale): quando un download fallisce, senza
+     * account o con l'account sbagliato, controlla se il contenuto e' di un
+     * ACCOUNT PRIVATO: apre la pagina del profilo e cerca i segnali ("This
+     * account is private", "Questo account e' privato", user_is_private).
+     * Ritorna il nome utente se e' privato, null altrimenti.
+     */
+    private suspend fun privateAccountHint(url: String, errorMsg: String?): String? = withContext(Dispatchers.IO) {
+        val hay = url + " " + (errorMsg ?: "")
+        if (!hay.contains("instagram.") && !hay.contains("threads.")) return@withContext null
+        val user = Regex("/stories/([A-Za-z0-9._]+)").find(hay)?.groupValues?.get(1)
+            ?: Regex("/@([A-Za-z0-9._]{2,30})").find(hay)?.groupValues?.get(1)
+            ?: Regex("instagram\\.com/([A-Za-z0-9._]{2,30})").find(hay)?.groupValues?.get(1)
+            ?: return@withContext null
+        if (listOf("highlights", "share", "p", "reel", "tv", "stories", "explore").any { user.equals(it, true) }) {
+            return@withContext null
+        }
+        val isThreads = hay.contains("threads.")
+        val profileUrl = if (isThreads) "https://www.threads.net/@$user" else "https://www.instagram.com/$user/"
+        val html = runCatching {
+            val request = okhttp3.Request.Builder()
+                .url(profileUrl)
+                .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            com.socialgrab.app.net.StealthHttpClient.client().newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string().orEmpty() else ""
+            }
+        }.getOrNull() ?: return@withContext null
+        AppLogger.log("WORKER", "Check account privato: @$user (pagina profilo ${html.length} byte)")
+        val lower = html.lowercase()
+        val private = lower.contains("this account is private") ||
+            lower.contains("questo account è privato") || lower.contains("account e' privato") ||
+            lower.contains("user_is_private") || lower.contains("is_private\":true")
+        if (private) user else null
     }
 
     /** Rimuove la notifica di progresso del record: mai notifiche lasciate appiccicate. */

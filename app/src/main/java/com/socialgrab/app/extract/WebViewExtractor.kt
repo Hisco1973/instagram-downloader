@@ -2178,6 +2178,22 @@ class WebViewExtractor(private val context: Context) {
         // sito, non un media (savethread.app fregava la cattura con quelle)
         if (lower.contains("_rsc=")) return false
         val noQuery = lower.substringBefore('?')
+        // FIX v1.1.44 (log 08:35): FONT e ASSET STATICI del sito non sono
+        // media: snapgram serve i woff2 da /_next/static/media/ (il segmento
+        // "media" del path li faceva passare per foto) e threadsdownloader
+        // il logo da /assets/img/logo_512.png
+        if (noQuery.endsWith(".woff") || noQuery.endsWith(".woff2") ||
+            noQuery.endsWith(".ttf") || noQuery.endsWith(".otf") ||
+            noQuery.endsWith(".eot") || noQuery.endsWith(".svg")
+        ) return false
+        if (listOf("/_next/", "/static/", "/assets/").any { noQuery.contains(it) }) return false
+        val fileName = noQuery.substringAfterLast('/', "")
+        if (listOf("logo", "icon", "favicon", "sprite", "placeholder", "banner", "avatar", "default")
+                .any { fileName.contains(it) }) return false
+        // FIX v1.1.44: "download" si cerca nel path SENZA il dominio: l'host
+        // dei siti di download contiene "download" (threadsdownloader.com)
+        // e la v1.1.43 matchava il logo del sito come foto del post
+        val pathOnly = noQuery.substringAfter("://", "").substringAfter('/', "")
         if (noQuery.endsWith(".mp4") || noQuery.endsWith(".m4v") ||
             noQuery.endsWith(".mov") || noQuery.endsWith(".webm")
         ) return true
@@ -2185,7 +2201,7 @@ class WebViewExtractor(private val context: Context) {
             noQuery.endsWith(".png") || noQuery.endsWith(".webp")
         ) {
             // immagini: solo se il path parla di download/media (no loghi)
-            if (lower.contains("download") || lower.contains("/media") || lower.contains("/dl/")) return true
+            if (pathOnly.contains("download") || noQuery.contains("/media") || noQuery.contains("/dl/")) return true
         }
         val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null } ?: return false
         val uHost = try { java.net.URI(u).host?.lowercase() } catch (e: Exception) { null } ?: return false
