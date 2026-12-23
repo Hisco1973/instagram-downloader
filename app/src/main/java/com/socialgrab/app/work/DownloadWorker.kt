@@ -545,7 +545,7 @@ class DownloadWorker(
         val isHighlight = url.contains("/stories/highlights") || url.contains("/highlight/")
         return when {
             isHighlight -> if (account.isBlank()) "evidenza Instagram" else "evidenza di $account"
-            storyUser != null -> "storia di $account"
+            url.contains("/stories/") -> if (account.isBlank()) "storia Instagram" else "storia di $account"
             url.contains("/reel/") -> if (account.isBlank()) "reel Instagram" else "reel di $account"
             url.contains("/p/") || url.contains("/tv/") -> if (account.isBlank()) "post Instagram" else "post di $account"
             url.contains("threads.") -> if (account.isBlank()) "post Threads" else "post Threads di $account"

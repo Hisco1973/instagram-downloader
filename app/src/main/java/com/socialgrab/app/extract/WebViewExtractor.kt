@@ -2063,7 +2063,7 @@ class WebViewExtractor(private val context: Context) {
                         // FIX v1.1.42: molti siti servono i media dal PROPRIO
                         // dominio (es. /download?file=...): prima invisibili
                         if ((isMediaUrl(u) || u.contains("snapcdn") || u.contains("rapidcdn")) && isDownloaderResultUrl(u) ||
-                            isSiteMediaUrl(u, url)
+                            isSiteMediaUrl(u, siteUrl)
                         ) {
                             AppLogger.log("SITI", "Media intercettato dalla rete: " + u.take(140))
                             captured.add(u)
@@ -2139,20 +2139,17 @@ class WebViewExtractor(private val context: Context) {
                     // pagina stava ancora navigando: 3 tentativi prima di
                     // arrendersi, cosi' il log dice COSA c'e' davvero sul
                     // sito (form, errore, bottoni, risultati).
-                    val attempt = java.util.concurrent.atomic.AtomicInteger(0)
-                    val diagRunnable = object : Runnable {
-                        override fun run() {
-                            view.evaluateJavascript(DIAG_JS) { raw ->
-                                if (raw == "null" && attempt.incrementAndGet() < 3) {
-                                    mainHandler.postDelayed(diagRunnable, 1000)
-                                } else {
-                                    AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
-                                    diagLatch.countDown()
-                                }
+                    fun tryDiag(attempt: Int) {
+                        view.evaluateJavascript(DIAG_JS) { raw ->
+                            if (raw == "null" && attempt < 3) {
+                                mainHandler.postDelayed({ tryDiag(attempt + 1) }, 1000)
+                            } else {
+                                AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
+                                diagLatch.countDown()
                             }
                         }
                     }
-                    diagRunnable.run()
+                    tryDiag(1)
                 }
             }
             diagLatch.await(6, TimeUnit.SECONDS)
@@ -2163,7 +2160,7 @@ class WebViewExtractor(private val context: Context) {
                 webViewRef.get()?.destroy()
             }
         }
-        return@withContext (captured.toList().filter { isDownloaderResultUrl(it) || isSiteMediaUrl(it, url) } + downloadUrls.toList()).distinct()
+        return@withContext (captured.toList().filter { isDownloaderResultUrl(it) || isSiteMediaUrl(it, siteUrl) } + downloadUrls.toList()).distinct()
     }
 
     /**
