@@ -228,6 +228,18 @@ class ContentRepository(private val context: Context) {
         clean.forEach { dao.insertCategory(CategoryEntity(it)) }
     }
 
+    /**
+     * v1.1.50 (richiesta di Ale): aggiunge UNA categoria a un contenuto
+     * senza toccare quelle che ha gia' (merge, non replace). Usato dai chip
+     * nei riquadri della Home e dal pulsante della selezione multipla.
+     */
+    suspend fun addToCategory(id: Long, category: String) {
+        val clean = category.trim()
+        if (clean.isEmpty()) return
+        val c = dao.getById(id) ?: return
+        if (!c.categories.contains(clean)) setCategories(id, c.categories + clean)
+    }
+
     /** Cancella la categoria ovunque (tabella E tag sui contenuti). */
     suspend fun deleteCategoryEverywhere(name: String) {
         dao.deleteCategory(name)

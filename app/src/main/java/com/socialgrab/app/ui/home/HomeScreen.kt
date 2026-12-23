@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
@@ -34,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +75,7 @@ import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.extract.LinkParser
+import com.socialgrab.app.ui.components.CategoryPickerDialog
 import com.socialgrab.app.ui.components.ContentCardActions
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.MediaThumbnails
@@ -90,6 +95,10 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     val viewModel: HomeViewModel = viewModel { HomeViewModel() }
     val link by viewModel.link.collectAsState()
     val recent by viewModel.recent.collectAsState()
+    // v1.1.50 (richiesta di Ale): categorie + paginazione infinita
+    val allCategories by viewModel.categories.collectAsState()
+    val visibleCount by viewModel.visibleCount.collectAsState()
+    val recentShown = recent.take(visibleCount)
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -107,6 +116,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var viewerPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var viewerIndex by remember { mutableStateOf(0) }
     var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -180,6 +190,26 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         }
     }
 
+    // v1.1.50 (richiesta di Ale): a ogni RITORNO sulla Home (da un'altra
+    // tab o dalla Cronologia) il caricamento infinito si RESETTA a 10 e la
+    // lista torna in cima: niente centinaia di post che appesantiscono.
+    LaunchedEffect(Unit) {
+        viewModel.resetPagination()
+        listState.scrollToItem(0)
+    }
+
+    // v1.1.50 (richiesta di Ale): scroll infinito: partono 10 post, vicino
+    // al fondo se ne caricano altri 10, e cosi' fino in fondo.
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }.collect { last ->
+            if (last >= visibleCount && recent.size > visibleCount) {
+                viewModel.loadMore()
+            }
+        }
+    }
+
     // v1.1.41 (richiesta di Ale): "se condivido o inserisco un link deve
     // controllare se l'ho gia' scaricato prima anche se l'ho messo 3 mesi
     // prima": dialog che dice QUANDO l'ho gia' scaricato, con scelta.
@@ -236,6 +266,16 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row {
+                        // v1.1.50 (richiesta di Ale): categoria a TUTTI i
+                        // post selezionati in un colpo, accanto al cestino
+                        IconButton(onClick = {
+                            if (selectedIds.isNotEmpty()) showCategoryPicker = true
+                        }) {
+                            Icon(
+                                Icons.Filled.Folder, "Aggiungi a categoria",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = {
                             if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
                         }) {
@@ -340,7 +380,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             if (recent.isEmpty()) {
                 item { EmptyState("Nessun download ancora.\nIncolla un link qui sopra per iniziare.") }
             } else {
-                items(recent, key = { it.id }) { content ->
+                items(recentShown, key = { it.id }) { content ->
                     RecentCard(
                         content = content,
                         selected = selectedIds.contains(content.id),
@@ -366,7 +406,9 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                             viewerPath = paths[index]
                         },
                         onSaveSingle = { path -> viewModel.saveSingleFile(content, path) },
-                        onDeleteFiles = { paths, gallery -> viewModel.deleteFiles(content, paths, gallery) }
+                        onDeleteFiles = { paths, gallery -> viewModel.deleteFiles(content, paths, gallery) },
+                        categories = allCategories,
+                        onToggleCategory = { viewModel.toggleCategory(content, it) }
                     )
                 }
             }
@@ -489,6 +531,20 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             }
         )
     }
+
+    // v1.1.50 (richiesta di Ale): categoria a tutti i post selezionati
+    if (showCategoryPicker) {
+        CategoryPickerDialog(
+            categories = allCategories,
+            onPick = { cat ->
+                viewModel.addCategoryToSelected(selectedIds.toList(), cat)
+                showCategoryPicker = false
+                selectionMode = false
+                selectedIds.clear()
+            },
+            onDismiss = { showCategoryPicker = false }
+        )
+    }
 }
 
 @Composable
@@ -540,7 +596,9 @@ private fun RecentCard(
     onCancel: () -> Unit,
     onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit,
-    onDeleteFiles: (List<String>, Boolean) -> Unit
+    onDeleteFiles: (List<String>, Boolean) -> Unit,
+    categories: List<String> = emptyList(),
+    onToggleCategory: (String) -> Unit = {}
 ) {
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
@@ -671,6 +729,24 @@ private fun RecentCard(
                 onDelete = onDelete,
                 onRetry = onRetry
             )
+            // v1.1.50 (richiesta di Ale): chip delle categorie DENTRO il
+            // riquadro, sotto Riprova/Apri: tap = il post entra in quella
+            // categoria al volo (evidenziato = gia' dentro, tap di nuovo
+            // lo toglie)
+            if (categories.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = content.categories.contains(cat),
+                            onClick = { onToggleCategory(cat) },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
         }
         }
     }

@@ -34,6 +34,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -452,4 +456,79 @@ fun ContentCardActions(
             Icon(Icons.Filled.Delete, null, Modifier.size(15.dp), tint = Color(0xFFEF4444))
         }
     }
+}
+
+
+/**
+ * v1.1.50 (richiesta di Ale): dialog condiviso per aggiungere dei post a
+ * una categoria: elenco delle categorie esistenti (tap = scegli) + campo
+ * per crearne una nuova al volo. Usato dal pulsante categoria della barra
+ * di selezione multipla in Home e in Cronologia.
+ */
+@Composable
+fun CategoryPickerDialog(
+    categories: List<String>,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newCat by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Aggiungi alla categoria") },
+        text = {
+            Column {
+                if (categories.isEmpty()) {
+                    Text(
+                        "Nessuna categoria ancora: scrivine una nuova qui sotto.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(categories) { cat ->
+                            androidx.compose.material3.Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onPick(cat) },
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    cat,
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "oppure creane una nuova:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = newCat,
+                    onValueChange = { newCat = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("es. Meme") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onPick(newCat.trim()) },
+                enabled = newCat.isNotBlank()
+            ) { Text("Crea e aggiungi") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annulla") }
+        }
+    )
 }

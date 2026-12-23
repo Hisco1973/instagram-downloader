@@ -147,6 +147,29 @@ class ThreadsExtractor(
         log("Post diretto: ${html.length} byte, ${distinct.size} media trovati")
 
         if (distinct.isEmpty()) {
+            // v1.1.50 (dal log v1.1.49, metodo go-threads): i blocchi SSR
+            // "result":{"data": precaricati nell'HTML. Nessuna rete in
+            // piu': si prova sull'HTML che abbiamo gia' in mano.
+            val ssrCode = Regex("""/post/([A-Za-z0-9_-]+)""").find(canonical)?.groupValues?.get(1)
+            SsrBlocks.findPost(html, ssrCode) { log(it) }?.let { post ->
+                val out = mutableListOf<MediaItem>()
+                SsrBlocks.mediaFromPost(post, out)
+                if (out.isNotEmpty()) {
+                    val ssrDistinct = out.distinctBy { it.url }
+                    log("Blocchi SSR: TROVATI ${ssrDistinct.size} media del post $ssrCode")
+                    val hasVideo = ssrDistinct.any { it.kind == MediaKind.VIDEO }
+                    return ExtractedContent(
+                        ssrDistinct,
+                        post.optJSONObject("caption")?.optString("text").orEmpty(),
+                        post.optJSONObject("user")?.optString("username").orEmpty(),
+                        "", post.optLong("like_count", 0L),
+                        if (hasVideo && ssrDistinct.size > 1) ContentType.CAROUSEL
+                        else if (hasVideo) ContentType.VIDEO
+                        else if (ssrDistinct.size > 1) ContentType.ALBUM
+                        else ContentType.PHOTO
+                    )
+                }
+            }
             // FIX v1.1.48 (richiesta di Ale dopo la ricerca del 23/12): il
             // trucco dei bot. Meta server-renderizza il post completo coi
             // media per i crawler dei link-preview: GET con lo UA Googlebot

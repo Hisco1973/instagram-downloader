@@ -151,7 +151,12 @@ class InstagramExtractor(
         // selezione del post giusto per shortcode c'e' gia' in
         // parseSjsBlobs/walkForMedia): senza login.
         com.socialgrab.app.core.AppLogger.log("IG", "Provo la pagina del post con UA Googlebot (crawler dei link-preview)")
-        val botHtml = fetchPostPageWithUa(shortcode, UA_GOOGLEBOT)
+        // v1.1.50 (dal log v1.1.49: il reel DgkkA81sN7j riceveva una pagina
+        // senza niente dentro): per i REEL la pagina canonica e' /reel/<code>/:
+        // provo PRIMA la forma giusta, poi quella generica /p/
+        val isReel = url.contains("/reel/")
+        val botHtml = (if (isReel) fetchPostPageWithUa(shortcode, UA_GOOGLEBOT, "reel") else null)
+            ?: fetchPostPageWithUa(shortcode, UA_GOOGLEBOT)
         if (botHtml != null) {
             val botSjs = parseSjsBlobs(botHtml, shortcode)
             if (botSjs != null) {
@@ -242,10 +247,10 @@ class InstagramExtractor(
 
     private data class PageInfo(val html: String, val csrf: String?, val lsd: String?)
 
-    private fun fetchPostPageWithUa(shortcode: String, userAgent: String): String? {
+    private fun fetchPostPageWithUa(shortcode: String, userAgent: String, path: String = "p"): String? {
         return runCatching {
             val request = Request.Builder()
-                .url("https://www.instagram.com/p/$shortcode/")
+                .url("https://www.instagram.com/$path/$shortcode/")
                 .header("User-Agent", userAgent)
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")

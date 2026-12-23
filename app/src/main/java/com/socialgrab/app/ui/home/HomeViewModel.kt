@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -47,8 +48,48 @@ class HomeViewModel : ViewModel() {
     /** v1.1.18: true = salva in Galleria/SocialGrab/{categoria} sul telefono */
     private var pendingUseCategoryFolder = false
 
+    /**
+     * v1.1.50 (richiesta di Ale): la Home non mostra piu' solo gli ultimi
+     * 10 post: li mostra TUTTI, 10 alla volta (scroll infinito). A ogni
+     * ritorno sulla tab il contatore si resetta: lista sempre leggera.
+     */
     val recent: StateFlow<List<ContentEntity>> =
-        repo.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repo.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _visibleCount = MutableStateFlow(10)
+    val visibleCount: StateFlow<Int> = _visibleCount
+
+    /** v1.1.50: chiamata dalla lista quando si arriva vicino al fondo. */
+    fun loadMore() {
+        if (_visibleCount.value < recent.value.size) _visibleCount.value += 10
+    }
+
+    /** v1.1.50: reset del caricamento infinito (cambio tab / ritorno in Home). */
+    fun resetPagination() {
+        _visibleCount.value = 10
+    }
+
+    /** v1.1.50: le categorie di Ale (chip nei riquadri + dialog selezione). */
+    val categories: StateFlow<List<String>> =
+        repo.observeCategories()
+            .map { cats -> cats.map { it.name } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** v1.1.50: chip del riquadro: aggiunge la categoria, o la toglie se c'e' gia'. */
+    fun toggleCategory(content: ContentEntity, category: String) {
+        viewModelScope.launch {
+            if (content.categories.contains(category)) {
+                repo.setCategories(content.id, content.categories - category)
+            } else {
+                repo.addToCategory(content.id, category)
+            }
+        }
+    }
+
+    /** v1.1.50 (richiesta di Ale): categoria a TUTTI i post selezionati in un colpo. */
+    fun addCategoryToSelected(ids: List<Long>, category: String) {
+        viewModelScope.launch { ids.forEach { repo.addToCategory(it, category) } }
+    }
 
     init {
         viewModelScope.launch {

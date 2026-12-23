@@ -87,10 +87,29 @@ class HistoryViewModel : ViewModel() {
         visibleCount.value = 20
     }
 
-    /** v1.1.46 (richiesta di Ale): chip "Non scaricati" in Cronologia. */
+    /** v1.1.46: filtro dei soli post in errore (dal banner v1.1.50). */
     fun setErrorFilter(on: Boolean) {
         filters.value = filters.value.copy(errorOnly = on)
         visibleCount.value = 20
+    }
+
+    /**
+     * v1.1.50 (richiesta di Ale): quanti post sono in errore ADESSO: se 0,
+     * il banner rosso in Cronologia non compare proprio.
+     */
+    val errorCount: StateFlow<Int> =
+        repo.observeAll()
+            .map { list -> list.count { it.status == ContentStatus.ERROR } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** v1.1.50 (richiesta di Ale): a ogni apertura della Cronologia si riparte dalla prima pagina. */
+    fun resetPagination() {
+        visibleCount.value = 20
+    }
+
+    /** v1.1.50 (richiesta di Ale): categoria a TUTTI i post selezionati in Cronologia. */
+    fun addCategoryToSelected(ids: List<Long>, category: String) {
+        viewModelScope.launch { ids.forEach { repo.addToCategory(it, category) } }
     }
 
     /** v1.1.18: filtro per categoria (null = via, "" = senza categoria). */
@@ -185,6 +204,11 @@ class HistoryViewModel : ViewModel() {
      * lasciano l'errore vecchio in lista per sempre.
      */
     fun retryDownload(content: ContentEntity) {
+        // v1.1.50 (richiesta di Ale, dal log v1.1.49): se il Riprova parte
+        // col filtro dei non scaricati attivo, il post usciva dal filtro e
+        // sembrava SPARITO. Il filtro si toglie da solo: il post resta
+        // visibile in lista mentre scarica.
+        if (filters.value.errorOnly) setErrorFilter(false)
         viewModelScope.launch {
             val giaInCorso = contents.value.any {
                 it.originalUrl == content.originalUrl && (

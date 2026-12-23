@@ -36,7 +36,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -89,6 +91,7 @@ import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.Platform
+import com.socialgrab.app.ui.components.CategoryPickerDialog
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.MediaViewerDialog
 import com.socialgrab.app.ui.components.PlatformLabel
@@ -111,10 +114,17 @@ fun HistoryScreen(
     val shown by viewModel.shown.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val allCategories by viewModel.categories.collectAsState()
+    val errorCount by viewModel.errorCount.collectAsState()
 
     // v1.1.18: filtro categoria arrivato dalla sezione Categorie
     LaunchedEffect(categoryFilter) {
         viewModel.setCategory(categoryFilter)
+    }
+
+    // v1.1.50 (richiesta di Ale): a ogni apertura della Cronologia si
+    // riparte dalla PRIMA pagina (20 post), non da dove era rimasta
+    LaunchedEffect(Unit) {
+        viewModel.resetPagination()
     }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -139,6 +149,7 @@ fun HistoryScreen(
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
 
     BackHandler(enabled = selectionMode) {
         selectionMode = false
@@ -179,6 +190,57 @@ fun HistoryScreen(
                 shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
+
+            // v1.1.50 (richiesta di Ale, urlata): i post non scaricati NON
+            // sono piu' un chip sepolto in fondo a una riga che scorre: sono
+            // un BANNER a tutta larghezza sotto la ricerca, e compare SOLO
+            // se ci sono post in errore. Tap = li vedi tutti; col filtro
+            // attivo diventa "toccami per vedere tutti".
+            if (errorCount > 0) {
+                if (filters.errorOnly) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { viewModel.setErrorFilter(false) },
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            "Stai vedendo solo i $errorCount post non scaricati. Tocca qui per vedere tutti.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { viewModel.setErrorFilter(true) },
+                        color = Color(0x26EF4444)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Warning, null,
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (errorCount == 1) "1 POST NON SCARICATO: tocca per rivederlo"
+                                else "$errorCount POST NON SCARICATI: tocca per rivederli",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFEF4444)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -227,14 +289,9 @@ fun HistoryScreen(
                         label = { Text(label) }
                     )
                 }
-                // FIX v1.1.46 (richiesta di Ale): chip per rivedere TUTTI i
-                // post non scaricati (errori anche di giorni fa), nella
-                // STESSA riga dei filtri tipo, senza aggiungere righe
-                FilterChip(
-                    selected = filters.errorOnly,
-                    onClick = { viewModel.setErrorFilter(!filters.errorOnly) },
-                    label = { Text("Non scaricati") }
-                )
+                // v1.1.50 (richiesta di Ale): il chip "Non scaricati" e'
+                // STATO SPOSTATO: ora e' il banner rosso sotto la ricerca,
+                // sempre visibile quando ci sono errori
             }
             Spacer(Modifier.height(8.dp))
 
@@ -288,6 +345,16 @@ fun HistoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row {
+                        // v1.1.50 (richiesta di Ale): categoria a TUTTI i
+                        // post selezionati in un colpo, accanto al cestino
+                        IconButton(onClick = {
+                            if (selectedIds.isNotEmpty()) showCategoryPicker = true
+                        }) {
+                            Icon(
+                                Icons.Filled.Folder, "Aggiungi a categoria",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = {
                             if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
                         }) {
@@ -318,6 +385,8 @@ fun HistoryScreen(
                 // capire quanto sto scendendo": paginazione + indicatore.
                 Box(modifier = Modifier.weight(1f)) {
                     val listState = rememberLazyListState()
+                    // v1.1.50: a ogni apertura si torna in cima alla lista
+                    LaunchedEffect(Unit) { listState.scrollToItem(0) }
                     val nearEnd by remember {
                         derivedStateOf {
                             val info = listState.layoutInfo
@@ -401,6 +470,20 @@ fun HistoryScreen(
                     TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
                 }
             }
+        )
+    }
+
+    // v1.1.50 (richiesta di Ale): categoria a tutti i post selezionati
+    if (showCategoryPicker) {
+        CategoryPickerDialog(
+            categories = allCategories,
+            onPick = { cat ->
+                viewModel.addCategoryToSelected(selectedIds.toList(), cat)
+                showCategoryPicker = false
+                selectionMode = false
+                selectedIds.clear()
+            },
+            onDismiss = { showCategoryPicker = false }
         )
     }
 

@@ -22,7 +22,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
@@ -110,28 +109,39 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     // in AndroidView + layer software: la pagina si vedeva ma i tocchi non
     // arrivavano. In Activity pura il touch funziona sempre.
 
+    // v1.1.50 (richiesta di Ale): la Cronologia NON e' piu' una tab: si apre
+    // a SCHERMO INTERO dal bottone "Cronologia" della Home (e dal tap su un
+    // post, e dalle categorie). La barra sotto resta a 3 tab.
     val tabs = remember {
         listOf(
             TabItem("home", "Home", Icons.Filled.Download),
-            TabItem("cronologia", "Cronologia", Icons.AutoMirrored.Filled.ListAlt),
             TabItem("categorie", "Categorie", Icons.Filled.Folder),
             TabItem("impostazioni", "Impostazioni", Icons.Filled.Settings)
         )
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
+    var showHistory by remember { mutableStateOf(false) }
 
     // FIX v1.1.45 (richiesta di Ale): tap su un post della Home → dettaglio
     // dello stesso post in Cronologia: qui si scrolla sulla tab giusta, il
     // dettaglio lo apre HistoryScreen ascoltando il bus
     androidx.compose.runtime.LaunchedEffect(Unit) {
         com.socialgrab.app.ui.home.ContentFocusBus.open.collect { c ->
-            if (c != null) pagerState.animateScrollToPage(1)
+            if (c != null) showHistory = true
         }
     }
     // v1.1.18: filtro categoria condiviso tra la sezione Categorie e la
     // Cronologia: tocchi una categoria -> Cronologia filtrata su quella
     val categoryFilter = remember { mutableStateOf<String?>(null) }
 
+    if (showHistory) {
+        // v1.1.50: la Cronologia a schermo intero; il tasto indietro la chiude
+        androidx.activity.compose.BackHandler { showHistory = false }
+        HistoryScreen(
+            categoryFilter = categoryFilter.value,
+            onClearCategoryFilter = { categoryFilter.value = null }
+        )
+    } else {
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -151,15 +161,11 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             modifier = Modifier.padding(padding)
         ) { page ->
             when (page) {
-                0 -> HomeScreen(onOpenHistory = { scope.launch { pagerState.animateScrollToPage(1) } })
-                1 -> HistoryScreen(
-                    categoryFilter = categoryFilter.value,
-                    onClearCategoryFilter = { categoryFilter.value = null }
-                )
-                2 -> CategoriesScreen(
+                0 -> HomeScreen(onOpenHistory = { showHistory = true })
+                1 -> CategoriesScreen(
                     onOpenCategory = { cat ->
                         categoryFilter.value = cat
-                        scope.launch { pagerState.animateScrollToPage(1) }
+                        showHistory = true
                     }
                 )
                 else -> SettingsScreen(
@@ -172,6 +178,7 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                 )
             }
         }
+    }
     }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
