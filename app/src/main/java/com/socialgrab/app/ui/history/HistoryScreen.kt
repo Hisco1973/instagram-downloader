@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -86,6 +87,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
+import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.MediaViewerDialog
@@ -225,6 +227,14 @@ fun HistoryScreen(
                         label = { Text(label) }
                     )
                 }
+                // FIX v1.1.46 (richiesta di Ale): chip per rivedere TUTTI i
+                // post non scaricati (errori anche di giorni fa), nella
+                // STESSA riga dei filtri tipo, senza aggiungere righe
+                FilterChip(
+                    selected = filters.errorOnly,
+                    onClick = { viewModel.setErrorFilter(!filters.errorOnly) },
+                    label = { Text("Non scaricati") }
+                )
             }
             Spacer(Modifier.height(8.dp))
 
@@ -340,7 +350,8 @@ fun HistoryScreen(
                             onLongClick = {
                                 selectionMode = true
                                 if (!selectedIds.contains(content.id)) selectedIds.add(content.id)
-                            }
+                            },
+                            onRetry = { viewModel.retryDownload(content) }
                         )
                     }
                         item { Spacer(Modifier.height(16.dp)) }
@@ -400,7 +411,7 @@ fun HistoryScreen(
             onDismiss = { detail = null },
             onOpen = { context.startActivity(Intent(Intent.ACTION_VIEW, content.originalUrl.toUri())) },
             onReload = {
-                viewModel.reload(content)
+                viewModel.retryDownload(content)
                 detail = null
             },
             onDelete = { deleteFiles ->
@@ -438,7 +449,8 @@ private fun HistoryCard(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    onRetry: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val cardShape = RoundedCornerShape(18.dp)
@@ -550,6 +562,19 @@ private fun HistoryCard(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(15.dp))
                 Text(" Apri nell'app", style = MaterialTheme.typography.labelMedium)
+            }
+            // FIX v1.1.46 (richiesta di Ale): accanto ad "Apri nell'app" il
+            // Riprova sui post in errore, direttamente dal riquadro
+            if (content.status == ContentStatus.ERROR && onRetry != null) {
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(15.dp))
+                    Text(" Riprova", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

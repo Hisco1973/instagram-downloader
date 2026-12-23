@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.socialgrab.app.SocialGrabApp
 import com.socialgrab.app.data.ContentEntity
+import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.save.MediaSaver
 import com.socialgrab.app.work.DownloadScheduler
@@ -22,7 +23,9 @@ data class HistoryFilters(
     val platform: Platform? = null,
     val typeFilter: String? = null,
     /** v1.1.18: null = nessun filtro categoria; "" = "senza categoria" */
-    val category: String? = null
+    val category: String? = null,
+    /** v1.1.46: true = mostra SOLO i post non scaricati (in errore) */
+    val errorOnly: Boolean = false
 )
 
 class HistoryViewModel : ViewModel() {
@@ -47,7 +50,8 @@ class HistoryViewModel : ViewModel() {
                     (f.typeFilter == null || content.contentType.name == f.typeFilter) &&
                     (f.category == null ||
                         (f.category == "" && content.categories.isEmpty()) ||
-                        (f.category != "" && content.categories.contains(f.category)))
+                        (f.category != "" && content.categories.contains(f.category))) &&
+                    (!f.errorOnly || content.status == ContentStatus.ERROR)
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -80,6 +84,12 @@ class HistoryViewModel : ViewModel() {
 
     fun setType(type: String?) {
         filters.value = filters.value.copy(typeFilter = type)
+        visibleCount.value = 20
+    }
+
+    /** v1.1.46 (richiesta di Ale): chip "Non scaricati" in Cronologia. */
+    fun setErrorFilter(on: Boolean) {
+        filters.value = filters.value.copy(errorOnly = on)
         visibleCount.value = 20
     }
 
@@ -169,10 +179,27 @@ class HistoryViewModel : ViewModel() {
         viewModelScope.launch { repo.clearAll() }
     }
 
-    fun reload(content: ContentEntity) {
+    /**
+     * FIX v1.1.46 (richiesta di Ale): il Riprova della Cronologia resetta
+     * lo STESSO record (come in Home): niente piu' record duplicati che
+     * lasciano l'errore vecchio in lista per sempre.
+     */
+    fun retryDownload(content: ContentEntity) {
         viewModelScope.launch {
-            val id = repo.createQueued(content.originalUrl, content.platform, content.contentType)
-            DownloadScheduler.enqueue(SocialGrabApp.get(), id, content.originalUrl)
+            val giaInCorso = contents.value.any {
+                it.originalUrl == content.originalUrl && (
+                    it.status == ContentStatus.QUEUED ||
+                        it.status == ContentStatus.EXTRACTING ||
+                        it.status == ContentStatus.DOWNLOADING
+                    )
+            }
+            if (giaInCorso) return@launch
+            repo.updateExtraction(
+                content.id, ContentStatus.QUEUED, null, emptyList(), null,
+                content.contentType, content.caption, content.author,
+                content.postedAt, content.likes, false
+            )
+            DownloadScheduler.enqueue(SocialGrabApp.get(), content.id, content.originalUrl)
         }
     }
 }
