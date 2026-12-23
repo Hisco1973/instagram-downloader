@@ -113,6 +113,16 @@ class ExtractionEngine(context: Context) {
         if (viaSite != null) {
             return viaSite.copy(failedMethods = failed + viaSite.failedMethods)
         }
+        // v1.1.53 (direttiva di Ale): l'og: della pagina crawler e' l'ULTIMA
+        // spiaggia assoluta, DOPO i siti: meglio un'anteprima che niente, ma
+        // solo quando davvero non c'e' stato niente da fare
+        if (platform == Platform.INSTAGRAM) {
+            val og = instagram.lastResortOg
+            if (og != null) {
+                AppLogger.log("ENGINE", "Nativo e siti falliti: uso l'og: del crawler come ultima spiaggia")
+                return og.copy(method = "og: ultima spiaggia", failedMethods = failed)
+            }
+        }
         throw ExtractionException("Nessun metodo ha funzionato. Falliti: " + failed.joinToString(" | "))
     }
 

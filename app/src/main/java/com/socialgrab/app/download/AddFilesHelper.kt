@@ -5,7 +5,9 @@ import com.socialgrab.app.SocialGrabApp
 import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.extract.ExtractionEngine
+import com.socialgrab.app.extract.MediaItem
 import com.socialgrab.app.extract.MediaKind
+import com.socialgrab.app.extract.SiteFallback
 import com.socialgrab.app.util.ThumbnailGenerator
 import java.io.File
 import java.io.IOException
@@ -77,6 +79,26 @@ object AddFilesHelper {
     private fun isVideoFile(f: File): Boolean =
         f.extension.equals("mp4", true) || f.extension.equals("webm", true)
 
+    /**
+     * v1.1.53 (bug del link Telegram): se il "file" scaricato e' in realta'
+     * una PAGINA WEB (il link t.me restituiva l'HTML del canale, che finiva
+     * nel post come add_1.bin vuoto), lo scarto subito invece di riempire il
+     * post di spazzatura.
+     */
+    private fun looksLikeHtml(f: File): Boolean {
+        if (!f.exists() || f.length() == 0L) return false
+        return runCatching {
+            f.inputStream().use { ins ->
+                val head = ByteArray(512)
+                val n = ins.read(head)
+                if (n <= 0) return@use false
+                val s = String(head, 0, n, Charsets.ISO_8859_1).trim().lowercase()
+                s.startsWith("<!doctype html") || s.startsWith("<html") ||
+                    (s.contains("<head") && s.contains("<title"))
+            }
+        }.getOrDefault(false)
+    }
+
     /** Miniatura leggera per i video aggiunti (come fa il worker). */
     private fun makeThumb(saved: File, thumbsDir: File) {
         if (isVideoFile(saved)) {
@@ -118,19 +140,7 @@ object AddFilesHelper {
                     log("Link ${i + 1}: POST completo, estrazione col motore: $url")
                     val engine = ExtractionEngine(app)
                     val content = engine.extractDirect(url)
-                    for (item in content.media) {
-                        val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
-                        val dest = freeDest(mediaDir, ext)
-                        val saved = MediaDownloader.download(item.url, dest, kind = item.kind) { }
-                        if (saved.length() >= 100) {
-                            added.add(saved.absolutePath)
-                            makeThumb(saved, thumbsDir)
-                            log("  + file ${saved.name} (${saved.length()} byte)")
-                        } else {
-                            runCatching { saved.delete() }
-                            log("  file quasi vuoto scartato: ${item.url.take(80)}")
-                        }
-                    }
+                    added.addAll(saveExtracted(content.media, mediaDir, thumbsDir))
                 } else {
                     log("Link ${i + 1}: file diretto: ${url.take(120)}")
                     // v1.1.52 (richiesta di Ale: "un link diretto lo devi
@@ -145,6 +155,12 @@ object AddFilesHelper {
                             val ext = MediaDownloader.extensionFor(url, null, kind)
                             val dest = freeDest(mediaDir, ext)
                             val saved = MediaDownloader.download(url, dest, kind = kind) { }
+                            if (saved.length() >= 100 && looksLikeHtml(saved)) {
+                                runCatching { saved.delete() }
+                                log("  scartato: il link restituisce una PAGINA WEB, non un file")
+                                lastErr = IOException("questo link non e' un file, e' una pagina web")
+                                break
+                            }
                             if (saved.length() >= 100) {
                                 added.add(saved.absolutePath)
                                 makeThumb(saved, thumbsDir)
@@ -176,33 +192,114 @@ object AddFilesHelper {
         // Aggancio al record: MERGE dei path (i file gia' presenti restano),
         // e un post in ERRORE che riceve file si "riempie": diventa salvato
         if (added.isNotEmpty()) {
-            val current = repo.getById(recordId) ?: entity
-            val newPaths = (current.localPaths + added).distinct()
-            val hasFiles = newPaths.any { !it.endsWith("metadata.txt") }
-            val newStatus = if (hasFiles && current.status != ContentStatus.SAVED_LOCALLY) {
-                log("Il post passa a SALVATO: ${added.size} file aggiunti a mano")
-                ContentStatus.SAVED_LOCALLY
-            } else current.status
-            // Thumb del post: se manca o punta a un video, generala dal primo file aggiunto
-            var thumb = current.thumbnailPath
-            if (thumb == null || thumb.endsWith(".mp4") || thumb.endsWith(".webm") || !File(thumb).exists()) {
-                val cover = File(thumbsDir, "cover.jpg")
-                if (!cover.exists()) {
-                    val firstAdded = File(added.first())
-                    runCatching { ThumbnailGenerator.generate(firstAdded, cover, isVideoFile(firstAdded)) }
-                }
-                if (cover.exists()) thumb = cover.absolutePath
-            }
-            repo.updateExtraction(
-                recordId, newStatus,
-                if (newStatus == ContentStatus.SAVED_LOCALLY) null else current.errorMessage,
-                newPaths, thumb, current.contentType, current.caption, current.author,
-                current.postedAt, current.likes, current.viaExternal
-            )
-            log("Record #$recordId aggiornato: ${newPaths.size} file totali in archivio")
+            mergeIntoRecord(app, recordId, added, thumbsDir)
         }
         val okCount = results.count { it.ok }
         log("Resoconto: $okCount link OK (${added.size} file aggiunti), ${results.size - okCount} falliti")
         return results
+    }
+
+    /** Scarica i media di un'estrazione nella cartella del post (con thumb). */
+    private suspend fun saveExtracted(
+        media: List<MediaItem>,
+        mediaDir: File,
+        thumbsDir: File
+    ): MutableList<String> {
+        val added = mutableListOf<String>()
+        for (item in media) {
+            val ext = MediaDownloader.extensionFor(item.url, null, item.kind)
+            val dest = freeDest(mediaDir, ext)
+            val saved = MediaDownloader.download(item.url, dest, kind = item.kind) { }
+            if (saved.length() >= 100) {
+                added.add(saved.absolutePath)
+                makeThumb(saved, thumbsDir)
+                log("  + file ${saved.name} (${saved.length()} byte)")
+            } else {
+                runCatching { saved.delete() }
+                log("  file quasi vuoto scartato: ${item.url.take(80)}")
+            }
+        }
+        return added
+    }
+
+    /** MERGE dei file aggiunti nel record: i vecchi restano, l'errore si pulisce. */
+    private suspend fun mergeIntoRecord(
+        app: SocialGrabApp,
+        recordId: Long,
+        added: List<String>,
+        thumbsDir: File
+    ) {
+        val repo = app.repository
+        val current = repo.getById(recordId) ?: return
+        val newPaths = (current.localPaths + added).distinct()
+        val hasFiles = newPaths.any { !it.endsWith("metadata.txt") }
+        val newStatus = if (hasFiles && current.status != ContentStatus.SAVED_LOCALLY) {
+            log("Il post passa a SALVATO: ${added.size} file aggiunti")
+            ContentStatus.SAVED_LOCALLY
+        } else current.status
+        // Thumb del post: se manca o punta a un video, generala dal primo file aggiunto
+        var thumb = current.thumbnailPath
+        if (thumb == null || thumb.endsWith(".mp4") || thumb.endsWith(".webm") || !File(thumb).exists()) {
+            val cover = File(thumbsDir, "cover.jpg")
+            if (!cover.exists()) {
+                val firstAdded = File(added.first())
+                runCatching { ThumbnailGenerator.generate(firstAdded, cover, isVideoFile(firstAdded)) }
+            }
+            if (cover.exists()) thumb = cover.absolutePath
+        }
+        repo.updateExtraction(
+            recordId, newStatus,
+            if (newStatus == ContentStatus.SAVED_LOCALLY) null else current.errorMessage,
+            newPaths, thumb, current.contentType, current.caption, current.author,
+            current.postedAt, current.likes, current.viaExternal
+        )
+        log("Record #$recordId aggiornato: ${newPaths.size} file totali in archivio")
+    }
+
+    /**
+     * v1.1.53 (direttiva di Ale: pulsante "Prova coi siti" nel riquadro):
+     * lancia DIRETTAMENTE i siti di download (storysaver.net, snapgram.io,
+     * saveclip.app) sul link originale di QUESTO post e aggiunge al riquadro
+     * TUTTI i file che trovano. Vale per i post nuovi e per quelli gia'
+     * in archivio.
+     */
+    suspend fun addFromSites(
+        context: Context,
+        recordId: Long,
+        onProgress: (String) -> Unit = {}
+    ): LinkResult {
+        val app = context.applicationContext as SocialGrabApp
+        val repo = app.repository
+        val entity = repo.getById(recordId)
+            ?: return LinkResult("", false, 0, "post non trovato nell'archivio")
+        val url = entity.originalUrl.ifBlank {
+            return LinkResult("", false, 0, "il post non ha un link originale")
+        }
+        log("Provo i SITI di download sul post #$recordId: $url")
+        onProgress("Siti di download su: ${url.take(60)}...")
+        val content = try {
+            SiteFallback(app).extract(url)
+        } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val msg = e.message?.take(200) ?: e.javaClass.simpleName
+            log("Siti falliti: $msg")
+            return LinkResult(url, false, 0, msg)
+        }
+        if (content.media.isEmpty()) {
+            log("Siti: nessun media per questo post")
+            return LinkResult(url, false, 0, "i siti non hanno trovato media per questo post")
+        }
+        onProgress("Trovati ${content.media.size} media, li scarico...")
+        val mediaDir = File(File(app.filesDir, "media"), recordId.toString())
+        mediaDir.mkdirs()
+        val thumbsDir = File(File(app.filesDir, "thumbs"), recordId.toString())
+        thumbsDir.mkdirs()
+        val added = saveExtracted(content.media, mediaDir, thumbsDir)
+        if (added.isEmpty()) {
+            return LinkResult(url, false, 0, "i siti hanno trovato ${content.media.size} media ma nessun download e' riuscito")
+        }
+        mergeIntoRecord(app, recordId, added, thumbsDir)
+        return LinkResult(url, true, added.size)
     }
 }

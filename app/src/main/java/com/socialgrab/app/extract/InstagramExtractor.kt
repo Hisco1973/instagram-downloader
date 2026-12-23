@@ -39,6 +39,16 @@ class InstagramExtractor(
 
     private val webViewExtractor = WebViewExtractor(context.applicationContext)
 
+    /**
+     * v1.1.53 (direttiva di Ale: l'og:image del crawler NON e' un media del
+     * post, e' l'anteprima s640x640): i meta og: della pagina Googlebot non
+     * si ritornano PIU' nel flusso nativo. Restano qui e il motore li usa
+     * SOLO come ultima spiaggia assoluta, dopo che anche i siti di download
+     * hanno fallito.
+     */
+    var lastResortOg: ExtractedContent? = null
+        private set
+
     private val apiHeaders = mapOf(
         "X-IG-App-ID" to StealthHttpClient.IG_APP_ID,
         "X-ASBD-ID" to "359341",
@@ -48,6 +58,9 @@ class InstagramExtractor(
     )
 
     suspend fun extract(url: String): ExtractedContent {
+        // v1.1.53: l'og: del crawler vale SOLO per questa estrazione,
+        // niente residui tra un post e l'altro
+        lastResortOg = null
         if (url.contains("/stories/")) return extractStory(url)
 
         // FIX v1.1.31 (evidenze): link di storie in evidenza (/s/<base64>
@@ -112,38 +125,31 @@ class InstagramExtractor(
         }
 
         val page = fetchPostPage(shortcode)
+        // v1.1.53 (direttiva di Ale: "se la mia anonima fa 1 file, e con
+        // Googlebot ne prendi 3, mettili tutti e 4"): i metodi nativi NON si
+        // fermano piu' al primo che risponde. Ogni parse aggiunge i suoi
+        // media a un MERGE unico (dedup per URL) e si ritorna SOLO dopo
+        // averli provati tutti: un carosello non arriva piu' monco perche'
+        // un metodo ha visto solo la prima foto.
+        val mergedMedia = mutableListOf<MediaItem>()
+        var mergedMeta: ExtractedContent? = null
+        fun collect(tag: String, c: ExtractedContent?): Boolean {
+            if (c == null || c.media.isEmpty()) return false
+            if (mergedMeta == null) mergedMeta = c
+            mergedMedia.addAll(c.media)
+            com.socialgrab.app.core.AppLogger.log("IG", "$tag: ${c.media.size} media -> merge")
+            return true
+        }
         com.socialgrab.app.core.AppLogger.log("IG", "Metodo paginaPost: ${page.html.length} byte ricevuti, parse in corso")
-        val embedded = parsePolarisInHtml(page.html)
-        if (embedded != null) {
-            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/Polaris: OK, ${embedded.media.size} media")
-            return embedded
-        }
-        com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: marker Polaris assente, provo blob JSON")
-        val sjs = parseSjsBlobs(page.html, shortcode)
-        if (sjs != null) {
-            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/blobJSON: OK, ${sjs.media.size} media")
-            return sjs
-        }
-        com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: blob senza media, provo regex globale")
-        val global = parseGlobalRegex(page.html, shortcode)
-        if (global != null) {
-            com.socialgrab.app.core.AppLogger.log("IG", "paginaPost/regexGlobale: OK, ${global.media.size} media")
-            return global
-        }
+        collect("paginaPost/Polaris", parsePolarisInHtml(page.html))
+        collect("paginaPost/blobJSON", parseSjsBlobs(page.html, shortcode))
+        collect("paginaPost/regexGlobale", parseGlobalRegex(page.html, shortcode))
         // UA DESKTOP: il JSON con i media viene servito ai client desktop
         com.socialgrab.app.core.AppLogger.log("IG", "Provo la pagina del post con UA desktop")
         val desktopHtml = fetchPostPageWithUa(shortcode, UA_DESKTOP)
         if (desktopHtml != null && desktopHtml != page.html) {
-            val desktopSjs = parseSjsBlobs(desktopHtml, shortcode)
-            if (desktopSjs != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/blobJSON: OK, ${desktopSjs.media.size} media")
-                return desktopSjs
-            }
-            val desktopGlobal = parseGlobalRegex(desktopHtml, shortcode)
-            if (desktopGlobal != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaDesktop/regexGlobale: OK, ${desktopGlobal.media.size} media")
-                return desktopGlobal
-            }
+            collect("paginaDesktop/blobJSON", parseSjsBlobs(desktopHtml, shortcode))
+            collect("paginaDesktop/regexGlobale", parseGlobalRegex(desktopHtml, shortcode))
         }
         // FIX v1.1.48 (ricerca del 23/12, il trucco dei bot): Meta
         // server-renderizza il post COMPLETO coi media per i crawler dei
@@ -158,21 +164,9 @@ class InstagramExtractor(
         val botHtml = (if (isReel) fetchPostPageWithUa(shortcode, UA_GOOGLEBOT, "reel") else null)
             ?: fetchPostPageWithUa(shortcode, UA_GOOGLEBOT)
         if (botHtml != null) {
-            val botSjs = parseSjsBlobs(botHtml, shortcode)
-            if (botSjs != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/blobJSON: OK, ${botSjs.media.size} media")
-                return botSjs
-            }
-            val botGlobal = parseGlobalRegex(botHtml, shortcode)
-            if (botGlobal != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/regexGlobale: OK, ${botGlobal.media.size} media")
-                return botGlobal
-            }
-            val botPolaris = parsePolarisInHtml(botHtml)
-            if (botPolaris != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/Polaris: OK, ${botPolaris.media.size} media")
-                return botPolaris
-            }
+            collect("paginaGooglebot/blobJSON", parseSjsBlobs(botHtml, shortcode))
+            collect("paginaGooglebot/regexGlobale", parseGlobalRegex(botHtml, shortcode))
+            collect("paginaGooglebot/Polaris", parsePolarisInHtml(botHtml))
             // FIX v1.1.49: meta og: della pagina crawler (i bot delle anteprime
             // dei link leggono quelli) + diagnostica dei marker nel log
             com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot marker: video_versions=${botHtml.contains("video_versions")}, og:video=${botHtml.contains("og:video")}, og:image=${botHtml.contains("og:image")}, fbcdn=${botHtml.contains("fbcdn")}")
@@ -181,17 +175,32 @@ class InstagramExtractor(
                 .firstOrNull { it.contains("scontent") || it.contains("fbcdn") || it.contains("cdninstagram") }
             if (ogVideoUrl != null) {
                 val u = JsonUtil.unescape(ogVideoUrl).replace("&amp;", "&")
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:video: OK")
-                return ExtractedContent(listOf(MediaItem(u, MediaKind.VIDEO)), "", "", "", 0L, ContentType.VIDEO)
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:video: tenuto DA PARTE (ultima spiaggia, dopo i siti)")
+                lastResortOg = ExtractedContent(listOf(MediaItem(u, MediaKind.VIDEO)), "", "", "", 0L, ContentType.VIDEO)
             }
             val ogImageUrl = Regex("""property=["']og:image(?::secure_url)?["'][^>]*content=["']([^"']+)["']""")
                 .findAll(botHtml).map { it.groupValues[1] }
                 .firstOrNull { it.contains("scontent") || it.contains("fbcdn") || it.contains("cdninstagram") }
-            if (ogImageUrl != null) {
+            if (ogImageUrl != null && lastResortOg == null) {
                 val u = JsonUtil.unescape(ogImageUrl).replace("&amp;", "&")
-                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:image: OK")
-                return ExtractedContent(listOf(MediaItem(u, MediaKind.PHOTO)), "", "", "", 0L, ContentType.PHOTO)
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:image: tenuto DA PARTE (ultima spiaggia, dopo i siti)")
+                lastResortOg = ExtractedContent(listOf(MediaItem(u, MediaKind.PHOTO)), "", "", "", 0L, ContentType.PHOTO)
             }
+        }
+        // v1.1.53: MERGE FINALE dei metodi nativi, tutti i media di tutti i
+        // metodi, dedup sul percorso URL. Il primo parse riuscito fornisce
+        // caption/autore/data/mi piace del post.
+        if (mergedMedia.isNotEmpty()) {
+            val distinct = mergedMedia.distinctBy { mediaKeyOf(it.url) }
+            val m = mergedMeta
+            val hasVideo = distinct.any { it.kind == MediaKind.VIDEO }
+            val type = when {
+                distinct.size > 1 -> ContentType.CAROUSEL
+                hasVideo -> ContentType.VIDEO
+                else -> ContentType.PHOTO
+            }
+            com.socialgrab.app.core.AppLogger.log("IG", "MERGE nativi: ${mergedMedia.size} media raccolti -> ${distinct.size} unici, ritorno")
+            return ExtractedContent(distinct, m?.caption ?: "", m?.author ?: "", m?.postedAt ?: "", m?.likes ?: 0L, type)
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: nessun media trovato in nessun parse")
         steps.append("paginaPost: html=").append(page.html.length).append(" caratteri, nessun media; ")

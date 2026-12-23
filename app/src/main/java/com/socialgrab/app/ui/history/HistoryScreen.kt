@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -569,8 +570,12 @@ private fun HistoryCard(
     val context = LocalContext.current
     // v1.1.52 (richiesta di Ale): "aggiungi link clicca qui" anche in Cronologia
     var showAddLinks by remember { mutableStateOf(false) }
+    var showSites by remember { mutableStateOf(false) }
     if (showAddLinks) {
         AddLinksDialog(content) { showAddLinks = false }
+    }
+    if (showSites) {
+        AddLinksDialog(content, { showSites = false }, sitesMode = true)
     }
     val cardShape = RoundedCornerShape(18.dp)
     Card(
@@ -694,6 +699,16 @@ private fun HistoryCard(
                     Icon(Icons.Filled.Refresh, null, Modifier.size(15.dp))
                     Text(" Riprova", style = MaterialTheme.typography.labelMedium)
                 }
+            }
+            // v1.1.53 (direttiva di Ale): "Prova coi siti" anche nel riquadro
+            // della cronologia, per OGNI post (nuovo o gia' in archivio)
+            TextButton(
+                onClick = { showSites = true },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Icon(Icons.Filled.Language, null, Modifier.size(15.dp))
+                Text(" Prova coi siti", style = MaterialTheme.typography.labelMedium)
             }
             // v1.1.52 (richiesta di Ale): aggiungi file a mano a QUESTO post
             AddLinkLine { showAddLinks = true }

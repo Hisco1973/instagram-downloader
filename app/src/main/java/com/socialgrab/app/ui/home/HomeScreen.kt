@@ -607,8 +607,12 @@ private fun RecentCard(
 ) {
     // v1.1.52 (richiesta di Ale): "aggiungi link clicca qui" nel riquadro
     var showAddLinks by remember { mutableStateOf(false) }
+    var showSites by remember { mutableStateOf(false) }
     if (showAddLinks) {
         AddLinksDialog(content) { showAddLinks = false }
+    }
+    if (showSites) {
+        AddLinksDialog(content, { showSites = false }, sitesMode = true)
     }
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
@@ -737,7 +741,8 @@ private fun RecentCard(
                 onDownload = onDownload,
                 onOpen = onOpen,
                 onDelete = onDelete,
-                onRetry = onRetry
+                onRetry = onRetry,
+                onSites = { showSites = true }
             )
             // v1.1.50 (richiesta di Ale): chip delle categorie DENTRO il
             // riquadro, sotto Riprova/Apri: tap = il post entra in quella

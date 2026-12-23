@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.CheckCircle
@@ -412,7 +413,8 @@ fun ContentCardActions(
     onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    onSites: (() -> Unit)? = null
 ) {
     val isError = content.status == ContentStatus.ERROR
     Row(
@@ -448,6 +450,19 @@ fun ContentCardActions(
             ) {
                 Icon(Icons.Filled.Download, null, Modifier.size(15.dp))
                 Text(" Download", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        // v1.1.53 (direttiva di Ale): pulsantino "Prova coi siti" in OGNI
+        // riquadro (anche i post gia' in archivio): lancia i siti di
+        // download direttamente su quel post e aggiunge qui i file trovati
+        if (onSites != null) {
+            TextButton(
+                onClick = onSites,
+                modifier = Modifier.height(34.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Icon(Icons.Filled.Language, null, Modifier.size(15.dp))
+                Text(" Prova coi siti", style = MaterialTheme.typography.labelMedium)
             }
         }
         TextButton(
@@ -583,7 +598,7 @@ fun AddLinkLine(onClick: () -> Unit) {
  * perche'.
  */
 @Composable
-fun AddLinksDialog(content: ContentEntity, onDismiss: () -> Unit) {
+fun AddLinksDialog(content: ContentEntity, onDismiss: () -> Unit, sitesMode: Boolean = false) {
     var input by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf("") }
@@ -592,17 +607,20 @@ fun AddLinksDialog(content: ContentEntity, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
-        title = { Text(if (report.isEmpty()) "Aggiungi file al post" else "Resoconto") },
+        title = { Text(if (sitesMode) "Prova coi siti di download" else if (report.isEmpty()) "Aggiungi file al post" else "Resoconto") },
         text = {
             if (report.isEmpty()) {
                 Column {
                     Text(
-                        "Incolla i link (uno per riga). Valgono i file diretti (anche .webp) e i link di post, reel e storie interi: tutti i file finiscono in questo riquadro. Attenzione: i link del CDN scadono, incollali freschi.",
+                        if (sitesMode)
+                            "Lancio i siti di download (storysaver.net, snapgram.io, saveclip.app) sul link originale di questo post: tutti i file che trovano finiscono in questo riquadro."
+                        else
+                            "Incolla i link (uno per riga). Valgono i file diretti (anche .webp) e i link di post, reel e storie interi: tutti i file finiscono in questo riquadro. Attenzione: i link del CDN scadono, incollali freschi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
+                    if (!sitesMode) OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
@@ -635,24 +653,40 @@ fun AddLinksDialog(content: ContentEntity, onDismiss: () -> Unit) {
         },
         confirmButton = {
             if (report.isEmpty()) {
-                TextButton(
-                    enabled = !running && input.isNotBlank(),
-                    onClick = {
-                        val urls = input.split('\n', ',', ' ')
-                            .map { it.trim() }
-                            .filter { it.startsWith("http://") || it.startsWith("https://") }
-                            .distinct()
-                        if (urls.isEmpty()) return@TextButton
-                        running = true
-                        scope.launch(Dispatchers.IO) {
-                            val res = AddFilesHelper.addFiles(context, content.id, urls) { p ->
-                                progress = p
+                if (sitesMode) {
+                    TextButton(
+                        enabled = !running,
+                        onClick = {
+                            running = true
+                            scope.launch(Dispatchers.IO) {
+                                val res = AddFilesHelper.addFromSites(context, content.id) { p ->
+                                    progress = p
+                                }
+                                report = listOf(res)
+                                running = false
                             }
-                            report = res
-                            running = false
                         }
-                    }
-                ) { Text(if (running) "Sto scaricando..." else "Scarica e aggiungi al post") }
+                    ) { Text(if (running) "Sto provando..." else "Prova i siti adesso") }
+                } else {
+                    TextButton(
+                        enabled = !running && input.isNotBlank(),
+                        onClick = {
+                            val urls = input.split('\n', ',', ' ')
+                                .map { it.trim() }
+                                .filter { it.startsWith("http://") || it.startsWith("https://") }
+                                .distinct()
+                            if (urls.isEmpty()) return@TextButton
+                            running = true
+                            scope.launch(Dispatchers.IO) {
+                                val res = AddFilesHelper.addFiles(context, content.id, urls) { p ->
+                                    progress = p
+                                }
+                                report = res
+                                running = false
+                            }
+                        }
+                    ) { Text(if (running) "Sto scaricando..." else "Scarica e aggiungi al post") }
+                }
             } else {
                 TextButton(onClick = onDismiss) { Text("Chiudi") }
             }
