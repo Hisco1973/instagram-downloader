@@ -91,6 +91,8 @@ import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.Platform
+import com.socialgrab.app.ui.components.AddLinksDialog
+import com.socialgrab.app.ui.components.AddLinkLine
 import com.socialgrab.app.ui.components.CategoryPickerDialog
 import com.socialgrab.app.ui.components.EmptyState
 import com.socialgrab.app.ui.components.MediaViewerDialog
@@ -565,6 +567,11 @@ private fun HistoryCard(
     onRetry: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    // v1.1.52 (richiesta di Ale): "aggiungi link clicca qui" anche in Cronologia
+    var showAddLinks by remember { mutableStateOf(false) }
+    if (showAddLinks) {
+        AddLinksDialog(content) { showAddLinks = false }
+    }
     val cardShape = RoundedCornerShape(18.dp)
     Card(
         modifier = Modifier
@@ -688,6 +695,8 @@ private fun HistoryCard(
                     Text(" Riprova", style = MaterialTheme.typography.labelMedium)
                 }
             }
+            // v1.1.52 (richiesta di Ale): aggiungi file a mano a QUESTO post
+            AddLinkLine { showAddLinks = true }
         }
     }
 }

@@ -62,6 +62,17 @@ import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.data.Platform
+import com.socialgrab.app.download.AddFilesHelper
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @Composable
 fun GradientButton(
@@ -529,6 +540,122 @@ fun CategoryPickerDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Annulla") }
+        }
+    )
+}
+
+/**
+ * v1.1.52 (richiesta di Ale): scritta VERAMENTE piccola nel riquadro,
+ * "aggiungi link clicca qui", e cliccabile SOLO la parola "qui".
+ */
+@Composable
+fun AddLinkLine(onClick: () -> Unit) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val textColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val annotated = buildAnnotatedString {
+        append("aggiungi link clicca ")
+        pushStringAnnotation("qui", "qui")
+        withStyle(
+            SpanStyle(
+                color = linkColor,
+                textDecoration = TextDecoration.Underline,
+                fontWeight = FontWeight.SemiBold
+            )
+        ) {
+            append("qui")
+        }
+        pop()
+    }
+    ClickableText(
+        text = annotated,
+        style = MaterialTheme.typography.labelSmall.copy(color = textColor),
+        onClick = { offset ->
+            annotated.getStringAnnotations("qui", offset, offset).firstOrNull()?.let { onClick() }
+        }
+    )
+}
+
+/**
+ * v1.1.52 (richiesta di Ale): dialog per incollare i link da aggiungere a un
+ * post esistente. Accetta piu' link (uno per riga): file diretti (anche .webp)
+ * o link di post/reel/storie interi. Alla fine mostra il RESOCONTO PER LINK:
+ * quali sono riusciti (e quanti file hanno portato) e quali sono falliti e
+ * perche'.
+ */
+@Composable
+fun AddLinksDialog(content: ContentEntity, onDismiss: () -> Unit) {
+    var input by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+    var report by remember { mutableStateOf<List<AddFilesHelper.LinkResult>>(emptyList()) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!running) onDismiss() },
+        title = { Text(if (report.isEmpty()) "Aggiungi file al post" else "Resoconto") },
+        text = {
+            if (report.isEmpty()) {
+                Column {
+                    Text(
+                        "Incolla i link (uno per riga). Valgono i file diretti (anche .webp) e i link di post, reel e storie interi: tutti i file finiscono in questo riquadro. Attenzione: i link del CDN scadono, incollali freschi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                        placeholder = { Text("https://...", style = MaterialTheme.typography.bodySmall) },
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    if (running) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            progress,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    items(report.size) { i ->
+                        val r = report[i]
+                        Text(
+                            text = (if (r.ok) "OK  " else "FALLITO  ") + r.url.take(70) +
+                                (if (r.ok) "  (+${r.filesAdded} file)" else "\n${r.error ?: "?"}"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (r.ok) Color(0xFF16A34A) else Color(0xFFEF4444),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (report.isEmpty()) {
+                TextButton(
+                    enabled = !running && input.isNotBlank(),
+                    onClick = {
+                        val urls = input.split('\n', ',', ' ')
+                            .map { it.trim() }
+                            .filter { it.startsWith("http://") || it.startsWith("https://") }
+                            .distinct()
+                        if (urls.isEmpty()) return@TextButton
+                        running = true
+                        scope.launch(Dispatchers.IO) {
+                            val res = AddFilesHelper.addFiles(context, content.id, urls) { p ->
+                                progress = p
+                            }
+                            report = res
+                            running = false
+                        }
+                    }
+                ) { Text(if (running) "Sto scaricando..." else "Scarica e aggiungi al post") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Chiudi") }
+            }
         }
     )
 }

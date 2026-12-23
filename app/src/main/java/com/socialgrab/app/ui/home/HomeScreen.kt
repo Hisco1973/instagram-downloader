@@ -75,6 +75,8 @@ import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.extract.LinkParser
+import com.socialgrab.app.ui.components.AddLinksDialog
+import com.socialgrab.app.ui.components.AddLinkLine
 import com.socialgrab.app.ui.components.CategoryPickerDialog
 import com.socialgrab.app.ui.components.ContentCardActions
 import com.socialgrab.app.ui.components.EmptyState
@@ -603,6 +605,11 @@ private fun RecentCard(
     categories: List<String> = emptyList(),
     onToggleCategory: (String) -> Unit = {}
 ) {
+    // v1.1.52 (richiesta di Ale): "aggiungi link clicca qui" nel riquadro
+    var showAddLinks by remember { mutableStateOf(false) }
+    if (showAddLinks) {
+        AddLinksDialog(content) { showAddLinks = false }
+    }
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
     ) else Modifier.fillMaxWidth()
@@ -750,6 +757,9 @@ private fun RecentCard(
                     }
                 }
             }
+            // v1.1.52 (richiesta di Ale): aggiungi file a mano a QUESTO post
+            // (scritta piccola, cliccabile solo il "qui")
+            AddLinkLine { showAddLinks = true }
         }
         }
     }
