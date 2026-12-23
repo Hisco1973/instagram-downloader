@@ -196,22 +196,45 @@ fun HistoryScreen(
             // un BANNER a tutta larghezza sotto la ricerca, e compare SOLO
             // se ci sono post in errore. Tap = li vedi tutti; col filtro
             // attivo diventa "toccami per vedere tutti".
-            if (errorCount > 0) {
-                if (filters.errorOnly) {
+            // v1.1.51 (richiesta di Ale): la sezione dei non scaricati ha
+            // SEMPRE il suo banner (pure mentre tutto e' in riscarica) e
+            // accanto il pulsante RIPROVA TUTTI: un tap e tutti i post in
+            // errore tornano in coda, il primo subito e gli altri dietro.
+            if (filters.errorOnly) {
+                val nError = contents.count { it.status == ContentStatus.ERROR }
+                val nRetry = contents.size - nError
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { viewModel.setErrorFilter(false) },
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            "Stai vedendo solo i $errorCount post non scaricati. Tocca qui per vedere tutti.",
+                            if (nRetry > 0) "Post non scaricati: $nError in errore, $nRetry in riscarica. Tocca qui per vedere tutti."
+                            else "Stai vedendo solo i $nError post non scaricati. Tocca qui per vedere tutti.",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
-                } else {
+                    Button(
+                        onClick = { viewModel.retryAll() },
+                        enabled = nError > 0,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                    ) {
+                        Text(
+                            "RIPROVA TUTTI ($nError)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else if (errorCount > 0) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -239,6 +262,8 @@ fun HistoryScreen(
                         }
                     }
                 }
+            }
+            if (filters.errorOnly || errorCount > 0) {
                 Spacer(Modifier.height(8.dp))
             }
 
@@ -387,15 +412,16 @@ fun HistoryScreen(
                     val listState = rememberLazyListState()
                     // v1.1.50: a ogni apertura si torna in cima alla lista
                     LaunchedEffect(Unit) { listState.scrollToItem(0) }
-                    val nearEnd by remember {
-                        derivedStateOf {
-                            val info = listState.layoutInfo
-                            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            lastVisible >= info.totalItemsCount - 3
+                    // v1.1.51 (richiesta di Ale: la cronologia si riempiva da
+                    // sola): altri 20 SOLO quando la sentinella in fondo alla
+                    // lista entra sullo schermo, cioe' quando si arriva davvero
+                    // in fondo a quelli gia' caricati.
+                    LaunchedEffect(Unit) {
+                        androidx.compose.runtime.snapshotFlow {
+                            listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
+                        }.collect { sentinel ->
+                            if (sentinel) viewModel.loadMore()
                         }
-                    }
-                    LaunchedEffect(nearEnd, shown.size) {
-                        if (nearEnd) viewModel.loadMore()
                     }
                     LazyColumn(
                         state = listState,
@@ -423,6 +449,10 @@ fun HistoryScreen(
                             onRetry = { viewModel.retryDownload(content) }
                         )
                     }
+                        // v1.1.51: sentinella del caricamento a 20 alla volta
+                        if (contents.size > shown.size) {
+                            item(key = "load_more") { Spacer(Modifier.height(4.dp)) }
+                        }
                         item { Spacer(Modifier.height(16.dp)) }
                     }
                     ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = contents.size)

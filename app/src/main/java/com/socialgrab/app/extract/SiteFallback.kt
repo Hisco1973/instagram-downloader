@@ -71,7 +71,11 @@ class SiteFallback(context: Context) {
         // FIX v1.1.45 (richiesta di Ale: "ogni post massimo 5 secondi"):
         // al MASSIMO 2 siti per tentativo (i migliori sono i primi del piano):
         // prima 4-6 siti da 40-50s ognuno = anche 5 MINUTI a post per fallire
-        val attempts = planFor(type, url, username, value).take(2)
+        // v1.1.51 (richiesta di Ale: "perche' non usi storysaver.net per le
+        // storie?"): per le STORIE si provano fino a 3 siti (prima il limite
+        // di 2 lasciava storysaver.net per sempre in panchina). Per tutto il
+        // resto restano 2: i 5 secondi a post di Ale non cambiano.
+        val attempts = planFor(type, url, username, value).take(if (type == ContentType.STORY) 3 else 2)
         log("Fallback siti: ${attempts.size} candidati per tipo=$type" + (if (isThreads) " (Threads)" else ""))
         for (attempt in attempts) {
             if (attempt.needsUsername && username == null) {
@@ -147,14 +151,14 @@ class SiteFallback(context: Context) {
         }
         return when (type) {
             ContentType.STORY -> listOf(
-                // v1.1.37 (dal log di Ale): riordino per chi FUNZIONA davvero.
-                // saveclip e' l'unico che ha TROVATO le storie nei test del 22/12
-                // (si vedeva nella diagnostica del log), ora primo in lista.
-                // snapinsta vuole il LINK intero, non lo username ("not a link").
-                SiteAttempt(saveclip, url, "stories"),
-                SiteAttempt("https://snapinsta.ai/it/instagram-story-download", url, null),
+                // v1.1.51 (richiesta di Ale): storysaver.net PRIMO per le storie:
+                // prima era terzo e il limite di 2 siti (v1.1.45) non lo faceva
+                // provare MAI. Con take(3) per le storie arrivano anche i due di
+                // riserva se i primi fanno cilecca.
                 SiteAttempt("https://www.storysaver.net/en", username.orEmpty(), null, needsUsername = true),
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
+                SiteAttempt(saveclip, url, "stories"),
+                SiteAttempt("https://snapinsta.ai/it/instagram-story-download", url, null),
                 SiteAttempt("https://www.snapgram.io/instagram-story-downloader/", url, null),
                 SiteAttempt("https://storiesig.com/", username.orEmpty(), null, needsUsername = true)
             )

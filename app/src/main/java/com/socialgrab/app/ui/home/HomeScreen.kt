@@ -198,15 +198,14 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         listState.scrollToItem(0)
     }
 
-    // v1.1.50 (richiesta di Ale): scroll infinito: partono 10 post, vicino
-    // al fondo se ne caricano altri 10, e cosi' fino in fondo.
+    // v1.1.51 (richiesta di Ale: la Home si riempiva da sola perche' l'indice
+    // della lista conta anche casella del link e header): altri 10 SOLO quando
+    // la sentinella in fondo alla lista entra sullo schermo.
     LaunchedEffect(Unit) {
         androidx.compose.runtime.snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        }.collect { last ->
-            if (last >= visibleCount && recent.size > visibleCount) {
-                viewModel.loadMore()
-            }
+            listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
+        }.collect { sentinel ->
+            if (sentinel) viewModel.loadMore()
         }
     }
 
@@ -411,6 +410,10 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onToggleCategory = { viewModel.toggleCategory(content, it) }
                     )
                 }
+            }
+            // v1.1.51: sentinella del caricamento a 10 alla volta
+            if (recent.size > visibleCount) {
+                item(key = "load_more") { Spacer(Modifier.height(4.dp)) }
             }
             item { Spacer(Modifier.height(16.dp)) }
             }

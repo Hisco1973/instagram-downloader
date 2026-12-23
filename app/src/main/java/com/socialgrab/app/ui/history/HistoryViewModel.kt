@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,13 +35,21 @@ class HistoryViewModel : ViewModel() {
 
     val filters = MutableStateFlow(HistoryFilters())
 
+    /**
+     * v1.1.51 (richiesta di Ale): i post riprovati dalla sezione "non
+     * scaricati" NON escono dal filtro mentre scaricano (e nemmeno quando il
+     * download riesce): restano al loro posto finche' Ale non esce dalla
+     * sezione, cosi' vede cosa e' stato scaricato e lo puo' categorizzare.
+     */
+    private val retryingIds = MutableStateFlow<Set<Long>>(emptySet())
+
     val categories: StateFlow<List<String>> =
         repo.observeCategories()
             .map { cats -> cats.map { it.name } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val contents: StateFlow<List<ContentEntity>> =
-        combine(repo.observeAll(), filters) { list, f ->
+        combine(repo.observeAll(), filters, retryingIds) { list, f, retrying ->
             list.filter { content ->
                 (f.query.isBlank() || content.originalUrl.contains(f.query, true) ||
                     content.author.contains(f.query, true) ||
@@ -51,7 +60,8 @@ class HistoryViewModel : ViewModel() {
                     (f.category == null ||
                         (f.category == "" && content.categories.isEmpty()) ||
                         (f.category != "" && content.categories.contains(f.category))) &&
-                    (!f.errorOnly || content.status == ContentStatus.ERROR)
+                    (!f.errorOnly || content.status == ContentStatus.ERROR ||
+                        retrying.contains(content.id))
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -90,6 +100,9 @@ class HistoryViewModel : ViewModel() {
     /** v1.1.46: filtro dei soli post in errore (dal banner v1.1.50). */
     fun setErrorFilter(on: Boolean) {
         filters.value = filters.value.copy(errorOnly = on)
+        // v1.1.51: uscendo dalla sezione dei non scaricati si puliscono i post
+        // "pinnati": rientrandoci, quelli gia' scaricati non ricompaiono.
+        if (!on) retryingIds.value = emptySet()
         visibleCount.value = 20
     }
 
@@ -204,11 +217,13 @@ class HistoryViewModel : ViewModel() {
      * lasciano l'errore vecchio in lista per sempre.
      */
     fun retryDownload(content: ContentEntity) {
-        // v1.1.50 (richiesta di Ale, dal log v1.1.49): se il Riprova parte
-        // col filtro dei non scaricati attivo, il post usciva dal filtro e
-        // sembrava SPARITO. Il filtro si toglie da solo: il post resta
-        // visibile in lista mentre scarica.
-        if (filters.value.errorOnly) setErrorFilter(false)
+        // v1.1.51 (richiesta di Ale): il Riprova partito dalla sezione dei
+        // non scaricati NON tocca piu' il filtro: il post resta al suo posto
+        // mentre scarica e NON sparisce nemmeno se il download riesce: ci
+        // resta finche' Ale non esce dalla sezione e ci rientra.
+        if (filters.value.errorOnly) {
+            retryingIds.value = retryingIds.value + content.id
+        }
         viewModelScope.launch {
             val giaInCorso = contents.value.any {
                 it.originalUrl == content.originalUrl && (
@@ -224,6 +239,32 @@ class HistoryViewModel : ViewModel() {
                 content.postedAt, content.likes, false
             )
             DownloadScheduler.enqueue(SocialGrabApp.get(), content.id, content.originalUrl)
+        }
+    }
+
+    /**
+     * v1.1.51 (richiesta di Ale): pulsante "RIPROVA TUTTI" nella sezione dei
+     * non scaricati: rimette in coda TUTTI i post in errore in un colpo, il
+     * primo parte subito e gli altri dietro in coda, come il singolo Riprova.
+     */
+    fun retryAll() {
+        viewModelScope.launch {
+            val all = repo.observeAll().first()
+            val errors = all.filter { it.status == ContentStatus.ERROR }
+            if (errors.isEmpty()) return@launch
+            if (filters.value.errorOnly) {
+                retryingIds.value = retryingIds.value + errors.map { it.id }.toSet()
+            }
+            val inCorso = mutableSetOf<String>()
+            for (e in errors) {
+                if (!inCorso.add(e.originalUrl)) continue
+                repo.updateExtraction(
+                    e.id, ContentStatus.QUEUED, null, emptyList(), null,
+                    e.contentType, e.caption, e.author,
+                    e.postedAt, e.likes, false
+                )
+                DownloadScheduler.enqueue(SocialGrabApp.get(), e.id, e.originalUrl)
+            }
         }
     }
 }
