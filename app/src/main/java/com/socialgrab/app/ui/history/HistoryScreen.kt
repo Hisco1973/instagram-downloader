@@ -572,7 +572,7 @@ private fun HistoryCard(
     var showAddLinks by remember { mutableStateOf(false) }
     var showSites by remember { mutableStateOf(false) }
     if (showAddLinks) {
-        AddLinksDialog(content) { showAddLinks = false }
+        AddLinksDialog(content, { showAddLinks = false })
     }
     if (showSites) {
         AddLinksDialog(content, { showSites = false }, sitesMode = true)
