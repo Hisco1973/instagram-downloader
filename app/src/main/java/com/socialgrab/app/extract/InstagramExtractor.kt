@@ -168,6 +168,25 @@ class InstagramExtractor(
                 com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/Polaris: OK, ${botPolaris.media.size} media")
                 return botPolaris
             }
+            // FIX v1.1.49: meta og: della pagina crawler (i bot delle anteprime
+            // dei link leggono quelli) + diagnostica dei marker nel log
+            com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot marker: video_versions=${botHtml.contains("video_versions")}, og:video=${botHtml.contains("og:video")}, og:image=${botHtml.contains("og:image")}, fbcdn=${botHtml.contains("fbcdn")}")
+            val ogVideoUrl = Regex("""property=["']og:video(?::url|:secure_url)?["'][^>]*content=["']([^"']+)["']""")
+                .findAll(botHtml).map { it.groupValues[1] }
+                .firstOrNull { it.contains("scontent") || it.contains("fbcdn") || it.contains("cdninstagram") }
+            if (ogVideoUrl != null) {
+                val u = JsonUtil.unescape(ogVideoUrl).replace("&amp;", "&")
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:video: OK")
+                return ExtractedContent(listOf(MediaItem(u, MediaKind.VIDEO)), "", "", "", 0L, ContentType.VIDEO)
+            }
+            val ogImageUrl = Regex("""property=["']og:image(?::secure_url)?["'][^>]*content=["']([^"']+)["']""")
+                .findAll(botHtml).map { it.groupValues[1] }
+                .firstOrNull { it.contains("scontent") || it.contains("fbcdn") || it.contains("cdninstagram") }
+            if (ogImageUrl != null) {
+                val u = JsonUtil.unescape(ogImageUrl).replace("&amp;", "&")
+                com.socialgrab.app.core.AppLogger.log("IG", "paginaGooglebot/og:image: OK")
+                return ExtractedContent(listOf(MediaItem(u, MediaKind.PHOTO)), "", "", "", 0L, ContentType.PHOTO)
+            }
         }
         com.socialgrab.app.core.AppLogger.log("IG", "paginaPost: nessun media trovato in nessun parse")
         steps.append("paginaPost: html=").append(page.html.length).append(" caratteri, nessun media; ")

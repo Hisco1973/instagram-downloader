@@ -248,7 +248,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "SERVE LOGIN: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
@@ -257,7 +257,7 @@ class DownloadWorker(
             AppLogger.log("WORKER", "PRIVATO/NON ACCESSIBILE: ${e.message}")
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "contenuto non accessibile").take(140))
             cancelProgressNotification(recordId)
@@ -270,7 +270,7 @@ class DownloadWorker(
             val msg = "Instagram ha messo in attesa le richieste anonime (~1 minuto). Accedi da Impostazioni per scaricare senza limiti."
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, msg, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
             showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "Instagram ha messo in attesa le richieste anonime (~1 minuto)")
             cancelProgressNotification(recordId)
@@ -292,7 +292,7 @@ class DownloadWorker(
                 repo.updateExtraction(
                     recordId, ContentStatus.ERROR, "Download interrotto: premi Riprova",
                     emptyList(), null,
-                    com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
+                    com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
                 )
             }
             // FIX v1.1.38: anche l'interruzione avvisa COSA si e' fermato
@@ -316,7 +316,7 @@ class DownloadWorker(
             }
             repo.updateExtraction(
                 recordId, ContentStatus.ERROR, failMsg, emptyList(), null,
-                com.socialgrab.app.data.ContentType.UNKNOWN, "", accountFrom(url, e), "", 0, false
+                com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
             showErrorNotification(
                 SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e),
@@ -561,11 +561,45 @@ class DownloadWorker(
     }
 
     /**
+     * FIX v1.1.49 (richiesta di Ale, urlata): il nome dell'account deve
+     * stare nel riquadro dei post falliti SEMPRE, in Home e in Cronologia.
+     * Quando non e' ne' nell'URL ne' nel messaggio d'errore (link /p/
+     * /reel/ /tv/ e share non risolte), lo cerca nella pagina del post con
+     * lo UA crawler (una GET sola, in cache per URL).
+     */
+    private val authorHintCache = mutableMapOf<String, String>()
+
+    private fun failAuthor(url: String, e: Throwable?): String {
+        accountFrom(url, e).ifBlank { authorHintCache.getOrPut(url) { authorHintFromWeb(url) } }
+    }
+
+    private fun authorHintFromWeb(url: String): String {
+        return runCatching {
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")
+                .header("Accept", "text/html,*/*;q=0.8")
+                .build()
+            com.socialgrab.app.net.StealthHttpClient.client().newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val author = (
+                    Regex("""\(@([A-Za-z0-9._]{2,30})\)""").find(body)?.groupValues?.get(1)
+                        ?: Regex("""@([A-Za-z0-9._]{2,30}) on Instagram""").find(body)?.groupValues?.get(1)
+                        ?: Regex(""""username":"([A-Za-z0-9._]{2,30})"""").find(body)?.groupValues?.get(1)
+                        ?: Regex("""threads\.(?:com|net)/@([A-Za-z0-9._]{2,30})""").find(body)?.groupValues?.get(1)
+                    )
+                AppLogger.log("WORKER", "Author hint dal web per $url: '${author ?: "niente"}' (${body.length} byte)")
+                author.orEmpty()
+            }
+        }.getOrDefault("")
+    }
+
+    /**
      * FIX v1.1.38 (richiesta di Ale): etichetta umana del contenuto fallito.
      * FIX v1.1.42: l'account ora arriva anche dai link Threads e TikTok.
      */
     private fun failureLabel(url: String, e: Throwable?): String {
-        val account = accountFrom(url, e)
+        val account = failAuthor(url, e)
         val isHighlight = url.contains("/stories/highlights") || url.contains("/highlight/")
         return when {
             isHighlight -> if (account.isBlank()) "evidenza Instagram" else "evidenza di $account"

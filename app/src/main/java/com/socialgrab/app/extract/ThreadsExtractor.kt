@@ -335,12 +335,31 @@ class ThreadsExtractor(
         for (candidateUrl in candidates) {
             val html = fetchPageWithUa(candidateUrl, UA_GOOGLEBOT) ?: continue
             val posts = mutableListOf<org.json.JSONObject>()
+            var blobCount = 0
+            var okCount = 0
+            var failCount = 0
             Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
                 .findAll(html).forEach { m ->
-                    runCatching { collectCrawlerPosts(org.json.JSONObject(m.groupValues[1]), posts, 0) }
+                    val raw = m.groupValues[1].trim()
+                    if (raw.isEmpty()) return@forEach
+                    blobCount++
+                    // FIX v1.1.49: i blob di Meta arrivano HTML-escaped
+                    // (&quot; al posto delle virgolette): il parse raw fallisce
+                    // in silenzio. Si riprova dopo l'unescape.
+                    runCatching { collectCrawlerPosts(org.json.JSONObject(raw), posts, 0) }
+                        .onSuccess { okCount++ }
+                        .onFailure {
+                            if (raw.contains("&quot;") || raw.contains("&#34;")) {
+                                runCatching { collectCrawlerPosts(org.json.JSONObject(unescapeHtml(raw)), posts, 0) }
+                                    .onSuccess { okCount++ }
+                                    .onFailure { failCount++ }
+                            } else {
+                                failCount++
+                            }
+                        }
                 }
             val target = posts.filter { it.optString("code") == code }
-            log("Crawler UA $candidateUrl: ${html.length} byte, ${posts.size} post con media nella pagina, ${target.size} col code $code")
+            log("Crawler UA $candidateUrl: ${html.length} byte, blob=$blobCount ok=$okCount falliti=$failCount, post con media=${posts.size}, col code $code=${target.size}, marker video_versions=${html.contains("video_versions")}, og:video=${html.contains("og:video")}, og:image=${html.contains("og:image")}, fbcdn=${html.contains("fbcdn")}")
             for (post in target) {
                 val out = mutableListOf<MediaItem>()
                 mediaFromCrawlerPost(post, out)
@@ -379,8 +398,51 @@ class ThreadsExtractor(
                 log("Crawler UA: TROVATI ${distinct.size} media del post $code senza login (trucco Googlebot)")
                 return ExtractedContent(distinct, caption, author, "", likes, type)
             }
+            // FIX v1.1.49: la pagina crawler porta i media anche nei meta og:
+            // (quelli che leggono i bot delle anteprime dei link). Solo i CDN
+            // veri (scontent/fbcdn): il logo generico si scarta.
+            val ogMedia = ogMediaFromCrawler(html)
+            if (ogMedia.isNotEmpty()) {
+                val ogVideo = ogMedia.any { it.kind == MediaKind.VIDEO }
+                val ogAuthor = Regex("""/@([A-Za-z0-9._]{2,30})/post/""").find(candidateUrl)?.groupValues?.get(1).orEmpty()
+                log("Crawler UA: ${ogMedia.size} media dai meta og: della pagina crawler")
+                return ExtractedContent(ogMedia, "", ogAuthor, "", 0L, if (ogVideo) ContentType.VIDEO else ContentType.PHOTO)
+            }
         }
         return null
+    }
+
+    /** FIX v1.1.49: unescape delle entita' HTML nei blob di Meta (&amp; per ultimo). */
+    private fun unescapeHtml(s: String): String {
+        var out = s
+        out = out.replace("&quot;", "\"").replace("&#34;", "\"").replace("&#x22;", "\"")
+        out = out.replace("&apos;", "\"").replace("&#39;", "\"").replace("&#x27;", "\"")
+        out = out.replace("&lt;", "<").replace("&gt;", ">")
+        return out.replace("&amp;", "&")
+    }
+
+    /**
+     * FIX v1.1.49: media dai meta og: della pagina crawler (i bot delle
+     * anteprime dei link leggono quelli). Solo i CDN veri (scontent/fbcdn):
+     * il logo generico di Threads si scarta.
+     */
+    private fun ogMediaFromCrawler(html: String): List<MediaItem> {
+        val out = mutableListOf<MediaItem>()
+        fun addOg(u: String, video: Boolean) {
+            val clean = unescapeHtml(JsonUtil.unescape(u))
+            if (clean.contains("scontent") || clean.contains("fbcdn")) {
+                out.add(MediaItem(clean, if (video) MediaKind.VIDEO else MediaKind.PHOTO))
+            }
+        }
+        Regex("""property=["']og:video(?::url|:secure_url)?["'][^>]*content=["']([^"']+)["']""")
+            .findAll(html).forEach { addOg(it.groupValues[1], true) }
+        Regex("""content=["']([^"']+)["'][^>]*property=["']og:video(?::url|:secure_url)?["']""")
+            .findAll(html).forEach { addOg(it.groupValues[1], true) }
+        Regex("""property=["']og:image(?::secure_url)?["'][^>]*content=["']([^"']+)["']""")
+            .findAll(html).forEach { addOg(it.groupValues[1], false) }
+        Regex("""content=["']([^"']+)["'][^>]*property=["']og:image(?::secure_url)?["']""")
+            .findAll(html).forEach { addOg(it.groupValues[1], false) }
+        return out.distinctBy { it.url }
     }
 
     /** Raccolta ricorsiva di tutti i post con media nei blob JSON. */
