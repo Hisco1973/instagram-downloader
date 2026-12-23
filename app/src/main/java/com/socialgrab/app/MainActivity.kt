@@ -119,6 +119,15 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         )
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
+
+    // FIX v1.1.45 (richiesta di Ale): tap su un post della Home → dettaglio
+    // dello stesso post in Cronologia: qui si scrolla sulla tab giusta, il
+    // dettaglio lo apre HistoryScreen ascoltando il bus
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.socialgrab.app.ui.home.ContentFocusBus.open.collect { c ->
+            if (c != null) pagerState.animateScrollToPage(1)
+        }
+    }
     // v1.1.18: filtro categoria condiviso tra la sezione Categorie e la
     // Cronologia: tocchi una categoria -> Cronologia filtrata su quella
     val categoryFilter = remember { mutableStateOf<String?>(null) }

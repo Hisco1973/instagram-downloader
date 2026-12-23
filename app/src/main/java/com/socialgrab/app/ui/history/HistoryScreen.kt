@@ -120,6 +120,17 @@ fun HistoryScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<ContentEntity?>(null) }
 
+    // FIX v1.1.45 (richiesta di Ale): un tap su un post della Home apre qui
+    // il dettaglio dello stesso post
+    LaunchedEffect(Unit) {
+        com.socialgrab.app.ui.home.ContentFocusBus.open.collect { c ->
+            if (c != null) {
+                detail = c
+                com.socialgrab.app.ui.home.ContentFocusBus.consumed()
+            }
+        }
+    }
+
     // FIX v1.1.21 (richieste di Ale): selezione multipla dei POST in
     // Cronologia (long-press su un post), cancellazione a scelta e back
     // che annulla la selezione

@@ -211,14 +211,57 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
-        LazyColumn(
-            state = listState,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp)
         ) {
+            // FIX v1.1.45 (richiesta di Ale): la barra della selezione multipla
+            // resta FISSA in alto anche scorrendo la lista: prima era un item
+            // della LazyColumn e scappava via con lo scroll
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${selectedIds.size} selezionati",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row {
+                        IconButton(onClick = {
+                            if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
+                        }) {
+                            Icon(
+                                Icons.Filled.Delete, "Elimina selezionati",
+                                tint = androidx.compose.ui.graphics.Color(0xFFEF4444)
+                            )
+                        }
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedIds.clear()
+                        }) {
+                            Icon(
+                                Icons.Filled.Close, "Chiudi selezione",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             item {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -286,44 +329,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 }
             }
 
-            if (selectionMode) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "${selectedIds.size} selezionati",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row {
-                            IconButton(onClick = {
-                                if (selectedIds.isNotEmpty()) showDeleteSelectedDialog = true
-                            }) {
-                                Icon(
-                                    Icons.Filled.Delete, "Elimina selezionati",
-                                    tint = androidx.compose.ui.graphics.Color(0xFFEF4444)
-                                )
-                            }
-                            IconButton(onClick = {
-                                selectionMode = false
-                                selectedIds.clear()
-                            }) {
-                                Icon(
-                                    Icons.Filled.Close, "Chiudi selezione",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -360,6 +365,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onOpen = { openLink(context, content.originalUrl) },
                         onDelete = { viewModel.askDelete(content) },
                         onRetry = { viewModel.retryDownload(content) },
+                        onCancel = { viewModel.cancelDownload(content) },
                         onOpenFile = { paths, index ->
                             viewerPaths = paths
                             viewerIndex = index
@@ -372,6 +378,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
+            }
         }
     }
 
@@ -537,6 +544,7 @@ private fun RecentCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetry: () -> Unit,
+    onCancel: () -> Unit,
     onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit,
     onDeleteFiles: (List<String>, Boolean) -> Unit
@@ -546,7 +554,7 @@ private fun RecentCard(
     ) else Modifier.fillMaxWidth()
     Card(
         modifier = baseModifier.combinedClickable(
-            onClick = { if (selectionMode) onToggleSelect() },
+            onClick = { if (selectionMode) onToggleSelect() else ContentFocusBus.requestOpen(content) },
             onLongClick = onLongClick
         ),
         shape = RoundedCornerShape(20.dp),
@@ -649,6 +657,20 @@ private fun RecentCard(
             }
         }
         Column(Modifier.padding(start = 2.dp, bottom = 2.dp)) {
+            // FIX v1.1.45 (richiesta di Ale): X rossa per ABBANDONARE il
+            // download di questo post: smette di operare, passa al prossimo
+            // in coda e il post resta col Riprova pronto
+            if (content.status == ContentStatus.QUEUED ||
+                content.status == ContentStatus.EXTRACTING ||
+                content.status == ContentStatus.DOWNLOADING
+            ) {
+                IconButton(onClick = onCancel) {
+                    Icon(
+                        Icons.Filled.Close, "Interrompi questo download",
+                        tint = Color(0xFFEF4444)
+                    )
+                }
+            }
             ContentCardActions(
                 content = content,
                 onDownload = onDownload,

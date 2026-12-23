@@ -373,7 +373,10 @@ class WebViewExtractor(private val context: Context) {
                         }
                         // Piu' tentativi di lettura: la pagina vera puo' arrivare dopo
                         // redirect e l'HTML puo' rendersi in ritardo (SPA)
-                        for (delay in longArrayOf(3000, 6000, 10000, 14000)) {
+                        // FIX v1.1.45 (richiesta di Ale: massimo pochi secondi per post):
+                        // le letture erano a 3/6/10/14s = 14 secondi SPESI per ogni
+                        // pagina che non aveva niente. Ora 1.5/3/4.5s.
+                        for (delay in longArrayOf(1500, 3000, 4500)) {
                             mainHandler.postDelayed({
                                 evaluateAndCapture(
                                     view, finishedUrl, latch, resultRef, done, pageUrls,
@@ -392,7 +395,7 @@ class WebViewExtractor(private val context: Context) {
                                 ) { }
                                 AppLogger.log("WEBVIEW", "Piano B: scroll per forzare il lazy-load dei media")
                             }
-                        }, 6000)
+                        }, 2500)
                     }
 
                     override fun onReceivedError(
@@ -1948,7 +1951,7 @@ class WebViewExtractor(private val context: Context) {
                     }
                 }
                 if (!collectAll && captured.isNotEmpty() &&
-                    (hasVideoUrl() || System.currentTimeMillis() - startedAt >= 18000) &&
+                    (hasVideoUrl() || System.currentTimeMillis() - startedAt >= 4000) &&
                     done.compareAndSet(false, true)
                 ) {
                     latch.countDown()
@@ -1971,7 +1974,9 @@ class WebViewExtractor(private val context: Context) {
             }
         }
         fun scheduleFormFill(view: WebView) {
-            for (delay in longArrayOf(1200, 3000, 5000, 8000, 12000, 16000)) {
+            // FIX v1.1.45: form riempito IN FRETTA (0.8/1.6/2.4s), niente piu'
+            // attese fino a 16 secondi
+            for (delay in longArrayOf(800, 1600, 2400)) {
                 mainHandler.postDelayed({ if (!done.get()) trySubmit(view) }, delay)
             }
         }
@@ -1984,16 +1989,18 @@ class WebViewExtractor(private val context: Context) {
         val watchScheduled = AtomicBoolean(false)
         fun scheduleResultsWatch(view: WebView) {
             if (!watchScheduled.compareAndSet(false, true)) return
-            val polls = (timeoutSeconds / 3).toInt().coerceAtLeast(14)
+            // FIX v1.1.45: poll del DOM ogni 800ms dentro il budget
+            val polls = ((timeoutSeconds * 1000) / 800).toInt()
             for (i in 1..polls) {
-                mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 3000L)
+                mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 800L)
             }
             if (collectAll) {
                 // v1.1.40: per le storie si cliccano TUTTI i bottoni download
                 // delle card del reel (max 12, tre round: i risultati arrivano
                 // a ~15s) e si chiude solo dopo 8s di silenzio dall'ultimo
                 // media catturato
-                for (at in longArrayOf(18000, 26000, 34000)) {
+                // FIX v1.1.45: clicker dentro i primi 5 secondi
+                for (at in longArrayOf(2000, 3500, 5000)) {
                     mainHandler.postDelayed({
                         if (!done.get()) {
                             view.evaluateJavascript(clickDownloadButtonsJs(12)) { r ->
@@ -2002,23 +2009,23 @@ class WebViewExtractor(private val context: Context) {
                         }
                     }, at)
                 }
-                for (i in 1..timeoutSeconds.toInt()) {
+                // FIX v1.1.45: silenzio da 2.5s (non piu' 8s), check ogni 500ms
+                for (i in 1..(timeoutSeconds * 2).toInt()) {
                     mainHandler.postDelayed({
                         if (done.get()) return@postDelayed
                         val total = captured.size + downloadUrls.size
                         val last = lastCaptureAt.get()
-                        if (total > 0 && last > 0 && System.currentTimeMillis() - last >= 8000) {
+                        if (total > 0 && last > 0 && System.currentTimeMillis() - last >= 2500) {
                             if (done.compareAndSet(false, true)) {
-                                AppLogger.log("SITI", "Silenzio da 8s con " + total + " media: chiudo la raccolta")
+                                AppLogger.log("SITI", "Silenzio da 2.5s con " + total + " media: chiudo la raccolta")
                                 latch.countDown()
                             }
                         }
-                    }, i * 1000L)
+                    }, i * 500L)
                 }
             } else {
-                // il click dei bottoni si tenta a 15s e a 30s: i risultati dei
-                // siti lenti arrivano dopo
-                for (at in longArrayOf(15000, 30000)) {
+                // FIX v1.1.45: click dei bottoni a 2s e 3.5s, non piu' 15s e 30s
+                for (at in longArrayOf(2000, 3500)) {
                     mainHandler.postDelayed({
                         if (!done.get() && !hasVideoUrl()) {
                             view.evaluateJavascript(clickDownloadButtonsJs(4)) { r ->
@@ -2142,7 +2149,7 @@ class WebViewExtractor(private val context: Context) {
                     fun tryDiag(attempt: Int) {
                         view.evaluateJavascript(DIAG_JS) { raw ->
                             if (raw == "null" && attempt < 3) {
-                                mainHandler.postDelayed({ tryDiag(attempt + 1) }, 1000)
+                                mainHandler.postDelayed({ tryDiag(attempt + 1) }, 400)
                             } else {
                                 AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
                                 diagLatch.countDown()
@@ -2152,7 +2159,8 @@ class WebViewExtractor(private val context: Context) {
                     tryDiag(1)
                 }
             }
-            diagLatch.await(6, TimeUnit.SECONDS)
+            // FIX v1.1.45: diagnostica breve, non ruba tempo
+            diagLatch.await(2, TimeUnit.SECONDS)
         }
         mainHandler.post {
             runCatching {

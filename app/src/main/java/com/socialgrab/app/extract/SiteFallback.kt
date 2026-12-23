@@ -68,7 +68,10 @@ class SiteFallback(context: Context) {
             value = value.substringBefore('?')
             log("Siti: URL pulito dai parametri di tracking: " + value)
         }
-        val attempts = planFor(type, url, username, value)
+        // FIX v1.1.45 (richiesta di Ale: "ogni post massimo 5 secondi"):
+        // al MASSIMO 2 siti per tentativo (i migliori sono i primi del piano):
+        // prima 4-6 siti da 40-50s ognuno = anche 5 MINUTI a post per fallire
+        val attempts = planFor(type, url, username, value).take(2)
         log("Fallback siti: ${attempts.size} candidati per tipo=$type" + (if (isThreads) " (Threads)" else ""))
         for (attempt in attempts) {
             if (attempt.needsUsername && username == null) {
@@ -85,7 +88,9 @@ class SiteFallback(context: Context) {
             // e Ale cancella poi quello che non vuole
             val collectAll = type == ContentType.STORY || type == ContentType.HIGHLIGHT
             val mediaUrls = try {
-                webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, if (collectAll) 48L else 40L, collectAll)
+                // FIX v1.1.45: budget SECCO per sito: 4s (10s per storie che raccolgono
+            // tutto): niente piu' 40-48 secondi a sito
+            webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, if (collectAll) 10L else 4L, collectAll)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {

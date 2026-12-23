@@ -260,6 +260,29 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /**
+     * FIX v1.1.45 (richiesta di Ale): la X rossa nel post che sta scaricando:
+     * abbandona QUEL download (il worker si ferma, il prossimo in coda parte)
+     * e il record torna in errore "interrotto", col Riprova pronto.
+     */
+    fun cancelDownload(content: ContentEntity) {
+        viewModelScope.launch {
+            runCatching {
+                androidx.work.WorkManager.getInstance(app)
+                    .cancelUniqueWork("download_" + content.id)
+            }
+            runCatching {
+                repo.updateExtraction(
+                    content.id, ContentStatus.ERROR,
+                    "Interrotto da te: premi Riprova per rimetterlo in coda",
+                    emptyList(), null,
+                    com.socialgrab.app.data.ContentType.UNKNOWN,
+                    "", content.author ?: "", "", 0, false
+                )
+            }
+        }
+    }
+
     fun clearLog(context: android.content.Context) {
         viewModelScope.launch(Dispatchers.IO) {
             com.socialgrab.app.core.AppLogger.clear(context)
