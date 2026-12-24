@@ -39,7 +39,12 @@ class SiteFallback(context: Context) {
         val needsUsername: Boolean = false
     )
 
-    suspend fun extract(url: String, canonicalUrl: String? = null): ExtractedContent {
+    /**
+     * v1.1.54: siteBudgetSeconds = budget PER SITO quando e' Ale a lanciare
+     * i siti dal pulsante (10s: lui sta guardando il resoconto, meglio
+     * dargli il tempo di fare il lavoro). Null = flusso automatico.
+     */
+    suspend fun extract(url: String, canonicalUrl: String? = null, siteBudgetSeconds: Long? = null): ExtractedContent {
         val type = LinkParser.infoFor(url)?.contentType ?: ContentType.UNKNOWN
         val username = storyUsername(url)
         val failed = mutableListOf<String>()
@@ -75,7 +80,15 @@ class SiteFallback(context: Context) {
         // storie?"): per le STORIE si provano fino a 3 siti (prima il limite
         // di 2 lasciava storysaver.net per sempre in panchina). Per tutto il
         // resto restano 2: i 5 secondi a post di Ale non cambiano.
-        val attempts = planFor(type, url, username, value).take(if (type == ContentType.STORY) 3 else 2)
+        // v1.1.54 (direttiva di Ale del 24/12: "ti ho detto 5 secondi MA SE
+        // NON TROVI UN CAZZO PROVI UN ALTRO PAIO DI SITI"): il budget di
+        // tempo vale PER SITO, non come TETTO sulla lista. Il take(2) di
+        // v1.1.45 tagliava storysaver e saveclip PER SEMPRE: Ale li ha
+        // provati a mano e TROVAVANO IL POST che snapgram in WebView nemmeno
+        // vedeva. Ora: 3 per storie/evidenze (collectAll lento), 4 per tutto
+        // il resto (post, reel, threads: la lista intera).
+        val attempts = planFor(type, url, username, value)
+            .take(if (type == ContentType.STORY || type == ContentType.HIGHLIGHT) 3 else 4)
         log("Fallback siti: ${attempts.size} candidati per tipo=$type" + (if (isThreads) " (Threads)" else ""))
         for (attempt in attempts) {
             if (attempt.needsUsername && username == null) {
@@ -94,7 +107,8 @@ class SiteFallback(context: Context) {
             val mediaUrls = try {
                 // FIX v1.1.45: budget SECCO per sito: 4s (10s per storie che raccolgono
             // tutto): niente piu' 40-48 secondi a sito
-            webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, if (collectAll) 10L else 4L, collectAll)
+            val budget = siteBudgetSeconds ?: if (collectAll) 10L else 6L
+            webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, budget, collectAll)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -168,14 +182,19 @@ class SiteFallback(context: Context) {
                 SiteAttempt(saveclip, url, "highlights")
             )
             ContentType.VIDEO -> listOf(
-                SiteAttempt("https://www.snapgram.io/instagram-reels-downloader/", url, null),
-                SiteAttempt(saveclip, url, "reels")
+                // v1.1.54: saveclip primo anche qui (stesso motivo dei post)
+                SiteAttempt(saveclip, url, "reels"),
+                SiteAttempt("https://www.snapgram.io/instagram-reels-downloader/", url, null)
             )
             else -> listOf(
-                SiteAttempt("https://www.snapgram.io/instagram-photo-downloader/", url, null),
-                SiteAttempt("https://www.snapgram.io/instagram-video-downloader/", url, null),
+                // v1.1.54 (log 24/12: snapgram in WebView headless = NO_INPUT
+                // perpetuo, mentre saveclip e storysaver nella WebView hanno
+                // sempre funzionato): PRIMA i due affidabili, snapgram dietro
+                // come riserva (col form paziente magari torna)
+                SiteAttempt(saveclip, url, "photo"),
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-videos", url, null),
-                SiteAttempt(saveclip, url, "photo")
+                SiteAttempt("https://www.snapgram.io/instagram-photo-downloader/", url, null),
+                SiteAttempt("https://www.snapgram.io/instagram-video-downloader/", url, null)
             )
         }
     }

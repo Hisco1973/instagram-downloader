@@ -1997,11 +1997,32 @@ class WebViewExtractor(private val context: Context) {
                 }
             }
         }
+        // v1.1.54 (log di Ale del 24/12: "sti siti sono pieni di pubblicita',
+        // accettazione, finestre che si devono chiudere"): prima di cercare
+        // il form si cliccano i bottoni di consenso/chiusura piu' comuni e si
+        // nascondono gli overlay a schermo intero che coprono la pagina.
+        fun dismissOverlays(view: WebView) {
+            view.evaluateJavascript(dismissOverlaysJs()) { r ->
+                if (r != null && r.contains("DISMISSED:") && !r.contains("DISMISSED:0") && !r.contains("DISMISSED:null")) {
+                    AppLogger.log("SITI", "Banner/popup chiusi: " + r)
+                }
+            }
+        }
         fun scheduleFormFill(view: WebView) {
             // FIX v1.1.45: form riempito IN FRETTA (0.8/1.6/2.4s), niente piu'
-            // attese fino a 16 secondi
-            for (delay in longArrayOf(800, 1600, 2400)) {
-                mainHandler.postDelayed({ if (!done.get()) trySubmit(view) }, delay)
+            // attese fino a 16 secondi.
+            // v1.1.54 (log 24/12: NO_INPUT perpetuo su snapgram): i siti pieni
+            // di pubblicita' disegnano il form TARDI, spesso DOPO un banner
+            // che va chiuso: colpi ogni 800ms fino a 6.4s, con il cacciatore
+            // di banner prima di ogni colpo
+            mainHandler.postDelayed({ if (!done.get()) dismissOverlays(view) }, 400)
+            for (delay in longArrayOf(800, 1600, 2400, 3200, 4000, 4800, 5600, 6400)) {
+                mainHandler.postDelayed({
+                    if (!done.get() && !submitted.get()) {
+                        dismissOverlays(view)
+                        trySubmit(view)
+                    }
+                }, delay)
             }
         }
 
@@ -2049,7 +2070,9 @@ class WebViewExtractor(private val context: Context) {
                 }
             } else {
                 // FIX v1.1.45: click dei bottoni a 2s e 3.5s, non piu' 15s e 30s
-                for (at in longArrayOf(2000, 3500)) {
+                // v1.1.54: due round in piu' (5s/6.5s): i risultati spuntano
+                // DOPO il submit del form paziente
+                for (at in longArrayOf(2000, 3500, 5000, 6500)) {
                     mainHandler.postDelayed({
                         if (!done.get() && !hasVideoUrl()) {
                             view.evaluateJavascript(clickDownloadButtonsJs(4)) { r ->
@@ -2294,6 +2317,30 @@ class WebViewExtractor(private val context: Context) {
             "if(r.width>0&&r.height>0){els[i].click();return 'CLICKED:'+t.trim();}}}}catch(e){}return 'NO_SECTION';})()"
     }
 
+    /**
+     * v1.1.54 (log di Ale del 24/12): i siti di download sono pieni di banner
+     * "accetta cookie", popup e overlay pubblicitari che coprono il form.
+     * Questo JS clicca i bottoni di consenso/chiusura piu' comuni (solo
+     * elementi foglia con testo corto, cosi' non tocca i bottoni del form)
+     * e nasconde gli overlay position:fixed riconoscibili da classe/id.
+     */
+    private fun dismissOverlaysJs(): String {
+        return "(function(){try{var n=0;" +
+            "var els=document.querySelectorAll('button,a,[role=button],span,div');" +
+            "var re=/^(accept|agree|accetto|accetta|got it|ok|okay|continue|chiudi|close|dismiss|allow|capito|ho capito|x)\\s*$/i;" +
+            "var re2=/(accept all|accetta tutto|accetto tutti|agree|got it|close ad|chiudi pubblicit|non vender|do not sell|consent)/i;" +
+            "for(var i=0;i<els.length&&n<5;i++){var el=els[i];" +
+            "if(el.children.length>0)continue;" +
+            "var t=((el.textContent||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'')).trim().toLowerCase();" +
+            "if(!t||t.length>40)continue;" +
+            "if(re.test(t)||re2.test(t)){el.click();n++;}}" +
+            "var ov=document.querySelectorAll('div,section,aside');" +
+            "for(var j=0;j<ov.length;j++){var o=ov[j];var cs;try{cs=getComputedStyle(o);}catch(e){continue;}" +
+            "var idc=((o.getAttribute('class')||'')+' '+(o.getAttribute('id')||'')).toLowerCase();" +
+            "if(/overlay|modal|popup|consent|cookie|gdpr|interstitial|banner|adsbox|ad-box/.test(idc)&&cs.position=='fixed'){o.style.display='none';n++;}}" +
+            "return 'DISMISSED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
+    }
+
     /** JS (v1.1.37, dal log di Ale): incolla il valore nel primo input o
      * textarea visibile, CERCANDO ANCHE DENTRO GLI IFRAME same-origin (su
      * snapgram e storiesig l'input non risultava mai visibile nel documento
@@ -2305,15 +2352,25 @@ class WebViewExtractor(private val context: Context) {
     private fun fillFormJs(value: String): String {
         return "(function(){try{" +
             "function vis(el){var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}" +
-            "function inputsOf(doc){return Array.prototype.slice.call(doc.querySelectorAll('input,textarea'))" +
+            "function inputsOf(doc,v){return Array.prototype.slice.call(doc.querySelectorAll('input,textarea'))" +
             ".filter(function(i){if((i.tagName||'').toLowerCase()=='textarea')return true;" +
             "var t=(i.type||'text').toLowerCase();return t=='text'||t=='url'||t=='search'||t=='tel'||t=='';})" +
-            ".filter(vis);}" +
-            "var doc=document;var ins=inputsOf(doc);" +
+            ".filter(function(i){return !v||vis(i);});}" +
+            "var doc=document;var ins=inputsOf(doc,true);" +
             "if(ins.length==0){var fr=document.querySelectorAll('iframe');" +
             "for(var f=0;f<fr.length;f++){try{var fd=fr[f].contentDocument;" +
-            "if(fd){var fi=inputsOf(fd);if(fi.length>0){doc=fd;ins=fi;break;}}}catch(e){}}}" +
+            "if(fd){var fi=inputsOf(fd,true);if(fi.length>0){doc=fd;ins=fi;break;}}}catch(e){}}}" +
+            // v1.1.54 (log 24/12, NO_INPUT perpetuo): se nessun input
+            // VISIBILE esiste da nessuna parte, si riprovano tutti i
+            // documenti SENZA il filtro vis(): certi form vivono in
+            // contenitori zero-size finche' la pagina non finisce le sue
+            // animazioni/pubblicita'
+            "if(ins.length==0){ins=inputsOf(doc,false);" +
+            "if(ins.length==0){var fr2=document.querySelectorAll('iframe');" +
+            "for(var f2=0;f2<fr2.length;f2++){try{var fd2=fr2[f2].contentDocument;" +
+            "if(fd2){var fi2=inputsOf(fd2,false);if(fi2.length>0){doc=fd2;ins=fi2;break;}}}catch(e){}}}}" +
             "if(ins.length==0)return 'NO_INPUT';" +
+            "if(ins.length>1){ins.sort(function(a,b){function sc(i){var m=((i.placeholder||'')+' '+(i.getAttribute('aria-label')||'')).toLowerCase();return /instagram|insta|link|url|post|reel|story|video|photo/.test(m)?0:1;}return sc(a)-sc(b);});}" +
             "var inp=ins[0];var pd=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(inp),'value');" +
             "if(pd&&pd.set){pd.set.call(inp," + jsString(value) + ")}else{inp.value=" + jsString(value) + "}" +
             "inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));" +

@@ -278,7 +278,9 @@ object AddFilesHelper {
         log("Provo i SITI di download sul post #$recordId: $url")
         onProgress("Siti di download su: ${url.take(60)}...")
         val content = try {
-            SiteFallback(app).extract(url)
+            // v1.1.54: dal pulsante budget PIU' LUNGO per sito (10s): Ale sta
+            // guardando il resoconto, meglio dargli il tempo di fare il lavoro
+            SiteFallback(app).extract(url, siteBudgetSeconds = 10L)
         } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
             throw ce
         } catch (e: Exception) {
