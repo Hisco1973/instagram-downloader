@@ -21,4 +21,20 @@ object ContentFocusBus {
     fun consumed() {
         open.value = null
     }
+
+    /**
+     * v1.1.62 (richiesta di Ale): tap su una notifica di download =
+     * app aperta in Home col focus sul post di quella notifica. Dalla
+     * notifica si ha solo l'ID del record: lo scroll e l'evidenziazione
+     * li fa HomeScreen, che ha la lista dei recenti.
+     */
+    val pendingRecordId = MutableStateFlow<Long?>(null)
+
+    fun requestRecordFocus(id: Long) {
+        pendingRecordId.value = id
+    }
+
+    fun consumedRecordId() {
+        pendingRecordId.value = null
+    }
 }

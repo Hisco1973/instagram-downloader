@@ -198,6 +198,26 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
         }
     }
 
+    // v1.1.62 (richiesta di Ale): tap su una notifica di download = l'app
+    // si apre in Home e la lista scrolla sul post di quella notifica,
+    // evidenziato per qualche secondo (bordo come la selezione)
+    var highlightId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) {
+        com.socialgrab.app.ui.home.ContentFocusBus.pendingRecordId.collect { rid ->
+            if (rid != null) {
+                val idx = recent.indexOfFirst { it.id == rid }
+                if (idx >= 0) {
+                    while (visibleCount <= idx) viewModel.loadMore()
+                    highlightId = rid
+                    listState.animateScrollToItem(3 + idx)
+                }
+                com.socialgrab.app.ui.home.ContentFocusBus.consumedRecordId()
+                kotlinx.coroutines.delay(3000)
+                if (highlightId == rid) highlightId = null
+            }
+        }
+    }
+
     // v1.1.50 (richiesta di Ale): a ogni RITORNO sulla Home (da un'altra
     // tab o dalla Cronologia) il caricamento infinito si RESETTA a 10 e la
     // lista torna in cima: niente centinaia di post che appesantiscono.
@@ -393,7 +413,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 items(recentShown, key = { it.id }) { content ->
                     RecentCard(
                         content = content,
-                        selected = selectedIds.contains(content.id),
+                        selected = selectedIds.contains(content.id) || content.id == highlightId,
                         selectionMode = selectionMode,
                         onToggleSelect = {
                             if (selectedIds.contains(content.id)) selectedIds.remove(content.id)

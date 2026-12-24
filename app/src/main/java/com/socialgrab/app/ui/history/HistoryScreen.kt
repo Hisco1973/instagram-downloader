@@ -57,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -818,6 +819,8 @@ private fun DetailDialog(
     val pendingSavePaths = remember { mutableStateListOf<String>() }
     // v1.1.60 (richiesta di Ale): "aggiungi link" anche dal post aperto
     var showAddLinks by remember { mutableStateOf(false) }
+    // v1.1.62 (richiesta di Ale): "Prova coi siti" dal post aperto senza file
+    var showSites by remember { mutableStateOf(false) }
 
     fun doSave(paths: List<String>, folder: String?) {
         onSaveToGallery(paths, { msg ->
@@ -1118,11 +1121,54 @@ private fun DetailDialog(
 
                 // Griglia dei media con miniature leggere
                 if (files.isEmpty()) {
-                    Text(
-                        "Nessun file in archivio per questo post.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // v1.1.62 (richiesta di Ale: "tutto questo spazio inutile"):
+                    // il post senza file lasciava mezzo schermo VUOTO. Ora lo
+                    // spazio si riempie: motivo + bottoni grandi per riprovare
+                    // subito, coi siti o coi siti a mano.
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.PhotoLibrary,
+                                null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(42.dp)
+                            )
+                            Text(
+                                if (content.status == ContentStatus.ERROR)
+                                    "Nessun file: il download non è riuscito."
+                                else "Nessun file in archivio per questo post.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (content.status == ContentStatus.ERROR) {
+                                Button(onClick = onReload) {
+                                    Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                                    Text(" Riprova")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { showSites = true }) {
+                                        Icon(Icons.Filled.Language, null, Modifier.size(18.dp))
+                                        Text(" Prova coi siti")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        context.startActivity(
+                                            Intent(context, ManualSiteActivity::class.java)
+                                                .putExtra(ManualSiteActivity.EXTRA_RECORD_ID, content.id)
+                                        )
+                                    }) {
+                                        Icon(Icons.Filled.Public, null, Modifier.size(18.dp))
+                                        Text(" Siti a mano")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
@@ -1171,6 +1217,10 @@ private fun DetailDialog(
     // v1.1.60 (richiesta di Ale): "aggiungi link clicca qui" dal post aperto
     if (showAddLinks) {
         AddLinksDialog(content, { showAddLinks = false })
+    }
+    // v1.1.62: "Prova coi siti" dal post aperto senza file
+    if (showSites) {
+        AddLinksDialog(content, { showSites = false }, sitesMode = true)
     }
 
     // Cancellazione: prima conferma, poi scelta file si/no

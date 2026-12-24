@@ -80,6 +80,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        // v1.1.62 (richiesta di Ale): tap su una notifica di download =
+        // app aperta in Home col focus sul post di quella notifica
+        val focusId = intent.getLongExtra("focus_record_id", -1L)
+        if (focusId > 0) {
+            com.socialgrab.app.ui.home.ContentFocusBus.requestRecordFocus(focusId)
+        }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
