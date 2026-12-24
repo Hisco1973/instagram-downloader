@@ -128,8 +128,34 @@ class ContentRepository(private val context: Context) {
             }
         }
         val remaining = entity.localPaths - toDelete.toSet()
-        dao.updateLocalPaths(id, remaining)
-        AppLogger.log("REPO", "Eliminati " + toDelete.size + " file dal record #" + id + " (restano " + remaining.size + " percorsi)")
+        // v1.1.58 (richiesta di Ale: "quando cancello le foto deve cancellare
+        // anche le thumb corrispondenti, altrimenti si vede una foto sbagliata
+        // nell'anteprima"): le thumb dei file cancellati sono gia' andate,
+        // ma la COVER della card restava quella del file cancellato. Ora la
+        // cover si rigenera dal primo file rimasto (o si toglie se nel post
+        // non resta piu' niente).
+        val remainingFiles = remaining.filter { !it.endsWith("metadata.txt") && File(it).exists() }
+        val thumbsDir = File(File(context.filesDir, "thumbs"), id.toString())
+        var newThumb: String? = null
+        if (remainingFiles.isEmpty()) {
+            runCatching { File(thumbsDir, "cover.jpg").delete() }
+        } else {
+            val cover = File(thumbsDir, "cover.jpg")
+            runCatching { cover.delete() }
+            for (p in remainingFiles) {
+                val f = File(p)
+                val isVid = f.extension.equals("mp4", true) || f.extension.equals("webm", true)
+                if (runCatching { com.socialgrab.app.util.ThumbnailGenerator.generate(f, cover, isVid) }.getOrDefault(false)) {
+                    newThumb = cover.absolutePath
+                    break
+                }
+            }
+        }
+        dao.update(entity.copy(localPaths = remaining, thumbnailPath = newThumb))
+        AppLogger.log(
+            "REPO", "Eliminati " + toDelete.size + " file dal record #" + id + " (restano " + remaining.size +
+                " percorsi, cover " + (if (newThumb != null) "rigenerata" else "rimossa") + ")"
+        )
         return true
     }
 

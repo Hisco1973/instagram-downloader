@@ -58,7 +58,6 @@ import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.download.AddFilesHelper
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -96,7 +95,6 @@ class ManualSiteActivity : ComponentActivity() {
     private var recordId: Long = -1
     private val capturedKeys = Collections.synchronizedSet(LinkedHashSet<String>())
     private val destroyed = AtomicBoolean(false)
-    private val pollRunning = AtomicBoolean(false)
     private var addedCount by mutableStateOf(0)
     private var webViewRef: WebView? = null
     private var currentSiteHost: String? = null
@@ -153,7 +151,6 @@ class ManualSiteActivity : ComponentActivity() {
                     copyToClipboard(choice.value)
                     currentSiteHost = hostOf(choice.url)
                     currentSiteLabel = choice.label
-                    pollRunning.set(false)
                     site = choice
                 }
             )
@@ -161,7 +158,7 @@ class ManualSiteActivity : ComponentActivity() {
             SiteWebScreen(
                 site = current,
                 addedCount = addedCount,
-                onBack = { site = null; webViewRef = null; pollRunning.set(false) },
+                onBack = { site = null; webViewRef = null },
                 onDone = { finish() },
                 onCopy = { copyToClipboard(current.value) }
             )
@@ -292,17 +289,17 @@ class ManualSiteActivity : ComponentActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val u = request.url.toString()
-                if (isCdnMedia(u) || isSiteDownloadUrl(u, currentSiteHost)) capture(u, "rete")
+                // v1.1.58 (direttiva di Ale): NIENTE più cattura passiva:
+                // la pagina carica loghi, loader, banner e pixel pubblicitari
+                // e la cattura "rete" li scaricava tutti nel post. Si cattura
+                // SOLO quando Ale clicca download: nel DownloadListener qui
+                // sotto e in shouldOverrideUrlLoading (click su un link che
+                // punta al file).
                 return null
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 AppLogger.log("MANUALE", "Pagina caricata: $url")
-                // v1.1.55: hook delle API del sito (le risposte fetch/XHR
-                // contengono i link dei media)
-                view.evaluateJavascript(HOOK_JS) { }
-                startPoll(view)
             }
         }
         // Il download VERO (Content-Disposition): l'URL finisce nel post
@@ -312,27 +309,6 @@ class ManualSiteActivity : ComponentActivity() {
         }
         wv.loadUrl(site.url)
         return wv
-    }
-
-    /** Poll leggero del DOM + buffer dell'hook, ogni 1.2s. */
-    private fun startPoll(view: WebView) {
-        if (!pollRunning.compareAndSet(false, true)) return
-        val r: Runnable = object : Runnable {
-            override fun run() {
-                if (destroyed.get()) return
-                val w = webViewRef ?: return
-                w.evaluateJavascript(POLL_JS) { raw ->
-                    if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
-                    val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
-                    for (i in 0 until arr.length()) {
-                        val u = arr.optString(i)
-                        if (isCdnMedia(u) || isSiteDownloadUrl(u, currentSiteHost)) capture(u, "poll")
-                    }
-                }
-                if (!destroyed.get()) w.postDelayed(this, 1200)
-            }
-        }
-        view.post(r)
     }
 
     /**
@@ -384,17 +360,24 @@ class ManualSiteActivity : ComponentActivity() {
             l.contains("rapidcdn.app/thumb") || l.contains("_rsc=") ||
             l.contains("google") || l.contains("doubleclick") || l.contains("gstatic") ||
             l.contains("googletagmanager") || l.contains("analytics") || l.contains("facebook.com/tr") ||
-            l.contains("fonts.") || l.contains("recaptcha") || l.contains("hcaptcha") || l.contains("cloudflare")
+            l.contains("fonts.") || l.contains("recaptcha") || l.contains("hcaptcha") || l.contains("cloudflare") ||
+            l.contains("sharethis") || l.contains("/pixel") || l.contains("sa.gif") ||
+            l.contains("/ads") || l.contains("/ad-") || l.contains("/_next/") ||
+            l.contains("/static/") || l.contains("/assets/") || l.contains("/imgs/") ||
+            l.contains("/icons/") || l.contains("/loader") || l.contains("/overlay")
         ) return false
         val noQuery = l.substringBefore('?')
         if (noQuery.endsWith(".woff") || noQuery.endsWith(".woff2") || noQuery.endsWith(".ttf") ||
             noQuery.endsWith(".otf") || noQuery.endsWith(".eot") || noQuery.endsWith(".svg") ||
             noQuery.endsWith(".css") || noQuery.endsWith(".js") || noQuery.endsWith(".html")
         ) return false
+        // v1.1.58: i CDN si cercano nel PERCORSO (noQuery), non nell'URL
+        // intero: i token URL-encodati dentro le query contengono i nomi
+        // dei CDN e facevano passare i pixel pubblicitari (sharethis)
         if (listOf("cdninstagram", "scontent", "fbcdn", "snapcdn", "rapidcdn", "byteoversea", "tiktokcdn", "fna.fbcdn")
-                .any { l.contains(it) }) return true
+                .any { noQuery.contains(it) }) return true
         val fileName = noQuery.substringAfterLast('/', "")
-        if (listOf("logo", "icon", "favicon", "sprite", "placeholder", "banner", "avatar", "default")
+        if (listOf("logo", "icon", "favicon", "sprite", "placeholder", "banner", "avatar", "default", "step_", "app")
                 .any { fileName.contains(it) }) return false
         return listOf(".mp4", ".m4v", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".gif")
             .any { noQuery.endsWith(it) }
@@ -407,6 +390,9 @@ class ManualSiteActivity : ComponentActivity() {
         if (uh != siteHost && !uh.endsWith("." + siteHost)) return false
         val lower = u.lowercase()
         val noQuery = lower.substringBefore('?')
+        // v1.1.58: gli asset statici del sito non sono mai download (il
+        // /_next/static/media/ di snapgram passava per il segmento "media")
+        if (noQuery.contains("/_next/") || noQuery.contains("/static/") || noQuery.contains("/assets/")) return false
         if (noQuery.endsWith(".css") || noQuery.endsWith(".js") || noQuery.endsWith(".woff") ||
             noQuery.endsWith(".woff2") || noQuery.endsWith(".svg") || noQuery.endsWith(".png") ||
             noQuery.endsWith(".jpg") || noQuery.endsWith(".webp")
@@ -447,34 +433,34 @@ class ManualSiteActivity : ComponentActivity() {
         return null
     }
 
-    /** La lista dei siti, ordinata per il tipo di contenuto del post. */
+    /**
+     * v1.1.58 (direttiva di Ale): PRIMA i siti giusti per il tipo di post,
+     * POI sotto TUTTI gli altri.
+     */
     private fun sitesFor(url: String, type: ContentType, link: String, username: String?): List<SiteChoice> {
-        if (url.contains("threads.com") || url.contains("threads.net")) {
-            return listOf(
+        val user = username ?: link
+        val primary: List<SiteChoice> = when {
+            url.contains("threads.com") || url.contains("threads.net") -> listOf(
                 SiteChoice("savethread.app", "https://savethread.app/", link),
                 SiteChoice("threadsvid.com", "https://threadsvid.com/", link),
                 SiteChoice("threadsdownloader.com", "https://www.threadsdownloader.com/", link),
                 SiteChoice("snapthread.io", "https://snapthread.io/en2", link)
             )
-        }
-        if (url.contains("tiktok.com")) {
-            return listOf(
+            url.contains("tiktok.com") -> listOf(
                 SiteChoice("snapgram.io (TikTok)", "https://www.snapgram.io/tiktok-downloader/", link)
             )
-        }
-        return when (type) {
-            ContentType.STORY -> listOf(
-                SiteChoice("storysaver.net (storie)", "https://www.storysaver.net/en", username ?: link),
+            type == ContentType.STORY -> listOf(
+                SiteChoice("storysaver.net (storie)", "https://www.storysaver.net/en", user),
                 SiteChoice("saveclip.app (storie)", "https://saveclip.app/en8", link),
                 SiteChoice("snapgram.io (storie)", "https://www.snapgram.io/instagram-story-downloader/", link),
-                SiteChoice("storiesig.com (storie)", "https://storiesig.com/", username ?: link)
+                SiteChoice("storiesig.com (storie)", "https://storiesig.com/", user)
             )
-            ContentType.HIGHLIGHT -> listOf(
-                SiteChoice("storysaver.net (evidenze)", "https://www.storysaver.net/en/download-instagram-story", username ?: link),
+            type == ContentType.HIGHLIGHT -> listOf(
+                SiteChoice("storysaver.net (evidenze)", "https://www.storysaver.net/en/download-instagram-story", user),
                 SiteChoice("snapgram.io (evidenze)", "https://www.snapgram.io/instagram-highlights-downloader/", link),
                 SiteChoice("saveclip.app (evidenze)", "https://saveclip.app/en8", link)
             )
-            ContentType.VIDEO -> listOf(
+            type == ContentType.VIDEO -> listOf(
                 SiteChoice("saveclip.app (reel)", "https://saveclip.app/en8", link),
                 SiteChoice("snapgram.io (reel)", "https://www.snapgram.io/instagram-reels-downloader/", link)
             )
@@ -485,6 +471,25 @@ class ManualSiteActivity : ComponentActivity() {
                 SiteChoice("snapgram.io (video post)", "https://www.snapgram.io/instagram-video-downloader/", link)
             )
         }
+        // v1.1.58 (direttiva di Ale): sotto quelli giusti, TUTTI gli altri
+        val all = listOf(
+            SiteChoice("saveclip.app", "https://saveclip.app/en8", link),
+            SiteChoice("storysaver.net (post)", "https://www.storysaver.net/en/download-instagram-videos", link),
+            SiteChoice("storysaver.net (storie, per nome utente)", "https://www.storysaver.net/en", user),
+            SiteChoice("snapgram.io (foto post)", "https://www.snapgram.io/instagram-photo-downloader/", link),
+            SiteChoice("snapgram.io (video post)", "https://www.snapgram.io/instagram-video-downloader/", link),
+            SiteChoice("snapgram.io (reel)", "https://www.snapgram.io/instagram-reels-downloader/", link),
+            SiteChoice("snapgram.io (storie)", "https://www.snapgram.io/instagram-story-downloader/", link),
+            SiteChoice("snapgram.io (evidenze)", "https://www.snapgram.io/instagram-highlights-downloader/", link),
+            SiteChoice("snapgram.io (TikTok)", "https://www.snapgram.io/tiktok-downloader/", link),
+            SiteChoice("storiesig.com (storie)", "https://storiesig.com/", user),
+            SiteChoice("snapinsta.ai (storie)", "https://snapinsta.ai/it/instagram-story-download", link),
+            SiteChoice("savethread.app (Threads)", "https://savethread.app/", link),
+            SiteChoice("threadsvid.com (Threads)", "https://threadsvid.com/", link),
+            SiteChoice("threadsdownloader.com (Threads)", "https://www.threadsdownloader.com/", link),
+            SiteChoice("snapthread.io (Threads)", "https://snapthread.io/en2", link)
+        )
+        return primary + all.filter { o -> primary.none { it.url == o.url } }
     }
 
     private fun copyToClipboard(text: String) {
@@ -498,38 +503,4 @@ class ManualSiteActivity : ComponentActivity() {
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
-
-    // ---------------------------------------------------------- JS: hook + poll
-
-    /** Hook fetch/XHR del sito (stesso del fallback v1.1.55): le risposte
-     * delle API contengono i link dei media, che finiscono in
-     * window.__sgSiteMedia e vengono letti dal poll. */
-    private val HOOK_JS =
-        "if(!window.__sgSiteHook){window.__sgSiteHook=1;window.__sgSiteMedia=window.__sgSiteMedia||[];" +
-            "function __sgAbs(u){try{return new URL(u,location.href).href}catch(e){return ''}}" +
-            "function __sgScan(t){" +
-            "if(!t||typeof t!=='string'||t.length>2100000)return;" +
-            "try{var re=/https?:\\/\\/[a-zA-Z0-9._~:\\/?#@!$&'()*+,;=%-]+/g;var m;var n=0;" +
-            "while((m=re.exec(t))!==null&&n<80){var u=__sgAbs(m[0].replace(/[),.;\\]]+$/,''));" +
-            "if(u&&window.__sgSiteMedia.indexOf(u)<0){window.__sgSiteMedia.push(u);n++;}}}catch(e){}" +
-            "try{var re2=/(?:^|[\"'(=:\\s])\\/(?:download|dl|media|file|proxy|get|api|result)[a-zA-Z0-9._~:\\/?#@!$&'()*+,;=%-]*/g;var m2;var n2=0;" +
-            "while((m2=re2.exec(t))!==null&&n2<40){var u2=__sgAbs(m2[0].replace(/^[^a-zA-Z0-9\\/]+/,'').replace(/[),.;\\]]+$/,''));" +
-            "if(u2&&window.__sgSiteMedia.indexOf(u2)<0){window.__sgSiteMedia.push(u2);n2++;}}}catch(e){}}" +
-            "}" +
-            "try{var of=window.fetch;if(of){window.fetch=function(){var p=of.apply(this,arguments);" +
-            "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){__sgScan(t)}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
-            "return p};}}catch(e){}" +
-            "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
-            "XMLHttpRequest.prototype.open=function(m,u){try{this.__sgUrl=u}catch(e){}return oo.apply(this,arguments)};" +
-            "XMLHttpRequest.prototype.send=function(b){var x=this;" +
-            "try{x.addEventListener('load',function(){try{__sgScan(x.responseText)}catch(e){}})}catch(e){}" +
-            "return os.apply(x,arguments)};}catch(e){}}"
-
-    /** Raccolta dal DOM (link, video) + buffer dell'hook. */
-    private val POLL_JS = "(function(){var out=[];var seen={}" +
-        "function add(u){if(u&&u.indexOf('http')==0&&!seen[u]){seen[u]=1;out.push(u);}}" +
-        "try{var sm=window.__sgSiteMedia||[];for(var k=0;k<sm.length;k++){add(sm[k]);}}catch(e){}" +
-        "try{var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){add(as[i].href);}}catch(e){}" +
-        "try{var vs=document.querySelectorAll('video');for(var j=0;j<vs.length;j++){add(vs[j].currentSrc||vs[j].src);var s=vs[j].querySelector('source');if(s){add(s.src);}}}catch(e){}" +
-        "return out;})()"
 }
