@@ -41,90 +41,31 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:mergeReleaseStartupProfile
 > Task :app:checkReleaseDuplicateClasses
 > Task :app:mergeReleaseArtProfile
-
-> Task :app:kspReleaseKotlin FAILED
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:97:85 Expecting '"'
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:98:1 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:82 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:84 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:87 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:88 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:95 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:99:97 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:100:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:100:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:100:101 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:100:103 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:33 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:35 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:39 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:41 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:44 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:46 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:108 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:110 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:101:140 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:102:1 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:94 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:96 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:119 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:121 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:124 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:125 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:132 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:103:134 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:104:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:104:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:104:106 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:104:108 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:105:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:105:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:105:15 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:105:17 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:106:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:106:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:106:100 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:106:102 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:107:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:107:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:107:162 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:107:164 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:108:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:108:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:108:36 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:108:38 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:109:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:109:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:109:88 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:109:90 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:110:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:110:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:110:120 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:110:122 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:111:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:111:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:111:67 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:111:69 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:112:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:112:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:112:107 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:112:109 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:113:13 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:113:14 Expecting member declaration
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/extract/WebViewExtractor.kt:113:56 Expecting member declaration
-
+> Task :app:kspReleaseKotlin
 > Task :app:mergeExtDexRelease
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:collectReleaseDependencies
+> Task :app:sdkReleaseDependencyData
+> Task :app:validateSigningRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:optimizeReleaseResources
+
+> Task :app:compileReleaseKotlin FAILED
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/ManualSiteActivity.kt:110:9 Unresolved reference: setContent
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/ManualSiteActivity.kt:111:13 @Composable invocations can only happen from the context of a @Composable function
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:750:21 Unresolved reference: cardContext
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:751:32 Unresolved reference: cardContext
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
-Execution failed for task ':app:kspReleaseKotlin'.
+Execution failed for task ':app:compileReleaseKotlin'.
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
    > Compilation error. See log for more details
 
@@ -134,7 +75,7 @@ Execution failed for task ':app:kspReleaseKotlin'.
 > Get more help at https://help.gradle.org.
 
 * Exception is:
-org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:kspReleaseKotlin'.
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileReleaseKotlin'.
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:130)
 	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:282)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:128)
@@ -328,5 +269,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 2m 40s
-25 actionable tasks: 25 executed
+BUILD FAILED in 3m 14s
+36 actionable tasks: 36 executed
