@@ -20,12 +20,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
@@ -62,6 +64,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import com.socialgrab.app.ui.theme.AccentCyan
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -299,9 +303,12 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
             }
+            // v1.1.60 (richiesta di Ale): barra di scorrimento a destra
+            // nella Home, come nella Cronologia
+            Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
             item {
@@ -419,6 +426,8 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 item(key = "load_more") { Spacer(Modifier.height(4.dp)) }
             }
             item { Spacer(Modifier.height(16.dp)) }
+            }
+            ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = recent.size)
             }
         }
     }
@@ -785,5 +794,49 @@ private fun openLink(context: android.content.Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: ActivityNotFoundException) {
+    }
+}
+
+/**
+ * v1.1.60 (richiesta di Ale): barra di scorrimento a destra nella Home,
+ * la stessa della Cronologia: dimensione = quanto si vede rispetto al
+ * totale, posizione = primo elemento visibile rispetto al resto.
+ */
+@Composable
+private fun ScrollThumb(
+    modifier: Modifier = Modifier,
+    listState: LazyListState,
+    total: Int
+) {
+    if (total <= 0) return
+    val info = listState.layoutInfo
+    val first = info.visibleItemsInfo.firstOrNull() ?: return
+    val onScreen = info.visibleItemsInfo.size
+    if (onScreen <= 0) return
+    var trackH by remember { mutableStateOf(0f) }
+    val thumbFrac = (onScreen.toFloat() / total).coerceIn(0.08f, 1f)
+    val denom = (total - onScreen).coerceAtLeast(1)
+    val firstFrac = (first.index.toFloat() / denom).coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(14.dp)
+            .onGloballyPositioned { trackH = it.size.height.toFloat() }
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(2.dp))
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .graphicsLayer { translationY = firstFrac * trackH * (1f - thumbFrac) }
+                .width(3.dp)
+                .fillMaxHeight(thumbFrac)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(2.dp))
+        )
     }
 }

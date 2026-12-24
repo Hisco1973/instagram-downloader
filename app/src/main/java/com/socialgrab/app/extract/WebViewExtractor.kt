@@ -2015,7 +2015,7 @@ class WebViewExtractor(private val context: Context) {
                     }
                 }
                 if (!collectAll && captured.isNotEmpty() &&
-                    (hasVideoUrl() || System.currentTimeMillis() - startedAt >= 4000) &&
+                    (hasVideoUrl() || System.currentTimeMillis() - lastCaptureAt.get() >= 3000) &&
                     done.compareAndSet(false, true)
                 ) {
                     latch.countDown()
@@ -2056,7 +2056,9 @@ class WebViewExtractor(private val context: Context) {
             // che va chiuso: colpi ogni 800ms fino a 6.4s, con il cacciatore
             // di banner prima di ogni colpo
             mainHandler.postDelayed({ if (!done.get()) dismissOverlays(view) }, 400)
-            for (delay in longArrayOf(800, 1600, 2400, 3200, 4000, 4800, 5600, 6400)) {
+            // v1.1.60 (direttiva di Ale: i siti sono LENTI): si riempie il
+            // form e si aspetta anche 12 secondi prima di arrendersi
+            for (delay in longArrayOf(800, 1600, 2400, 3200, 4000, 4800, 5600, 6400, 8000, 10000, 12000)) {
                 mainHandler.postDelayed({
                     if (!done.get() && !submitted.get()) {
                         dismissOverlays(view)
@@ -2075,7 +2077,8 @@ class WebViewExtractor(private val context: Context) {
         fun scheduleResultsWatch(view: WebView) {
             if (!watchScheduled.compareAndSet(false, true)) return
             // FIX v1.1.45: poll del DOM ogni 800ms dentro il budget
-            val polls = ((timeoutSeconds * 1000) / 800).toInt()
+            // v1.1.60: 12 colpi extra di poll per i siti lenti
+            val polls = ((timeoutSeconds * 1000) / 800).toInt() + 12
             for (i in 1..polls) {
                 mainHandler.postDelayed({ if (!done.get()) pollDom(view) }, i * 800L)
             }
@@ -2095,7 +2098,8 @@ class WebViewExtractor(private val context: Context) {
                     }, at)
                 }
                 // FIX v1.1.45: silenzio da 2.5s (non piu' 8s), check ogni 500ms
-                for (i in 1..(timeoutSeconds * 2).toInt()) {
+                // v1.1.60: 24 controlli extra del watchdog per i siti lenti
+                for (i in 1..(timeoutSeconds * 2 + 24).toInt()) {
                     mainHandler.postDelayed({
                         if (done.get()) return@postDelayed
                         val total = captured.size + downloadUrls.size
@@ -2112,7 +2116,8 @@ class WebViewExtractor(private val context: Context) {
                 // FIX v1.1.45: click dei bottoni a 2s e 3.5s, non piu' 15s e 30s
                 // v1.1.54: due round in piu' (5s/6.5s): i risultati spuntano
                 // DOPO il submit del form paziente
-                for (at in longArrayOf(2000, 3500, 5000, 6500)) {
+                // v1.1.60: click anche a 9s e 12s per i siti lenti
+                for (at in longArrayOf(2000, 3500, 5000, 6500, 9000, 12000)) {
                     mainHandler.postDelayed({
                         if (!done.get() && !hasVideoUrl()) {
                             view.evaluateJavascript(clickDownloadButtonsJs(4)) { r ->
@@ -2234,7 +2239,38 @@ class WebViewExtractor(private val context: Context) {
             }
         }
 
-        latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        // v1.1.60 (direttiva di Ale: i siti sono LENTI): se il budget e'
+        // scaduto SENZA nessun media e la pagina si sta ancora caricando
+        // (document.readyState != "complete", il "document ready" che in
+        // PHP si aspettava), si continua ad aspettare 1 secondo alla volta
+        // per altri 8: il media dei siti lenti arriva quando la pagina
+        // finisce di caricare
+        var arrived = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        if (!arrived && captured.isEmpty() && downloadUrls.isEmpty()) {
+            var grace = 8
+            while (grace > 0) {
+                val ready = arrayOfNulls<String>(1)
+                val readyLatch = CountDownLatch(1)
+                mainHandler.post {
+                    val v = webViewRef.get()
+                    if (v == null) readyLatch.countDown()
+                    else v.evaluateJavascript("document.readyState") { r ->
+                        ready[0] = r
+                        readyLatch.countDown()
+                    }
+                }
+                readyLatch.await(2, TimeUnit.SECONDS)
+                val rs = (ready[0] ?: "").removeSurrounding("\"")
+                if (rs == "complete") {
+                    AppLogger.log("SITI", "Pagina completa ma nessun media: chiudo")
+                    break
+                }
+                AppLogger.log("SITI", "Pagina non completa (" + rs + "): aspetto ancora, sito lento")
+                arrived = latch.await(1, TimeUnit.SECONDS)
+                if (arrived) break
+                grace--
+            }
+        }
         done.set(true)
         // FIX v1.1.36: se il sito non ha prodotto niente, si fotografa la
         // pagina (titolo, testo visibile, link/immagini, captcha?): il log

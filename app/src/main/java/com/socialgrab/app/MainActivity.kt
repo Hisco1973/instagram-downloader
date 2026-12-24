@@ -139,7 +139,9 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         androidx.activity.compose.BackHandler { showHistory = false }
         HistoryScreen(
             categoryFilter = categoryFilter.value,
-            onClearCategoryFilter = { categoryFilter.value = null }
+            onClearCategoryFilter = { categoryFilter.value = null },
+            // v1.1.60: swipe da sinistra a destra = chiude la Cronologia
+            onClose = { showHistory = false }
         )
     } else {
     Scaffold(

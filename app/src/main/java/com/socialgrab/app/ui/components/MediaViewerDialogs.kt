@@ -53,6 +53,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.abs
 
@@ -293,9 +295,65 @@ private fun ViewerPage(
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
+    // v1.1.60 (richiesta di Ale, stile YouTube): tieni premuto sul lato
+    // DESTRO del video = avanti 2x, lato SINISTRO = riavvolgi 2x. Il
+    // VideoView di Android non ha setPlaybackSpeed: il 2x si fa a salti
+    // di seek (ogni 250ms si salta mezzo secondo di video)
+    var videoRef by remember(path) { mutableStateOf<VideoView?>(null) }
+    var holdSide by remember(path) { mutableStateOf(0) }
+    LaunchedEffect(holdSide, path) {
+        if (!isVideo || holdSide == 0) return@LaunchedEffect
+        while (holdSide != 0) {
+            val v = videoRef ?: break
+            runCatching {
+                if (holdSide == 2) {
+                    val target = v.currentPosition + 500
+                    v.seekTo(if (target >= v.duration) (v.duration - 1).coerceAtLeast(0) else target)
+                } else {
+                    v.seekTo((v.currentPosition - 500).coerceAtLeast(0))
+                }
+            }
+            delay(250)
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // v1.1.60: pressione TENUTA sul lato destro/sinistro del video
+            .pointerInput(path, isVideo) {
+                if (!isVideo) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val sideRight = down.position.x > size.width / 2f
+                    val slop = 8.dp.toPx()
+                    var aborted = false
+                    val held = withTimeoutOrNull(350L) {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val c = e.changes.firstOrNull { it.id == down.id }
+                            if (c == null || !c.pressed) {
+                                aborted = true
+                                break
+                            }
+                            if (c.positionChangeIgnoreConsumed().getDistance() > slop) {
+                                aborted = true
+                                break
+                            }
+                        }
+                    } == null
+                    if (!held || aborted) return@awaitEachGesture
+                    holdSide = if (sideRight) 2 else 1
+                    // si tiene finche' il dito resta premuto (se si muova
+                    // troppo, subentra il pan e il 2x si ferma)
+                    while (true) {
+                        val e = withTimeoutOrNull(3000L) { awaitPointerEvent() } ?: break
+                        val c = e.changes.firstOrNull { it.id == down.id }
+                        if (c == null || !c.pressed) break
+                        if (c.positionChangeIgnoreConsumed().getDistance() > slop) break
+                    }
+                    holdSide = 0
+                }
+            }
             .pointerInput(path) {
                 // FIX v1.1.28 (richiesta di Ale: "se clicco 1 volta sulla
                 // foto ovunque si chiude... non va bene"): il tap semplice
@@ -357,7 +415,6 @@ private fun ViewerPage(
                 modifier = Modifier.padding(16.dp)
             )
         } else if (isVideo) {
-            var videoRef by remember(path) { mutableStateOf<VideoView?>(null) }
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -397,6 +454,20 @@ private fun ViewerPage(
                         translationX = offsetX,
                         translationY = offsetY
                     )
+            )
+        }
+        // v1.1.60: indicatore del 2x mentre si tiene premuto
+        if (isVideo && holdSide != 0) {
+            Text(
+                if (holdSide == 2) "Avanti 2x" else "Indietro 2x",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
     }

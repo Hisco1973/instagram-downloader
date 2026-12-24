@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -50,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -92,6 +96,7 @@ import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.Platform
+import com.socialgrab.app.ui.ManualSiteActivity
 import com.socialgrab.app.ui.components.AddLinksDialog
 import com.socialgrab.app.ui.components.AddLinkLine
 import com.socialgrab.app.ui.components.CategoryPickerDialog
@@ -109,7 +114,10 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(
     categoryFilter: String? = null,
-    onClearCategoryFilter: () -> Unit = {}
+    onClearCategoryFilter: () -> Unit = {},
+    // v1.1.60 (richiesta di Ale): scorri col dito da sinistra verso
+    // destra = indietro
+    onClose: () -> Unit = {}
 ) {
     val viewModel: HistoryViewModel = viewModel { HistoryViewModel() }
     val contents by viewModel.contents.collectAsState()
@@ -163,11 +171,34 @@ fun HistoryScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
+        // v1.1.60 (richiesta di Ale): swipe col dito da sinistra verso
+        // destra = indietro, come il tasto Samsung (in selezione multipla
+        // prima annulla la selezione)
+        var swipeX by remember { mutableStateOf(0f) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeX = 0f },
+                        onDragEnd = {
+                            if (swipeX > 100.dp.toPx()) {
+                                if (selectionMode) {
+                                    selectionMode = false
+                                    selectedIds.clear()
+                                } else {
+                                    onClose()
+                                }
+                            }
+                            swipeX = 0f
+                        },
+                        onDragCancel = { swipeX = 0f }
+                    ) { _, d ->
+                        if (d > 0) swipeX += d else swipeX = 0f
+                    }
+                }
         ) {
             Spacer(Modifier.height(12.dp))
             Row(
@@ -452,8 +483,26 @@ fun HistoryScreen(
                         )
                     }
                         // v1.1.51: sentinella del caricamento a 20 alla volta
+                        // v1.1.60 (richiesta di Ale: "continua a caricare
+                        // tutti i post insieme"): la sentinella ora si VEDE
+                        // (caricamento in corso) e il loadMore ha un freno
+                        // anti-cascata nel ViewModel
                         if (contents.size > shown.size) {
-                            item(key = "load_more") { Spacer(Modifier.height(4.dp)) }
+                            item(key = "load_more") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Carico altri post...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                         item { Spacer(Modifier.height(16.dp)) }
                     }
@@ -710,6 +759,21 @@ private fun HistoryCard(
                 Icon(Icons.Filled.Language, null, Modifier.size(15.dp))
                 Text(" Prova coi siti", style = MaterialTheme.typography.labelMedium)
             }
+            // v1.1.60 (richiesta di Ale): "Siti a mano" anche sui riquadri
+            // della Cronologia, come nella Home
+            TextButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(context, ManualSiteActivity::class.java)
+                            .putExtra(ManualSiteActivity.EXTRA_RECORD_ID, content.id)
+                    )
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Icon(Icons.Filled.Public, null, Modifier.size(15.dp))
+                Text(" Siti a mano", style = MaterialTheme.typography.labelMedium)
+            }
             // v1.1.52 (richiesta di Ale): aggiungi file a mano a QUESTO post
             AddLinkLine { showAddLinks = true }
         }
@@ -752,6 +816,8 @@ private fun DetailDialog(
     var showCategories by remember { mutableStateOf(false) }
     var askSaveFolder by remember { mutableStateOf(false) }
     val pendingSavePaths = remember { mutableStateListOf<String>() }
+    // v1.1.60 (richiesta di Ale): "aggiungi link" anche dal post aperto
+    var showAddLinks by remember { mutableStateOf(false) }
 
     fun doSave(paths: List<String>, folder: String?) {
         onSaveToGallery(paths, { msg ->
@@ -905,6 +971,25 @@ private fun DetailDialog(
                             }
                         }
                     )
+                    // v1.1.60 (richiesta di Ale): "Siti a mano" anche dal
+                    // post aperto: WebView manuale che cattura i download
+                    AssistChip(
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, ManualSiteActivity::class.java)
+                                    .putExtra(ManualSiteActivity.EXTRA_RECORD_ID, content.id)
+                            )
+                        },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Public, null, Modifier.size(16.dp))
+                                Text(" Siti a mano")
+                            }
+                        }
+                    )
+                    // v1.1.60 (richiesta di Ale): "aggiungi link clicca
+                    // qui" anche dal post aperto
+                    AddLinkLine { showAddLinks = true }
                     AssistChip(
                         onClick = { confirmDelete = true },
                         label = {
@@ -1081,6 +1166,11 @@ private fun DetailDialog(
             onDismiss = { viewer = null },
             onDownload = { path -> onSaveToGallery(listOf(path), { }, null) }
         )
+    }
+
+    // v1.1.60 (richiesta di Ale): "aggiungi link clicca qui" dal post aperto
+    if (showAddLinks) {
+        AddLinksDialog(content, { showAddLinks = false })
     }
 
     // Cancellazione: prima conferma, poi scelta file si/no

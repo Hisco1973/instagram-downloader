@@ -280,7 +280,7 @@ object AddFilesHelper {
         val content = try {
             // v1.1.54: dal pulsante budget PIU' LUNGO per sito (10s): Ale sta
             // guardando il resoconto, meglio dargli il tempo di fare il lavoro
-            SiteFallback(app).extract(url, siteBudgetSeconds = 10L)
+            SiteFallback(app).extract(url, siteBudgetSeconds = 20L)
         } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
             throw ce
         } catch (e: Exception) {

@@ -77,9 +77,22 @@ class HistoryViewModel : ViewModel() {
         combine(contents, visibleCount) { list, n -> list.take(n) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** v1.1.41: chiamata dalla lista quando si arriva vicino al fondo */
+    /**
+     * v1.1.41: chiamata dalla lista quando si arriva vicino al fondo.
+     * v1.1.60 (richiesta di Ale: "continua a caricare tutti i post
+     * insieme"): freno anti-cascata, massimo un blocco ogni 300ms: la
+     * ricomposizione della lista non puo' piu' mitragliare loadMore e
+     * sputare fuori tutti i post in un colpo solo.
+     */
+    private var lastLoadAt = 0L
+
     fun loadMore() {
-        if (visibleCount.value < contents.value.size) visibleCount.value += 20
+        val now = System.currentTimeMillis()
+        if (now - lastLoadAt < 300) return
+        if (visibleCount.value < contents.value.size) {
+            lastLoadAt = now
+            visibleCount.value += 20
+        }
     }
 
     fun setQuery(query: String) {

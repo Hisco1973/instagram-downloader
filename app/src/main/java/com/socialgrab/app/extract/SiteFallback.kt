@@ -107,7 +107,9 @@ class SiteFallback(context: Context) {
             val mediaUrls = try {
                 // FIX v1.1.45: budget SECCO per sito: 4s (10s per storie che raccolgono
             // tutto): niente piu' 40-48 secondi a sito
-            val budget = siteBudgetSeconds ?: if (collectAll) 10L else 6L
+            // v1.1.60 (direttiva di Ale: i siti sono LENTI): budget piu'
+            // generoso: 20s per storie/caroselli, 15s per il resto
+            val budget = siteBudgetSeconds ?: if (collectAll) 20L else 15L
             webView.extractViaDownloaderSite(attempt.url, attempt.value, attempt.section, budget, collectAll)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e

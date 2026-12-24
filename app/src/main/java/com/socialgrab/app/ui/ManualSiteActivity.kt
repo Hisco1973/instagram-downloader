@@ -16,7 +16,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -48,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -198,14 +204,27 @@ class ManualSiteActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth().let { it.weight(1f) },
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(sitesFor(url, type, link, username)) { s ->
-                    Card(Modifier.fillMaxWidth().clickable { onPick(s) }) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text(s.label, fontWeight = FontWeight.SemiBold)
-                            Text(s.url, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EA8))
-                        }
-                    }
+                // v1.1.60 (direttiva di Ale): PRIMA i siti consigliati per
+                // il social del link, POI tutti gli altri
+                val (recommended, others) = sitesFor(url, type, link, username)
+                item {
+                    Text(
+                        "Consigliati per questo post",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
+                items(recommended) { s -> SiteRow(s, onPick) }
+                item {
+                    Text(
+                        "Tutti gli altri siti",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                items(others) { s -> SiteRow(s, onPick) }
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,6 +239,17 @@ class ManualSiteActivity : ComponentActivity() {
                     val c = custom.trim()
                     if (c.startsWith("http")) onPick(SiteChoice(c, c, link))
                 }) { Text("Vai") }
+            }
+        }
+    }
+
+    /** v1.1.60: riga di un sito della lista (consigliati o altri). */
+    @Composable
+    private fun SiteRow(s: SiteChoice, onPick: (SiteChoice) -> Unit) {
+        Card(Modifier.fillMaxWidth().clickable { onPick(s) }) {
+            Column(Modifier.padding(14.dp)) {
+                Text(s.label, fontWeight = FontWeight.SemiBold)
+                Text(s.url, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EA8))
             }
         }
     }
@@ -254,11 +284,67 @@ class ManualSiteActivity : ComponentActivity() {
                 TextButton(onClick = onCopy) { Text("Copia link") }
                 TextButton(onClick = onDone) { Text("Fatto") }
             }
+            // v1.1.60 (richiesta di Ale): se sei in CIMA alla pagina e
+            // scorri GIU' col dito, la pagina si ricarica (per i siti che
+            // si bloccano). A meta' pagina lo scroll giu' resta quello
+            // del sito: il gesto vale solo quando la pagina e' ferma in
+            // cima (scrollY = 0)
             key(site.url) {
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth().let { it.weight(1f) },
-                    factory = { ctx -> makeWebView(ctx, site) }
-                )
+                var refreshing by remember { mutableStateOf(false) }
+                LaunchedEffect(refreshing) {
+                    if (refreshing) {
+                        kotlinx.coroutines.delay(1200)
+                        refreshing = false
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .pointerInput(site.url) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var total = 0f
+                                var fired = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    val dy = pressed.first().positionChangeIgnoreConsumed().y
+                                    if (dy > 0) total += dy
+                                    if (!fired && total > 90.dp.toPx() &&
+                                        (webViewRef?.scrollY ?: 1) == 0
+                                    ) {
+                                        fired = true
+                                        refreshing = true
+                                        AppLogger.log("MANUALE", "Pull-to-refresh: ricarico la pagina")
+                                        runCatching { webViewRef?.reload() }
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx -> makeWebView(ctx, site) }
+                    )
+                    if (refreshing) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 40.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xAA000000)
+                        ) {
+                            Text(
+                                "Ricarico la pagina...",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -308,6 +394,10 @@ class ManualSiteActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 AppLogger.log("MANUALE", "Pagina caricata: $url")
+                // v1.1.60: hook che REGISTRA (senza scaricare) gli URL
+                // media che il sito prende via fetch/XHR: serve quando il
+                // click di Ale produce un download blob
+                view.evaluateJavascript(SEEN_HOOK_JS) { }
             }
         }
         // Il download VERO (Content-Disposition): l'URL finisce nel post
@@ -326,18 +416,32 @@ class ManualSiteActivity : ComponentActivity() {
      */
     private fun capture(rawUrl: String, via: String, mime: String? = null) {
         val u = rawUrl.trim()
-        if (!u.startsWith("http")) return
-        if (mime != null) {
-            // download esplicito di Ale: vale quasi tutto, ma se il sito
-            // scarica un PDF o chissa' cosa lo si lascia andare
-            val m = mime.lowercase()
-            val looksMedia = m.startsWith("video") || m.startsWith("image") ||
-                isCdnMedia(u) || isSiteDownloadUrl(u, currentSiteHost)
-            if (!looksMedia) {
-                val nq = u.lowercase().substringBefore('?')
-                val extOk = listOf(".mp4", ".m4v", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".gif")
-                    .any { nq.endsWith(it) }
-                if (!extOk) return
+        // v1.1.60 (direttiva di Ale: "clicco su download ma non cattura
+        // un cazzo"): se il download parte come BLOB (il sito ha fatto un
+        // fetch e serve il file come oggetto locale) l'URL non e' http e
+        // prima veniva buttato via in silenzio: si cerca l'URL VERO
+        // registrato dall'hook SEEN nella pagina
+        if (via == "download" && u.startsWith("blob:")) {
+            resolveBlobCapture(u)
+            return
+        }
+        if (!u.startsWith("http")) {
+            if (u.isNotEmpty()) AppLogger.log("MANUALE", "URL scartato (non http): " + u.take(120))
+            return
+        }
+        if (via == "download") {
+            // v1.1.60: il DownloadListener scatta SOLO quando Ale ha
+            // cliccato un download VERO del sito: si accetta quasi tutto
+            // (anche gli URL con solo un token, che prima venivano
+            // buttati via in silenzio) e si scarta solo la roba
+            // chiaramente non media
+            val m = (mime ?: "").lowercase()
+            val badMime = m.startsWith("text/") || m.contains("html") || m.contains("pdf") ||
+                m.contains("font") || m.contains("zip") || m.contains("css") ||
+                m.contains("javascript") || m.contains("json") || m.contains("xml")
+            if (badMime) {
+                AppLogger.log("MANUALE", "Download del sito scartato (mime " + m + "): " + u.take(140))
+                return
             }
         }
         val key = u.substringBefore('?').lowercase()
@@ -353,6 +457,73 @@ class ManualSiteActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * v1.1.60: il download di Ale e' partito come blob: l'URL vero del
+     * file e' nella pagina (l'hook SEEN_HOOK_JS registra gli URL media
+     * che il sito prende via fetch/XHR). Si prende l'ULTIMO registrato.
+     */
+    private fun resolveBlobCapture(blobUrl: String) {
+        val wv = webViewRef
+        if (wv == null) {
+            AppLogger.log("MANUALE", "Download blob senza WebView: " + blobUrl.take(80))
+            return
+        }
+        AppLogger.log("MANUALE", "Download via blob: cerco l'URL del file nella pagina")
+        wv.evaluateJavascript(SEEN_READ_JS) { raw ->
+            val u = raw?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "null" }
+            if (u != null && u.startsWith("http")) {
+                capture(u, "blob")
+            } else {
+                AppLogger.log("MANUALE", "Dietro il blob non c'e' nessun URL registrato (il sito lo ha creato senza fetch)")
+            }
+        }
+    }
+
+    /** v1.1.60: legge l'ultimo URL media registrato dalla pagina. */
+    private val SEEN_READ_JS = """(function(){
+  var a = window.__sgSeen || [];
+  return a.length ? a[a.length - 1] : '';
+})()"""
+
+    /**
+     * v1.1.60: hook che REGISTRA (senza scaricare) gli URL media che il
+     * sito prende via fetch/XHR: serve SOLO quando il click di Ale
+     * produce un download blob (l'URL vero non arriva da nessuna parte).
+     * La cattura resta SOLO sul click, come da direttiva v1.1.58.
+     */
+    private val SEEN_HOOK_JS = """(function(){
+  if (window.__sgSeenHook) return 'OK';
+  window.__sgSeenHook = true;
+  window.__sgSeen = [];
+  function looksMedia(u, ct){
+    if (!u) return false;
+    if (ct && (ct.indexOf('video') > -1 || ct.indexOf('image') > -1)) return true;
+    if (/(snapcdn|rapidcdn|scontent|cdninstagram|fbcdn|byteoversea|tiktokcdn)/i.test(u)) return true;
+    return /\.(mp4|m4v|mov|webm|jpg|jpeg|png|webp)(\?|$)/i.test(u);
+  }
+  function note(u, ct){
+    if (!looksMedia(u, ct)) return;
+    if (window.__sgSeen.indexOf(u) < 0) {
+      window.__sgSeen.push(u);
+      if (window.__sgSeen.length > 12) window.__sgSeen.shift();
+    }
+  }
+  var of = window.fetch;
+  if (of) window.fetch = function(){
+    var url = arguments[0];
+    try { url = (typeof url === 'string') ? url : url.url; } catch (e) {}
+    var p = of.apply(this, arguments);
+    try { p.then(function(r){ note(url, r.headers ? r.headers.get('content-type') : ''); }); } catch (e) {}
+    return p;
+  };
+  var ox = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(m, u){
+    try { this.addEventListener('load', function(){ note(u, ''); }); } catch (e) {}
+    return ox.apply(this, arguments);
+  };
+  return 'OK';
+})()"""
 
     // ------------------------------------------------------------- filtri
 
@@ -442,10 +613,12 @@ class ManualSiteActivity : ComponentActivity() {
     }
 
     /**
-     * v1.1.58 (direttiva di Ale): PRIMA i siti giusti per il tipo di post,
-     * POI sotto TUTTI gli altri.
+     * v1.1.60 (direttiva di Ale): PRIMA i siti consigliati per il SOCIAL
+     * del link (Threads per i link Threads, TikTok per TikTok, Instagram
+     * col tipo giusto per il post), POI tutti gli altri. Ritorna la
+     * coppia (consigliati, tutti gli altri).
      */
-    private fun sitesFor(url: String, type: ContentType, link: String, username: String?): List<SiteChoice> {
+    private fun sitesFor(url: String, type: ContentType, link: String, username: String?): Pair<List<SiteChoice>, List<SiteChoice>> {
         val user = username ?: link
         val primary: List<SiteChoice> = when {
             url.contains("threads.com") || url.contains("threads.net") -> listOf(
@@ -497,7 +670,9 @@ class ManualSiteActivity : ComponentActivity() {
             SiteChoice("threadsdownloader.com (Threads)", "https://www.threadsdownloader.com/", link),
             SiteChoice("snapthread.io (Threads)", "https://snapthread.io/en2", link)
         )
-        return primary + all.filter { o -> primary.none { it.url == o.url } }
+        // v1.1.60: i consigliati sono quelli del social giusto, la lista
+        // completa (senza doppioni) finisce nella sezione "Tutti gli altri"
+        return Pair(primary, all.filter { o -> primary.none { it.url == o.url } })
     }
 
     private fun copyToClipboard(text: String) {
