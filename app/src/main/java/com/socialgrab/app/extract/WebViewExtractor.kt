@@ -94,12 +94,10 @@ class WebViewExtractor(private val context: Context) {
             "function __sgAbs(u){try{return new URL(u,location.href).href}catch(e){return ''}}" +
             "function __sgScan(t){" +
             "if(!t||typeof t!=='string'||t.length>2100000)return;" +
-            "try{var re=/https?:\\/\\/[a-zA-Z0-9._~:\\/?#@!    private val HOOK_JS =
-'()*+,;=%-]+/g;var m;var n=0;" +
+            "try{var re=/https?:\\/\\/[a-zA-Z0-9._~:\\/?#@!$&'()*+,;=%-]+/g;var m;var n=0;" +
             "while((m=re.exec(t))!==null&&n<80){var u=__sgAbs(m[0].replace(/[),.;\\]]+$/,''));" +
             "if(u&&window.__sgSiteMedia.indexOf(u)<0){window.__sgSiteMedia.push(u);n++;}}}catch(e){}" +
-            "try{var re2=/(?:^|[\"'(=:\\s])\\/(?:download|dl|media|file|proxy|get|api|result)[a-zA-Z0-9._~:\\/?#@!    private val HOOK_JS =
-'()*+,;=%-]*/g;var m2;var n2=0;" +
+            "try{var re2=/(?:^|[\"'(=:\\s])\\/(?:download|dl|media|file|proxy|get|api|result)[a-zA-Z0-9._~:\\/?#@!$&'()*+,;=%-]*/g;var m2;var n2=0;" +
             "while((m2=re2.exec(t))!==null&&n2<40){var u2=__sgAbs(m2[0].replace(/^[^a-zA-Z0-9\\/]+/,'').replace(/[),.;\\]]+$/,''));" +
             "if(u2&&window.__sgSiteMedia.indexOf(u2)<0){window.__sgSiteMedia.push(u2);n2++;}}}catch(e){}}" +
             "}" +
