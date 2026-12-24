@@ -50,17 +50,17 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:compressReleaseAssets
 > Task :app:extractReleaseVersionControlInfo
 > Task :app:collectReleaseDependencies
+> Task :app:optimizeReleaseResources
 > Task :app:sdkReleaseDependencyData
 > Task :app:validateSigningRelease
 > Task :app:writeReleaseAppMetadata
 > Task :app:writeReleaseSigningConfigVersions
-> Task :app:optimizeReleaseResources
 
 > Task :app:compileReleaseKotlin FAILED
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/ManualSiteActivity.kt:110:9 Unresolved reference: setContent
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/ManualSiteActivity.kt:111:13 @Composable invocations can only happen from the context of a @Composable function
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:750:21 Unresolved reference: cardContext
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:751:32 Unresolved reference: cardContext
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:823:14 Unresolved reference: width
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:824:46 Unresolved reference: it
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:829:18 Unresolved reference: width
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:837:18 Unresolved reference: width
 
 FAILURE: Build failed with an exception.
 
@@ -269,5 +269,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 3m 14s
+BUILD FAILED in 2m 29s
 36 actionable tasks: 36 executed
