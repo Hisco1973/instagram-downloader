@@ -469,21 +469,48 @@ class ManualSiteActivity : ComponentActivity() {
             AppLogger.log("MANUALE", "Download blob senza WebView: " + blobUrl.take(80))
             return
         }
-        AppLogger.log("MANUALE", "Download via blob: cerco l'URL del file nella pagina")
-        wv.evaluateJavascript(SEEN_READ_JS) { raw ->
+        AppLogger.log("MANUALE", "Download via blob: cerco l'URL del file nella pagina (v1.1.62: risorse caricate + hook + DOM)")
+        wv.evaluateJavascript(SEEN_FULL_JS) { raw ->
             val u = raw?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "null" }
             if (u != null && u.startsWith("http")) {
                 capture(u, "blob")
             } else {
-                AppLogger.log("MANUALE", "Dietro il blob non c'e' nessun URL registrato (il sito lo ha creato senza fetch)")
+                AppLogger.log("MANUALE", "Dietro il blob non c'e' nessun URL media (provate risorse, hook e DOM)")
             }
         }
     }
 
-    /** v1.1.60: legge l'ultimo URL media registrato dalla pagina. */
-    private val SEEN_READ_JS = """(function(){
-  var a = window.__sgSeen || [];
-  return a.length ? a[a.length - 1] : '';
+    /**
+     * v1.1.62: dietro un download blob si cerca l'URL VERO del file su
+     * tutte le fonti della pagina, in ordine: le risorse caricate dal
+     * browser (performance, la piu' recente prima), gli URL registrati
+     * dall'hook SEEN (fetch/XHR + testo delle risposte) e gli elementi
+     * media del DOM. Il log di Ale (22:46) mostrava snapgram creare il
+     * blob SENZA fetch visibili: l'hook da solo restava vuoto.
+     */
+    private val SEEN_FULL_JS = """(function(){
+  var bad = /doubleclick|googlesyndication|google-analytics|analytics|recaptcha|hcaptcha|facebook\.com\/tr/i;
+  function ok(u){
+    if (!u || u.indexOf('http') !== 0 || bad.test(u)) return false;
+    if (/(snapcdn|rapidcdn|scontent|cdninstagram|fbcdn|byteoversea|tiktokcdn)/i.test(u)) return true;
+    if (/\.(mp4|m4v|mov|webm|jpg|jpeg|png|webp)(\?|$)/i.test(u)) return true;
+    return /(download|dl|proxy|saveinsta|media|file)\/?[a-z0-9]*\?token=/i.test(u);
+  }
+  try {
+    var es = performance.getEntriesByType('resource');
+    for (var j = es.length - 1; j >= 0; j--) { if (ok(es[j].name)) return es[j].name; }
+  } catch (e) {}
+  var seen = window.__sgSeen || [];
+  for (var i = seen.length - 1; i >= 0; i--) { if (ok(seen[i])) return seen[i]; }
+  try {
+    var els = document.querySelectorAll('video,source,img,a');
+    for (var k = els.length - 1; k >= 0; k--) {
+      var el = els[k];
+      var c = [el.currentSrc, el.src, el.href];
+      for (var m = 0; m < 3; m++) { if (ok(c[m])) return c[m]; }
+    }
+  } catch (e) {}
+  return '';
 })()"""
 
     /**
@@ -498,7 +525,8 @@ class ManualSiteActivity : ComponentActivity() {
   window.__sgSeen = [];
   function looksMedia(u, ct){
     if (!u) return false;
-    if (ct && (ct.indexOf('video') > -1 || ct.indexOf('image') > -1)) return true;
+    if (ct && (ct.indexOf('video') > -1 || ct.indexOf('image') > -1 || ct.indexOf('octet-stream') > -1 || ct.indexOf('mp4') > -1)) return true;
+    if (\/(download|dl|proxy|saveinsta)[a-z0-9]*\?token=/i.test(u)) return true;
     if (/(snapcdn|rapidcdn|scontent|cdninstagram|fbcdn|byteoversea|tiktokcdn)/i.test(u)) return true;
     return /\.(mp4|m4v|mov|webm|jpg|jpeg|png|webp)(\?|$)/i.test(u);
   }
@@ -506,20 +534,34 @@ class ManualSiteActivity : ComponentActivity() {
     if (!looksMedia(u, ct)) return;
     if (window.__sgSeen.indexOf(u) < 0) {
       window.__sgSeen.push(u);
-      if (window.__sgSeen.length > 12) window.__sgSeen.shift();
+      if (window.__sgSeen.length > 16) window.__sgSeen.shift();
     }
+  }
+  function scanText(t){
+    if (!t || typeof t !== 'string' || t.length > 900000) return;
+    try {
+      var re = /https?:\/\/[a-zA-Z0-9._~:\/?#@!$&'()*+,;=%-]+/g;
+      var m; var n = 0;
+      while ((m = re.exec(t)) !== null && n < 60) {
+        var u2 = m[0].replace(/[),.;\]]+$/, '');
+        if (looksMedia(u2, '')) { note(u2, ''); n++; }
+      }
+    } catch (e) {}
   }
   var of = window.fetch;
   if (of) window.fetch = function(){
     var url = arguments[0];
     try { url = (typeof url === 'string') ? url : url.url; } catch (e) {}
     var p = of.apply(this, arguments);
-    try { p.then(function(r){ note(url, r.headers ? r.headers.get('content-type') : ''); }); } catch (e) {}
+    try { p.then(function(r){
+      note(url, r.headers ? r.headers.get('content-type') : '');
+      try { var c = r.clone(); c.text().then(function(t){ scanText(t); }).catch(function(e2) {}); } catch (e2) {}
+    }); } catch (e) {}
     return p;
   };
   var ox = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(m, u){
-    try { this.addEventListener('load', function(){ note(u, ''); }); } catch (e) {}
+    try { this.addEventListener('load', function(){ note(u, ''); try { scanText(this.responseText); } catch (e2) {} }); } catch (e) {}
     return ox.apply(this, arguments);
   };
   return 'OK';

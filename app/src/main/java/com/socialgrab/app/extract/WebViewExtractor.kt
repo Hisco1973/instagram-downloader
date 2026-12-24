@@ -2161,7 +2161,19 @@ class WebViewExtractor(private val context: Context) {
                             val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null }
                             val navHost = try { java.net.URI(navUrl).host?.lowercase() } catch (e: Exception) { null }
                             if (siteHost != null && navHost != null && navHost != siteHost && !navHost.endsWith("." + siteHost)) {
-                                AppLogger.log("SITI", "Navigazione bloccata (fuori dal sito): " + navUrl.take(100))
+                                // v1.1.62 (log 23:00:14): il click del bottone download
+                                // naviga verso il CDN del sito (dl.snapcdn.app): prima la
+                                // navigazione veniva bloccata e l'URL buttato via col media
+                                // in mano ("nessun media trovato"). Se l'URL e' un risultato
+                                // di download si cattura e POI si blocca: la pagina resta viva.
+                                if (isDownloaderResultUrl(navUrl)) {
+                                    AppLogger.log("SITI", "Media catturato dalla navigazione bloccata: " + navUrl.take(140))
+                                    downloadUrls.add(navUrl)
+                                    lastCaptureAt.set(System.currentTimeMillis())
+                                    if (!collectAll && done.compareAndSet(false, true)) latch.countDown()
+                                } else {
+                                    AppLogger.log("SITI", "Navigazione bloccata (fuori dal sito): " + navUrl.take(100))
+                                }
                                 return true
                             }
                         }
@@ -2222,6 +2234,26 @@ class WebViewExtractor(private val context: Context) {
                 // non naviga: senza questo listener quegli URL andavano persi.
                 webView.setDownloadListener { dlUrl, _, _, mime, _ ->
                     val u = dlUrl.orEmpty()
+                    // v1.1.62 (log 22:46): snapgram serve il file come BLOB creato
+                    // senza fetch visibili: si cerca l'URL vero tra le risorse
+                    // caricate, l'hook del sito e il DOM, come nella WebView manuale
+                    if (u.startsWith("blob:")) {
+                        AppLogger.log("SITI", "Download via blob: cerco l'URL del file nella pagina")
+                        mainHandler.post {
+                            webView.evaluateJavascript(BLOB_RESOLVE_JS) { raw ->
+                                val found = raw?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "null" }
+                                if (found != null && found.startsWith("http")) {
+                                    AppLogger.log("SITI", "Media risolto dal blob: " + found.take(140))
+                                    downloadUrls.add(found)
+                                    lastCaptureAt.set(System.currentTimeMillis())
+                                    if (!collectAll && done.compareAndSet(false, true)) latch.countDown()
+                                } else {
+                                    AppLogger.log("SITI", "Dietro il blob nessun URL media (risorse/hook/DOM vuoti)")
+                                }
+                            }
+                        }
+                        return@setDownloadListener
+                    }
                     if (u.isNotEmpty() && (isDownloaderResultUrl(u) ||
                         (mime ?: "").startsWith("video") || (mime ?: "").startsWith("image"))
                     ) {
@@ -2573,4 +2605,36 @@ class WebViewExtractor(private val context: Context) {
         "var m;while((m=re.exec(html))!==null){add(m[0]);}}catch(e){}" +
         "return out;})()"
 
+    /**
+     * v1.1.62: dietro un download blob del sito si cerca l'URL VERO del
+     * file: risorse caricate dal browser (performance), URL raccolti
+     * dall'hook dei siti e elementi media del DOM. Come SEEN_FULL_JS
+     * della WebView manuale, ma legge anche __sgSiteMedia.
+     */
+    private val BLOB_RESOLVE_JS = """(function(){
+  var bad = /doubleclick|googlesyndication|google-analytics|analytics|recaptcha|hcaptcha|facebook\.com\/tr/i;
+  function ok(u){
+    if (!u || u.indexOf('http') !== 0 || bad.test(u)) return false;
+    if (/(snapcdn|rapidcdn|scontent|cdninstagram|fbcdn|byteoversea|tiktokcdn)/i.test(u)) return true;
+    if (/\.(mp4|m4v|mov|webm|jpg|jpeg|png|webp)(\?|$)/i.test(u)) return true;
+    return /(download|dl|proxy|saveinsta|media|file)\/?[a-z0-9]*\?token=/i.test(u);
+  }
+  try {
+    var es = performance.getEntriesByType('resource');
+    for (var j = es.length - 1; j >= 0; j--) { if (ok(es[j].name)) return es[j].name; }
+  } catch (e) {}
+  try {
+    var sm = window.__sgSiteMedia || [];
+    for (var i = sm.length - 1; i >= 0; i--) { if (ok(sm[i])) return sm[i]; }
+  } catch (e) {}
+  try {
+    var els = document.querySelectorAll('video,source,img,a');
+    for (var k = els.length - 1; k >= 0; k--) {
+      var el = els[k];
+      var c = [el.currentSrc, el.src, el.href];
+      for (var m = 0; m < 3; m++) { if (ok(c[m])) return c[m]; }
+    }
+  } catch (e) {}
+  return '';
+})()"""
 }

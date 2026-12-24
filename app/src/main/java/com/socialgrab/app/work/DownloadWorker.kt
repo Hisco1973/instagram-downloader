@@ -241,7 +241,7 @@ class DownloadWorker(
                 fileCount == 1 -> "Scaricato 1 file di $author"
                 else -> "Scaricati $fileCount file di $author"
             }
-            showDoneNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), doneText)
+            showDoneNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), doneText)
             cancelProgressNotification(recordId)
             Result.success()
         } catch (e: NeedsLoginException) {
@@ -250,7 +250,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "contenuto privato: serve il login Instagram")
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "contenuto privato: serve il login Instagram")
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: PrivateContentException) {
@@ -259,7 +259,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, e.message, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "contenuto non accessibile").take(140))
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), (e.message ?: "contenuto non accessibile").take(140))
             cancelProgressNotification(recordId)
             Result.failure()
         } catch (e: RateLimitException) {
@@ -272,7 +272,7 @@ class DownloadWorker(
                 recordId, ContentStatus.ERROR, msg, emptyList(), null,
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
-            showErrorNotification(SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "Instagram ha messo in attesa le richieste anonime (~1 minuto)")
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e), "Instagram ha messo in attesa le richieste anonime (~1 minuto)")
             cancelProgressNotification(recordId)
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -297,6 +297,7 @@ class DownloadWorker(
             }
             // FIX v1.1.38: anche l'interruzione avvisa COSA si e' fermato
             showErrorNotification(
+                recordId,
                 SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
                 failureLabel(url, e),
                 "download interrotto: premi Riprova"
@@ -319,6 +320,7 @@ class DownloadWorker(
                 com.socialgrab.app.data.ContentType.UNKNOWN, "", failAuthor(url, e), "", 0, false
             )
             showErrorNotification(
+                recordId,
                 SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), failureLabel(url, e),
                 if (privateUser != null) "account privato: serve seguirlo con un profilo loggato"
                 else (e.message ?: "errore").take(140)
@@ -474,6 +476,19 @@ class DownloadWorker(
         )
 
     /**
+     * v1.1.62 (richiesta di Ale): tap sulla notifica = apre l'app in Home
+     * col focus sul post di quella notifica. PendingIntent per-record
+     * (requestCode diverso) cosi' ogni notifica porta il SUO post.
+     */
+    private fun contentIntent(recordId: Long): PendingIntent =
+        PendingIntent.getActivity(
+            applicationContext, recordId.toInt(),
+            Intent(applicationContext, MainActivity::class.java)
+                .putExtra("focus_record_id", recordId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    /**
      * FIX v1.1.26: notifica ForegroundInfo per il foreground service dataSync.
      * Su API 34+ il tipo va dichiarato sia qui che nel manifest.
      */
@@ -511,15 +526,17 @@ class DownloadWorker(
      * (downloads_done, IMPORTANCE_HIGH) e id per-record: ogni download
      * finito ha la sua notifica "Scaricati N file di {account}".
      */
-    private fun showDoneNotification(id: Int, text: String) {
+    private fun showDoneNotification(recordId: Long, id: Int, text: String) {
         val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("SocialGrab")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(contentIntent())
-            .setAutoCancel(true)
-            .setTimeoutAfter(10000)
+            .setContentIntent(contentIntent(recordId))
+            // v1.1.62 (richiesta di Ale): la notifica RESTA nell'area
+            // notifiche (niente auto-cancel, niente timeout): la leva Ale
+            // lui quando ha visto com'e' andato quel post
+            .setAutoCancel(false)
             .build()
         notifySafe(id, notification)
     }
@@ -530,16 +547,18 @@ class DownloadWorker(
      * maddielena__", "post di pucchiacca2026". Ora cosa + perche', sul canale
      * con SUONO come le notifiche di successo.
      */
-    private fun showErrorNotification(id: Int, cosa: String, perche: String) {
+    private fun showErrorNotification(recordId: Long, id: Int, cosa: String, perche: String) {
         val text = if (perche.isBlank()) cosa else cosa + ": " + perche
         val notification = NotificationCompat.Builder(applicationContext, SocialGrabApp.CHANNEL_DOWNLOADS_DONE)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("Download fallito")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(contentIntent())
-            .setAutoCancel(true)
-            .setTimeoutAfter(15000)
+            .setContentIntent(contentIntent(recordId))
+            // v1.1.62 (richiesta di Ale): anche le notifiche di errore
+            // RESTANO: cosi' si capisce chi e' fallito e chi no anche
+            // dopo tanto tempo, e il tap apre il post giusto
+            .setAutoCancel(false)
             .build()
         notifySafe(id, notification)
     }
