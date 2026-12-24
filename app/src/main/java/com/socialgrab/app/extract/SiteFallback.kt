@@ -171,30 +171,36 @@ class SiteFallback(context: Context) {
                 // riserva se i primi fanno cilecca.
                 SiteAttempt("https://www.storysaver.net/en", username.orEmpty(), null, needsUsername = true),
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
-                SiteAttempt(saveclip, url, "stories"),
-                SiteAttempt("https://snapinsta.ai/it/instagram-story-download", url, null),
-                SiteAttempt("https://www.snapgram.io/instagram-story-downloader/", url, null),
+                // v1.1.55: value pulito (niente tracking params nei form)
+                SiteAttempt(saveclip, value, "stories"),
+                SiteAttempt("https://snapinsta.ai/it/instagram-story-download", value, null),
+                SiteAttempt("https://www.snapgram.io/instagram-story-downloader/", value, null),
                 SiteAttempt("https://storiesig.com/", username.orEmpty(), null, needsUsername = true)
             )
             ContentType.HIGHLIGHT -> listOf(
                 SiteAttempt("https://www.storysaver.net/en/download-instagram-story", username.orEmpty(), null, needsUsername = true),
-                SiteAttempt("https://www.snapgram.io/instagram-highlights-downloader/", url, null),
-                SiteAttempt(saveclip, url, "highlights")
+                // v1.1.55: value pulito
+                SiteAttempt("https://www.snapgram.io/instagram-highlights-downloader/", value, null),
+                SiteAttempt(saveclip, value, "highlights")
             )
             ContentType.VIDEO -> listOf(
                 // v1.1.54: saveclip primo anche qui (stesso motivo dei post)
-                SiteAttempt(saveclip, url, "reels"),
-                SiteAttempt("https://www.snapgram.io/instagram-reels-downloader/", url, null)
+                // v1.1.55: value pulito anche qui
+                SiteAttempt(saveclip, value, "reels"),
+                SiteAttempt("https://www.snapgram.io/instagram-reels-downloader/", value, null)
             )
             else -> listOf(
                 // v1.1.54 (log 24/12: snapgram in WebView headless = NO_INPUT
                 // perpetuo, mentre saveclip e storysaver nella WebView hanno
                 // sempre funzionato): PRIMA i due affidabili, snapgram dietro
                 // come riserva (col form paziente magari torna)
-                SiteAttempt(saveclip, url, "photo"),
-                SiteAttempt("https://www.storysaver.net/en/download-instagram-videos", url, null),
-                SiteAttempt("https://www.snapgram.io/instagram-photo-downloader/", url, null),
-                SiteAttempt("https://www.snapgram.io/instagram-video-downloader/", url, null)
+                // v1.1.55 (log 10:26): nei form si incolla VALUE (l'URL PULITO
+                // dai parametri di tracking), non url: al sito arrivava
+                // ?knvt=... nonostante il log dicesse "URL pulito"
+                SiteAttempt(saveclip, value, "photo"),
+                SiteAttempt("https://www.storysaver.net/en/download-instagram-videos", value, null),
+                SiteAttempt("https://www.snapgram.io/instagram-photo-downloader/", value, null),
+                SiteAttempt("https://www.snapgram.io/instagram-video-downloader/", value, null)
             )
         }
     }

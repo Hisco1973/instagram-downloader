@@ -79,6 +79,39 @@ class WebViewExtractor(private val context: Context) {
      * contengono i media (video_versions / image_versions2). Idempotente:
      * installarlo due volte non fa niente.
      */
+    /**
+     * v1.1.55 (log di Ale del 24/12 ore 10:26: il form veniva SUBMITTATO su
+     * tutti i siti ma i media non arrivavano): i siti di download prendono
+     * il link, chiamano la LORO API via fetch/XHR e la risposta JSON contiene
+     * i link dei media. Quel JSON nessuno lo leggeva: certi siti non li
+     * disegnano nemmeno nel DOM. Questo hook wrappa fetch/XHR dei siti,
+     * scandisce OGNI risposta e accumula gli URL trovati (assoluti e
+     * relativi risolti) in window.__sgSiteMedia: il poll li raccoglie e il
+     * filtro Kotlin decide chi e' un media vero.
+     */
+    private val SITE_HOOK_JS =
+        "if(!window.__sgSiteHook){window.__sgSiteHook=1;window.__sgSiteMedia=window.__sgSiteMedia||[];" +
+            "function __sgAbs(u){try{return new URL(u,location.href).href}catch(e){return ''}}" +
+            "function __sgScan(t){" +
+            "if(!t||typeof t!=='string'||t.length>2100000)return;" +
+            "try{var re=/https?:\\/\\/[a-zA-Z0-9._~:\\/?#@!    private val HOOK_JS =
+'()*+,;=%-]+/g;var m;var n=0;" +
+            "while((m=re.exec(t))!==null&&n<80){var u=__sgAbs(m[0].replace(/[),.;\\]]+$/,''));" +
+            "if(u&&window.__sgSiteMedia.indexOf(u)<0){window.__sgSiteMedia.push(u);n++;}}}catch(e){}" +
+            "try{var re2=/(?:^|[\"'(=:\\s])\\/(?:download|dl|media|file|proxy|get|api|result)[a-zA-Z0-9._~:\\/?#@!    private val HOOK_JS =
+'()*+,;=%-]*/g;var m2;var n2=0;" +
+            "while((m2=re2.exec(t))!==null&&n2<40){var u2=__sgAbs(m2[0].replace(/^[^a-zA-Z0-9\\/]+/,'').replace(/[),.;\\]]+$/,''));" +
+            "if(u2&&window.__sgSiteMedia.indexOf(u2)<0){window.__sgSiteMedia.push(u2);n2++;}}}catch(e){}}" +
+            "}" +
+            "try{var of=window.fetch;if(of){window.fetch=function(){var p=of.apply(this,arguments);" +
+            "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){__sgScan(t)}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
+            "return p};}}catch(e){}" +
+            "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
+            "XMLHttpRequest.prototype.open=function(m,u){try{this.__sgUrl=u}catch(e){}return oo.apply(this,arguments)};" +
+            "XMLHttpRequest.prototype.send=function(b){var x=this;" +
+            "try{x.addEventListener('load',function(){try{__sgScan(x.responseText)}catch(e){}})}catch(e){}" +
+            "return os.apply(x,arguments)};}catch(e){}}"
+
     private val HOOK_JS =
         "if(!window.__sgHookInstalled){window.__sgHookInstalled=1;window.__sgMedia=window.__sgMedia||[];window.__sgBlockedViews=0;" +
             // v1.1.18 ANONIMATO: le chiamate che registrano il "visualizzato"
@@ -1968,7 +2001,10 @@ class WebViewExtractor(private val context: Context) {
                 val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
                 for (i in 0 until arr.length()) {
                     val u = arr.optString(i)
-                    if (isDownloaderResultUrl(u)) {
+                    // v1.1.55: contano anche i media serviti dal DOMINIO del
+                    // sito (storysaver metteva i risultati come link suoi e il
+                    // filtro CDN-only li scartava TUTTI)
+                    if (isDownloaderResultUrl(u) || isSiteMediaUrl(u, siteUrl)) {
                         AppLogger.log("SITI", "Media nel DOM del sito: " + u.take(140))
                         captured.add(u)
                         lastCaptureAt.set(System.currentTimeMillis())
@@ -2131,6 +2167,9 @@ class WebViewExtractor(private val context: Context) {
                     override fun onPageFinished(view: WebView, finishedUrl: String) {
                         AppLogger.log("SITI", "Pagina caricata: " + finishedUrl)
                         if (done.get()) return
+                        // v1.1.55: hook fetch/XHR del SITO (la sua API risponde
+                        // coi link dei media: il JSON va letto, non solo il DOM)
+                        view.evaluateJavascript(SITE_HOOK_JS) { }
                         // 1) se serve una sezione (es. saveclip) si clicca prima quella
                         if (section != null && !sectionDone.getAndSet(true)) {
                             view.evaluateJavascript(sectionClickJs(section)) { r ->
@@ -2460,6 +2499,7 @@ class WebViewExtractor(private val context: Context) {
         "var s=vs[i].querySelector('source');if(s){add(s.src);}}" +
         "var im=doc.querySelectorAll('img');for(var i=0;i<im.length;i++){add(im[i].src);}}" +
         "try{scan(document);}catch(e){}" +
+        "try{var sm=window.__sgSiteMedia||[];for(var k=0;k<sm.length;k++){add(sm[k]);}}catch(e){}" +
         "try{var fr=document.querySelectorAll('iframe');for(var f=0;f<fr.length;f++){if(fr[f].contentDocument){scan(fr[f].contentDocument);}}}catch(e){}" +
         "try{var html=document.documentElement.innerHTML;" +
         "var re=/https?:\\/\\/[a-zA-Z0-9.-]*(snapcdn|rapidcdn)\\.app\\/[a-zA-Z0-9]+\\?token=[A-Za-z0-9._-]+/g;" +
