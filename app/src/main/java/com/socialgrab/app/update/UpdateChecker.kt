@@ -3,6 +3,7 @@ package com.socialgrab.app.update
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -179,15 +180,41 @@ object UpdateChecker {
         // download) e il servizio foreground e' sticky. Prima del kill:
         // cancelAllWork + notifiche via. Poi kill + exit come cintura e
         // bretelle.
+        // FIX v1.1.61 (dal test di Ale: "l'app continua a non chiudersi
+        // quando aggiorna, resta sempre in background"): DUE cause vere.
+        // (1) cancelAllWork e' ASINCRONA: il kill partiva PRIMA che
+        // WorkManager registrasse le cancellazioni, e JobScheduler
+        // RIAVVIA il processo appena ammazzato per i job pendenti.
+        // getResult().get() aspetta che la cancellazione sia COMPLETA
+        // (max 5s) prima di killare.
+        // (2) finishAffinity chiude le activity ma il task RESTA nella
+        // lista dei recenti del task manager: finishAndRemoveTask lo
+        // toglie anche da li', e in piu' si chiudono TUTTI i task.
+        AppLogger.log("UPDATE", "Aggiornamento: chiudo tutto (lavori, notifiche, task) e killo il processo")
         runCatching {
-            androidx.work.WorkManager.getInstance(context).cancelAllWork()
+            androidx.work.WorkManager.getInstance(context)
+                .cancelAllWork().getResult().get(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        runCatching {
+            // v1.1.61: il servizio foreground dei download e' STICKY: se
+            // resta registrato al momento del kill, Android riavvia il
+            // processo per farlo ripartire
+            context.stopService(
+                android.content.Intent().setClassName(
+                    context, "androidx.work.impl.foreground.SystemForegroundService"
+                )
+            )
         }
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             nm.cancelAll()
         }
         runCatching {
-            (context as? android.app.Activity)?.finishAffinity()
+            (context as? android.app.Activity)?.finishAndRemoveTask()
+        }
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            am.appTasks.forEach { t -> runCatching { t.finishAndRemoveTask() } }
         }
         android.os.Process.killProcess(android.os.Process.myPid())
         kotlin.system.exitProcess(0)
