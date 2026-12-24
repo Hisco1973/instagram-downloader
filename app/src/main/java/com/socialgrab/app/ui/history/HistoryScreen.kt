@@ -721,8 +721,20 @@ private fun HistoryCard(
         // FIX v1.1.26 (richiesta di Ale): nel riquadro della cronologia, PRIMA
         // di aprire il post, c'e' il pulsantino per aprire il link nell'app
         // corrispondente (Instagram/Threads/TikTok), come nelle card della home
+        //
+        // FIX v1.1.63 (il "spazio inutile" nei post con errore, diagnosticato
+        // dal pixel dello screenshot): questa riga NON scorreva in orizzontale.
+        // Con 4 TextButton piu' la scritta "aggiungi link clicca qui" la Row
+        // finiva la larghezza: AddLinkLine si ritrovava con ~2dp e il suo testo
+        // andava a capo per 20+ righe verticali, rendendo la Row (e quindi la
+        // CARD) alta quanto lo schermo, con i bottoni centrati in mezzo al
+        // vuoto. Ora la riga scorre in orizzontale come nella Home (v1.1.25):
+        // niente wrap, la card torna compatta.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, bottom = 4.dp)
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(
