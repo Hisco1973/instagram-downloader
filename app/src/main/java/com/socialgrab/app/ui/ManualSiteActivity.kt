@@ -13,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -141,6 +142,13 @@ class ManualSiteActivity : ComponentActivity() {
             return
         }
         val current = site
+        // FIX v1.1.59 (richiesta di Ale): il tasto indietro (o il gesto
+        // laterale Samsung) DENTRO un sito non chiude piu' l'Activity:
+        // torna alla lista dei siti. Dalla lista il back chiude, come prima.
+        BackHandler(enabled = current != null) {
+            site = null
+            webViewRef = null
+        }
         if (current == null) {
             SiteListScreen(
                 url = e.originalUrl,
