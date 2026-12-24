@@ -722,6 +722,8 @@ private fun RecentCard(
                 }
             }
         }
+        // v1.1.57: context per aprire la WebView manuale dei siti
+        val manualContext = LocalContext.current
         Column(Modifier.padding(start = 2.dp, bottom = 2.dp)) {
             // FIX v1.1.45 (richiesta di Ale): X rossa per ABBANDONARE il
             // download di questo post: smette di operare, passa al prossimo
@@ -747,8 +749,8 @@ private fun RecentCard(
                 // v1.1.57 (direttiva di Ale): WebView MANUALE dei siti di
                 // download, il file che Ale scarica finisce nel post
                 onManual = {
-                    cardContext.startActivity(
-                        Intent(cardContext, ManualSiteActivity::class.java)
+                    manualContext.startActivity(
+                        Intent(manualContext, ManualSiteActivity::class.java)
                             .putExtra(ManualSiteActivity.EXTRA_RECORD_ID, content.id)
                     )
                 }
