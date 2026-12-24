@@ -76,6 +76,7 @@ import com.socialgrab.app.data.ContentStatus
 import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.ui.components.AddLinksDialog
+import com.socialgrab.app.ui.ManualSiteActivity
 import com.socialgrab.app.ui.components.AddLinkLine
 import com.socialgrab.app.ui.components.CategoryPickerDialog
 import com.socialgrab.app.ui.components.ContentCardActions
@@ -742,7 +743,15 @@ private fun RecentCard(
                 onOpen = onOpen,
                 onDelete = onDelete,
                 onRetry = onRetry,
-                onSites = { showSites = true }
+                onSites = { showSites = true },
+                // v1.1.57 (direttiva di Ale): WebView MANUALE dei siti di
+                // download, il file che Ale scarica finisce nel post
+                onManual = {
+                    cardContext.startActivity(
+                        Intent(cardContext, ManualSiteActivity::class.java)
+                            .putExtra(ManualSiteActivity.EXTRA_RECORD_ID, content.id)
+                    )
+                }
             )
             // v1.1.50 (richiesta di Ale): chip delle categorie DENTRO il
             // riquadro, sotto Riprova/Apri: tap = il post entra in quella

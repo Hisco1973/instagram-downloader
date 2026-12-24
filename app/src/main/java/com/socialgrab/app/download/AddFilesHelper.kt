@@ -304,4 +304,65 @@ object AddFilesHelper {
         mergeIntoRecord(app, recordId, added, thumbsDir)
         return LinkResult(url, true, added.size)
     }
+
+    /**
+     * v1.1.57 (direttiva di Ale): scarica gli URL dei media catturati dalla
+     * WebView MANUALE dei siti di download (ManualSiteActivity) e li aggancia
+     * al record. Ogni URL viene scaricato, validato (niente pagine HTML, no
+     * file vuoti) e unito al post con la stessa logica dei link incollati.
+     * Ritorna quanti file sono finiti davvero nel post.
+     */
+    suspend fun addCapturedUrls(
+        context: Context,
+        recordId: Long,
+        urls: List<String>,
+        siteLabel: String = ""
+    ): Int {
+        val app = context.applicationContext as SocialGrabApp
+        if (app.repository.getById(recordId) == null) return 0
+        val mediaDir = File(File(app.filesDir, "media"), recordId.toString())
+        mediaDir.mkdirs()
+        val thumbsDir = File(File(app.filesDir, "thumbs"), recordId.toString())
+        thumbsDir.mkdirs()
+        val added = mutableListOf<String>()
+        for (raw in urls) {
+            val safeUrl = raw.trim().let { r ->
+                when {
+                    r.startsWith("http://") || r.startsWith("https://") -> r
+                    r.startsWith("//") -> "https:$r"
+                    else -> "https://$r"
+                }
+            }
+            try {
+                val kind = kindForUrl(safeUrl)
+                val ext = MediaDownloader.extensionFor(safeUrl, null, kind)
+                val dest = freeDest(mediaDir, ext)
+                val saved = MediaDownloader.download(safeUrl, dest, kind = kind) { }
+                if (saved.length() >= 100 && looksLikeHtml(saved)) {
+                    runCatching { saved.delete() }
+                    log("  scartato: pagina web, non un file (" + safeUrl.take(80) + ")")
+                    continue
+                }
+                if (saved.length() >= 100) {
+                    added.add(saved.absolutePath)
+                    makeThumb(saved, thumbsDir)
+                    log("  + file " + saved.name + " (" + saved.length() + " byte) dalla WebView manuale")
+                } else {
+                    runCatching { saved.delete() }
+                    log("  file quasi vuoto scartato (" + safeUrl.take(80) + ")")
+                }
+            } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                log("  download fallito (" + safeUrl.take(80) + "): " + (e.message?.take(120) ?: e.javaClass.simpleName))
+            }
+        }
+        if (added.isNotEmpty()) {
+            mergeIntoRecord(app, recordId, added, thumbsDir)
+            if (siteLabel.isNotBlank()) {
+                runCatching { app.repository.updateMethod(recordId, "manuale: " + siteLabel, emptyList()) }
+            }
+        }
+        return added.size
+    }
 }

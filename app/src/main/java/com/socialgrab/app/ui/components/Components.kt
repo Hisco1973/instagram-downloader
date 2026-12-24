@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.CheckCircle
@@ -414,7 +415,8 @@ fun ContentCardActions(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetry: (() -> Unit)? = null,
-    onSites: (() -> Unit)? = null
+    onSites: (() -> Unit)? = null,
+    onManual: (() -> Unit)? = null
 ) {
     val isError = content.status == ContentStatus.ERROR
     Row(
@@ -463,6 +465,20 @@ fun ContentCardActions(
             ) {
                 Icon(Icons.Filled.Language, null, Modifier.size(15.dp))
                 Text(" Prova coi siti", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        // v1.1.57 (direttiva di Ale): "Siti a mano" accanto a "Prova coi
+        // siti": apre la lista dei siti di download, Ale sceglie il sito e
+        // usa la WebView DENTRO l'app col link gia' copiato negli appunti:
+        // ogni file che scarica dalla pagina finisce nel post da solo
+        if (onManual != null) {
+            TextButton(
+                onClick = onManual,
+                modifier = Modifier.height(34.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Icon(Icons.Filled.OpenInBrowser, null, Modifier.size(15.dp))
+                Text(" Siti a mano", style = MaterialTheme.typography.labelMedium)
             }
         }
         TextButton(
