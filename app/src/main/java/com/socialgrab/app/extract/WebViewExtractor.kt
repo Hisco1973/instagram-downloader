@@ -1965,6 +1965,8 @@ class WebViewExtractor(private val context: Context) {
     ): List<String> = withContext(Dispatchers.IO) {
         AppLogger.log("SITI", "Apertura " + siteUrl)
         val captured = Collections.synchronizedSet(LinkedHashSet<String>())
+        // v1.1.56: URL visti nel DOM ma scartati dai filtri (diagnostica)
+        val rejectedUrls = Collections.synchronizedSet(LinkedHashSet<String>())
         // FIX v1.1.37: media che il sito serve come download vero (listener qui sotto)
         val downloadUrls = Collections.synchronizedSet(LinkedHashSet<String>())
         val latch = CountDownLatch(1)
@@ -2006,6 +2008,10 @@ class WebViewExtractor(private val context: Context) {
                         AppLogger.log("SITI", "Media nel DOM del sito: " + u.take(140))
                         captured.add(u)
                         lastCaptureAt.set(System.currentTimeMillis())
+                    } else if (rejectedUrls.add(u) && rejectedUrls.size <= 6) {
+                        // v1.1.56: i primi URL visti ma scartati finiscono nel
+                        // log: si vede COSA offre il sito, non solo silenzio
+                        AppLogger.log("SITI", "URL visto e scartato dal filtro: " + u.take(140))
                     }
                 }
                 if (!collectAll && captured.isNotEmpty() &&
@@ -2140,7 +2146,21 @@ class WebViewExtractor(private val context: Context) {
                         request: WebResourceRequest
                     ): Boolean {
                         // i deep link non web restano bloccati, la pagina resta
-                        return !request.url.toString().startsWith("http")
+                        val navUrl = request.url.toString()
+                        if (!navUrl.startsWith("http")) return true
+                        // v1.1.56 (log 14:56): dopo il submit, le navigazioni
+                        // verso ALTRI domini sono pubblicita' o mirror: se la
+                        // pagina naviga via, __sgSiteMedia muore con lei e i
+                        // risultati non si leggono piu'. Si resta sul sito.
+                        if (submitted.get()) {
+                            val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null }
+                            val navHost = try { java.net.URI(navUrl).host?.lowercase() } catch (e: Exception) { null }
+                            if (siteHost != null && navHost != null && navHost != siteHost && !navHost.endsWith("." + siteHost)) {
+                                AppLogger.log("SITI", "Navigazione bloccata (fuori dal sito): " + navUrl.take(100))
+                                return true
+                            }
+                        }
+                        return false
                     }
 
                     override fun shouldInterceptRequest(
@@ -2227,13 +2247,13 @@ class WebViewExtractor(private val context: Context) {
                     diagLatch.countDown()
                 } else {
                     // FIX v1.1.42: la diagnostica tornava "null" quando la
-                    // pagina stava ancora navigando: 3 tentativi prima di
-                    // arrendersi, cosi' il log dice COSA c'e' davvero sul
-                    // sito (form, errore, bottoni, risultati).
+                    // pagina stava ancora navigando: 5 tentativi (v1.1.56)
+                    // prima di arrendersi, cosi' il log dice COSA c'e' davvero
+                    // sul sito (form, errore, bottoni, risultati, hook).
                     fun tryDiag(attempt: Int) {
                         view.evaluateJavascript(DIAG_JS) { raw ->
-                            if (raw == "null" && attempt < 3) {
-                                mainHandler.postDelayed({ tryDiag(attempt + 1) }, 400)
+                            if (raw == "null" && attempt < 5) {
+                                mainHandler.postDelayed({ tryDiag(attempt + 1) }, 500)
                             } else {
                                 AppLogger.log("SITI", "Diagnostica pagina fallita: " + raw)
                                 diagLatch.countDown()
@@ -2437,16 +2457,28 @@ class WebViewExtractor(private val context: Context) {
      * <button> ne' <a>: la diagnostica dl non li vedeva). I link di navigazione
      * reali restano VIETATI. */
     private fun clickDownloadButtonsJs(maxClicks: Int = 4): String {
-        return "(function(){try{var cands=[];" +
+        // v1.1.56 (log 14:56): il clicker ricliccava il BOTTONE DEL FORM (su
+        // snapgram/storysaver si chiama proprio "Download"): ogni click
+        // ricaricava la pagina e azzerava __sgSiteMedia, l'hook moriva con
+        // lei. Ora il form del link e' intoccabile e i link che puntano gia'
+        // a un media si raccolgono senza click.
+        return "(function(){try{var cands=[];var got=0;" +
+            "window.__sgSiteMedia=window.__sgSiteMedia||[];" +
             "function vis(b){var r=b.getBoundingClientRect();return r.width>0&&r.height>0;}" +
             "var bs=Array.prototype.slice.call(document.querySelectorAll('button,a,[role=button],[onclick],div,span'));" +
             "for(var i=0;i<bs.length;i++){var b=bs[i];" +
             "var t=((b.textContent||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();" +
             "if(!/download|scarica|salva|save/.test(t))continue;if(/downloader|downloading/.test(t))continue;if(!vis(b))continue;" +
+            // v1.1.56: MAI cliccare dentro il form del link: e' il bottone del
+            // submit, ricliccarlo ricarica la pagina e azzera l'hook
+            "var f=b.closest('form');if(f&&f.querySelector('input:not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea'))continue;" +
             "if(b.tagName=='A'){var h=b.getAttribute('href')||'';" +
             "var real=h&&h.charAt(0)!='#'&&h.indexOf('javascript')!=0;" +
-            "if(real){if(!b.hasAttribute('download'))continue;" +
-            "if(/play\\.google|apps\\.apple/i.test(h))continue;}}" +
+            "if(real){if(/play\\.google|apps\\.apple/i.test(h))continue;" +
+            // v1.1.56: l'href che e' GIA' un media si mette da parte SENZA
+            // cliccare: il click naviga e la pagina (con l'hook) muore
+            "if(b.hasAttribute('download')||/snapcdn|rapidcdn|scontent|cdninstagram|fbcdn|\\.mp4|\\.jpg|\\.jpeg|\\.png|\\.webp/i.test(h)){var ha=b.href||h;if(ha&&window.__sgSiteMedia.indexOf(ha)<0){window.__sgSiteMedia.push(ha);}got++;continue;}" +
+            "if(!b.hasAttribute('download'))continue;}}" +
             "if((b.tagName=='DIV'||b.tagName=='SPAN')&&b.children.length>0)continue;" +
             "var p=b.closest('div,li,article,section');" +
             "var score=(p&&p.querySelector('img,video'))?2:0;" +
@@ -2454,7 +2486,7 @@ class WebViewExtractor(private val context: Context) {
             "cands.push([score,i,b]);}" +
             "cands.sort(function(x,y){return y[0]-x[0]||x[1]-y[1];});" +
             "var n=0;for(var j=0;j<cands.length&&n<" + maxClicks + ";j++){cands[j][2].click();n++;}" +
-            "return 'CLICKED:'+n;}catch(e){return 'ERR:'+e.message;}})()"
+            "return 'CLICKED:'+n+(got>0?('/GOT:'+got):'');}catch(e){return 'ERR:'+e.message;}})()"
     }
 
     /** JS (v1.1.39): fotografia della pagina quando un sito non produce media.
@@ -2479,7 +2511,8 @@ class WebViewExtractor(private val context: Context) {
         "for(var q=0;q<snap.snapshotLength&&dh.length<3;q++){dh.push((snap.snapshotItem(q).outerHTML||'').slice(0,150));}}catch(e){}" +
         "var isrc=[];var ims=document.querySelectorAll('img');" +
         "for(var j=0;j<ims.length&&isrc.length<3;j++){isrc.push((ims[j].src||'').slice(0,100));}}" +
-        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha,dl:dls,dh:dh,imgs:isrc});}catch(e){return 'ERR:'+e.message;}})()"
+        "var sg=[];try{var sm=window.__sgSiteMedia||[];for(var k2=0;k2<sm.length&&sg.length<8;k2++){sg.push(String(sm[k2]).slice(0,120));}sg.unshift('n='+sm.length);}catch(e){}" +
+        "return JSON.stringify({titolo:t,testo:txt,link:links,img:imgs,video:vids,captcha:captcha,dl:dls,dh:dh,imgs:isrc,sg:sg});}catch(e){return 'ERR:'+e.message;}})()"
 
     /** JS: raccoglie tutti gli URL media presenti nel DOM dei risultati del sito. */
     /** JS (v1.1.39): raccoglie tutti gli URL media del DOM dei risultati
