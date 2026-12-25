@@ -70,8 +70,8 @@ object AddFilesHelper {
     private fun freeDest(mediaDir: File, ext: String): File {
         var n = 1
         while (true) {
-            val f = File(mediaDir, "add_$n.$ext")
-            if (!f.exists()) return f
+            val taken = mediaDir.listFiles()?.any { it.nameWithoutExtension == "add_$n" } ?: false
+            if (!taken) return File(mediaDir, "add_$n.$ext")
             n++
         }
     }
