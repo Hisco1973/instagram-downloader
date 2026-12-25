@@ -2,8 +2,11 @@ package com.socialgrab.app.ui.components
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
 import android.widget.MediaController
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -48,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -55,7 +59,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.abs
@@ -155,10 +161,16 @@ fun MediaViewerDialog(
         var scale by remember { mutableFloatStateOf(1f) }
         var offsetX by remember { mutableFloatStateOf(0f) }
         var offsetY by remember { mutableFloatStateOf(0f) }
+        // FIX v1.1.64 (richieste di Ale): dimensione VERA della foto/video
+        // mostrata nella pagina (per i bordi incollati) e bordo alto della
+        // barra Scarica/Chiudi (limite del pan verso il basso)
+        var contentSize by remember { mutableStateOf(IntSize.Zero) }
+        var barTopY by remember { mutableFloatStateOf(0f) }
         LaunchedEffect(pagerState.currentPage) {
             scale = 1f
             offsetX = 0f
             offsetY = 0f
+            contentSize = IntSize.Zero
         }
 
         // Lambda di gesto: catturano gli stati STABILI sopra, quindi vedono
@@ -167,17 +179,17 @@ fun MediaViewerDialog(
         // FIX v1.1.63 (richieste di Ale): lo zoom va SUL PUNTO dove
         // stanno le dita (pizzico) o dove si fa il doppio tap, NON sul
         // centro; la foto/video resta sempre incollata ai bordi del
-        // telefono (clampOffset); pizzico alzato da 6x a 8x; doppio tap 2x.
+        // telefono (clampOffset); pizzico max 10x (v1.1.64); doppio tap 2x.
         val onZoom: (Float, Offset, Offset, IntSize) -> Unit = { zoomChange, pan, centroid, page ->
             val oldScale = scale
-            val newScale = (scale * zoomChange).coerceIn(1f, 8f)
+            val newScale = (scale * zoomChange).coerceIn(1f, 10f)
             if (newScale > 1f) {
                 // il punto tra le dita resta sotto le dita
                 val d = centroid - Offset(page.width / 2f, page.height / 2f)
                 val ratio = newScale / oldScale
                 val nx = d.x - (d.x - offsetX) * ratio + pan.x
                 val ny = d.y - (d.y - offsetY) * ratio + pan.y
-                val cl = clampOffset(newScale, nx, ny, page)
+                val cl = clampOffset(newScale, nx, ny, page, contentSize, barTopY)
                 offsetX = cl.x
                 offsetY = cl.y
             } else {
@@ -188,7 +200,7 @@ fun MediaViewerDialog(
         }
         val onOneFinger: (Offset, IntSize) -> Boolean = { delta, page ->
             if (scale > 1f) {
-                val cl = clampOffset(scale, offsetX + delta.x, offsetY + delta.y, page)
+                val cl = clampOffset(scale, offsetX + delta.x, offsetY + delta.y, page, contentSize, barTopY)
                 offsetX = cl.x
                 offsetY = cl.y
                 true
@@ -205,7 +217,7 @@ fun MediaViewerDialog(
                 // doppio tap: zoom 2x SUL PUNTO tappato (non al centro)
                 val newScale = 2f
                 val d = tap - Offset(page.width / 2f, page.height / 2f)
-                val cl = clampOffset(newScale, d.x - d.x * newScale, d.y - d.y * newScale, page)
+                val cl = clampOffset(newScale, d.x - d.x * newScale, d.y - d.y * newScale, page, contentSize, barTopY)
                 scale = newScale
                 offsetX = cl.x
                 offsetY = cl.y
@@ -286,7 +298,8 @@ fun MediaViewerDialog(
                     offsetY = offsetY,
                     onZoom = onZoom,
                     onOneFinger = onOneFinger,
-                    onDoubleTap = onDoubleTap
+                    onDoubleTap = onDoubleTap,
+                    onContentSize = { contentSize = it }
                 )
             }
 
@@ -302,8 +315,12 @@ fun MediaViewerDialog(
                 )
             }
 
+            // FIX v1.1.64 (richiesta di Ale): misuro il bordo ALTO della barra
+            // Scarica/Chiudi: la foto non scende mai sotto quella riga
             ViewerButtons(
-                Modifier.align(Alignment.BottomCenter),
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .onGloballyPositioned { barTopY = it.positionInRoot.y },
                 onDismiss,
                 onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } }
             )
@@ -324,34 +341,79 @@ private fun ViewerPage(
     offsetY: Float,
     onZoom: (Float, Offset, Offset, IntSize) -> Unit,
     onOneFinger: (Offset, IntSize) -> Boolean,
-    onDoubleTap: (Offset, IntSize) -> Unit
+    onDoubleTap: (Offset, IntSize) -> Unit,
+    onContentSize: (IntSize) -> Unit
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
+    // FIX v1.1.64 (richiesta di Ale): dimensione della pagina e della foto
+    // VERA mostrata (solo bounds del file, decodifica leggera), per tenere
+    // incollati i bordi della foto e non quelli della cornice
+    var pageSize by remember(path) { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(path, pageSize) {
+        if (isVideo || pageSize.width <= 0 || pageSize.height <= 0) {
+            return@LaunchedEffect
+        }
+        val bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                android.graphics.BitmapFactory.decodeFile(path, opts)
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    IntSize(opts.outWidth, opts.outHeight)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        } ?: return@LaunchedEffect
+        val ar = bmp.width.toFloat() / bmp.height.toFloat()
+        var dw = pageSize.width.toFloat()
+        var dh = dw / ar
+        if (dh > pageSize.height.toFloat()) {
+            dh = pageSize.height.toFloat()
+            dw = dh * ar
+        }
+        onContentSize(IntSize(dw.toInt().coerceAtLeast(1), dh.toInt().coerceAtLeast(1)))
+    }
     // v1.1.60 (richiesta di Ale, stile YouTube): tieni premuto sul lato
     // DESTRO del video = avanti 2x, lato SINISTRO = riavvolgi 2x. Il
     // VideoView di Android non ha setPlaybackSpeed: il 2x si fa a salti
     // di seek (ogni 250ms si salta mezzo secondo di video)
-    var videoRef by remember(path) { mutableStateOf<VideoView?>(null) }
+    // FIX v1.1.64 (richieste di Ale): il 2x tenuto premuto e' la VELOCITA' VERA
+    // del player (niente piu' salti di seek che bloccavano il video o lo
+    // rimandavano al capo): avanti 2x fluido finche' il dito resta premuto
+    // (e se il video finisce ricomincia da capo SEMPRE a 2x), indietro 2x che
+    // si FERMA a 0 secondi, al rilascio si torna a 1x.
+    var playerRef by remember(path) { mutableStateOf<MediaPlayer?>(null) }
     var holdSide by remember(path) { mutableStateOf(0) }
     LaunchedEffect(holdSide, path) {
-        if (!isVideo || holdSide == 0) return@LaunchedEffect
-        while (holdSide != 0) {
-            val v = videoRef ?: break
-            runCatching {
-                if (holdSide == 2) {
-                    val target = v.currentPosition + 500
-                    v.seekTo(if (target >= v.duration) (v.duration - 1).coerceAtLeast(0) else target)
-                } else {
-                    v.seekTo((v.currentPosition - 500).coerceAtLeast(0))
+        if (!isVideo) return@LaunchedEffect
+        val mp = playerRef ?: return@LaunchedEffect
+        if (holdSide == 2) {
+            setPlayerSpeed(mp, 2f)
+            while (holdSide == 2) {
+                if (runCatching { mp.isPlaying }.getOrDefault(false) &&
+                    playerSpeed(mp) != 2f
+                ) {
+                    setPlayerSpeed(mp, 2f)
                 }
+                delay(200)
             }
-            delay(250)
+        } else if (holdSide == 1) {
+            while (holdSide == 1) {
+                val mp2 = playerRef ?: break
+                runCatching { mp2.seekTo((mp2.currentPosition - 250).coerceAtLeast(0)) }
+                delay(125)
+            }
+        } else {
+            setPlayerSpeed(mp, 1f)
         }
     }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { pageSize = it.size }
             // v1.1.60: pressione TENUTA sul lato destro/sinistro del video
             .pointerInput(path, isVideo) {
                 if (!isVideo) return@pointerInput
@@ -363,6 +425,12 @@ private fun ViewerPage(
                     val held = withTimeoutOrNull(350L) {
                         while (true) {
                             val e = awaitPointerEvent()
+                            // FIX v1.1.64 (Ale): secondo dito = pizzico, il 2x
+                            // non deve partire mentre si zooma
+                            if (e.changes.count { it.pressed } > 1) {
+                                aborted = true
+                                break
+                            }
                             val c = e.changes.firstOrNull { it.id == down.id }
                             if (c == null || !c.pressed) {
                                 aborted = true
@@ -380,6 +448,9 @@ private fun ViewerPage(
                     // troppo, subentra il pan e il 2x si ferma)
                     while (true) {
                         val e = withTimeoutOrNull(3000L) { awaitPointerEvent() } ?: break
+                        // FIX v1.1.64 (Ale): se arriva il secondo dito il 2x
+                        // si ferma subito (si sta zoomando)
+                        if (e.changes.count { it.pressed } > 1) break
                         val c = e.changes.firstOrNull { it.id == down.id }
                         if (c == null || !c.pressed) break
                         if (c.positionChangeIgnoreConsumed().getDistance() > slop) break
@@ -448,6 +519,11 @@ private fun ViewerPage(
                 modifier = Modifier.padding(16.dp)
             )
         } else if (isVideo) {
+            // FIX v1.1.64 (richieste di Ale): VideoView non supporta la
+            // velocita' di riproduzione, quindi il motore video passa a
+            // MediaPlayer + TextureView: il 2x tenuto premuto e' la velocita'
+            // VERA del player, il video va fluido e a fine video ricomincia
+            // da capo (loop) restando alla velocita' corrente
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -456,23 +532,68 @@ private fun ViewerPage(
                         scaleY = scale,
                         translationX = offsetX,
                         translationY = offsetY
-                    ),
+                    )
+                    .onGloballyPositioned { onContentSize(it.size) },
                 factory = { ctx ->
-                    VideoView(ctx).apply {
-                        setVideoPath(path)
+                    AspectVideoView(ctx).apply {
+                        val player = MediaPlayer()
+                        playerRef = player
+                        surfaceTextureListener =
+                            object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    st: SurfaceTexture,
+                                    w: Int,
+                                    h: Int
+                                ) {
+                                    runCatching { player.setSurface(Surface(st)) }
+                                }
+
+                                override fun onSurfaceTextureDestroyed(
+                                    st: SurfaceTexture
+                                ): Boolean = true
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    st: SurfaceTexture,
+                                    w: Int,
+                                    h: Int
+                                ) {
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                                }
+                            }
+                        runCatching {
+                            player.setDataSource(path)
+                            player.isLooping = true
+                            player.setScreenOnWhilePlaying(true)
+                            player.setOnVideoSizeChangedListener { _, vw, vh ->
+                                if (vw > 0 && vh > 0) {
+                                    videoAspect = vw.toFloat() / vh.toFloat()
+                                    post { requestLayout() }
+                                }
+                            }
+                            player.prepareAsync()
+                            player.setOnPreparedListener { it.start() }
+                        }
                         val controller = MediaController(ctx)
+                        controller.setMediaPlayer(PlayerControl(player))
                         controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener { it.isLooping = true }
-                        setOnCompletionListener { }
-                        start()
-                    }.also { videoRef = it }
+                        setOnTouchListener { _, ev ->
+                            if (ev.action == android.view.MotionEvent.ACTION_DOWN) {
+                                controller.show()
+                            }
+                            false
+                        }
+                    }
                 }
             )
             // FIX v1.1.26: quando la pagina esce dallo schermo (swipe o
             // chiusura) il video si FERMA, non continua a girare in sottofondo
             DisposableEffect(path) {
-                onDispose { runCatching { videoRef?.stopPlayback() } }
+                onDispose {
+                    runCatching { playerRef?.stop() }
+                    runCatching { playerRef?.release() }
+                }
             }
         } else {
             AsyncImage(
@@ -545,13 +666,123 @@ private fun ViewerButtons(modifier: Modifier = Modifier, onDismiss: () -> Unit, 
 
 
 /**
- * FIX v1.1.63 (richiesta di Ale): la foto o il video zoomato resta SEMPRE
- * incollato ai bordi del telefono: gli offset non possono mai superare i
- * margini dello schermo ingrandito (come le app ufficiali).
+ * FIX v1.1.64 (richieste di Ale): i bordi VERI della foto/video restano
+ * incollati ai bordi del telefono: sopra, destra e sinistra si fermano al
+ * bordo dello schermo; sotto il limite e' il bordo ALTO della barra
+ * Scarica/Chiudi, cosi' i bottoni non finiscono mai sopra la parte bassa
+ * della foto. Se la foto e' piu' piccola dello schermo su un asse resta
+ * centrata su quell'asse.
  */
-private fun clampOffset(s: Float, ox: Float, oy: Float, page: IntSize): Offset {
+private fun clampOffset(
+    s: Float,
+    ox: Float,
+    oy: Float,
+    page: IntSize,
+    content: IntSize,
+    barTopY: Float
+): Offset {
     if (page.width <= 0 || page.height <= 0 || s <= 1f) return Offset.Zero
-    val maxX = page.width * (s - 1f) / 2f
-    val maxY = page.height * (s - 1f) / 2f
-    return Offset(ox.coerceIn(-maxX, maxX), oy.coerceIn(-maxY, maxY))
+    val cw = if (content.width > 0) content.width.toFloat() else page.width.toFloat()
+    val ch = if (content.height > 0) content.height.toFloat() else page.height.toFloat()
+    val sw = cw * s
+    val sh = ch * s
+    // sinistra/destra: bordi veri della foto incollati ai lati dello schermo
+    val nx = if (sw >= page.width) {
+        val maxX = (sw - page.width) / 2f
+        ox.coerceIn(-maxX, maxX)
+    } else {
+        0f
+    }
+    // sopra: incollato al bordo dello schermo; sotto: il limite e' la barra
+    val barTotal = if (barTopY > 0f && barTopY < page.height) {
+        page.height - barTopY
+    } else {
+        0f
+    }
+    val ny = if (sh >= page.height - barTotal) {
+        val upperY = sh / 2f - page.height / 2f
+        val lowerY = page.height / 2f - barTotal - sh / 2f
+        oy.coerceIn(lowerY, upperY)
+    } else {
+        0f
+    }
+    return Offset(nx, ny)
+}
+
+/**
+ * FIX v1.1.64: velocita' di riproduzione del player (2x tenuto premuto).
+ * Serve API 23+: sotto, il 2x non fa niente.
+ */
+private fun setPlayerSpeed(mp: MediaPlayer, speed: Float) {
+    if (android.os.Build.VERSION.SDK_INT >= 23) {
+        runCatching { mp.setPlaybackParams(mp.playbackParams.setSpeed(speed)) }
+    }
+}
+
+private fun playerSpeed(mp: MediaPlayer): Float =
+    if (android.os.Build.VERSION.SDK_INT >= 23) {
+        runCatching { mp.playbackParams.speed }.getOrDefault(1f)
+    } else {
+        1f
+    }
+
+/**
+ * FIX v1.1.64 (richiesta di Ale): TextureView che si dimensiona sul rapporto
+ * d'aspetto VERO del video (come faceva VideoView): il video riempie la
+ * larghezza e l'altezza segue il formato.
+ */
+private class AspectVideoView(ctx: android.content.Context) : TextureView(ctx) {
+    var videoAspect = 0f
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (videoAspect <= 0f) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        val availW = android.view.MeasureSpec.getSize(widthMeasureSpec)
+        val availH = android.view.MeasureSpec.getSize(heightMeasureSpec)
+        var w = availW
+        var h = (w / videoAspect).toInt().coerceAtLeast(1)
+        if (availH > 0 && h > availH) {
+            h = availH
+            w = (h * videoAspect).toInt().coerceAtLeast(1)
+        }
+        setMeasuredDimension(w, h)
+    }
+}
+
+/**
+ * FIX v1.1.64: ponte tra MediaPlayer e la barra classica play/pausa
+ * (MediaController), che altrimenti sa parlare solo con VideoView.
+ */
+private class PlayerControl(private val mp: MediaPlayer) : MediaController.MediaPlayerControl {
+    override fun start() {
+        runCatching { mp.start() }
+    }
+
+    override fun pause() {
+        runCatching { mp.pause() }
+    }
+
+    override fun getDuration(): Int = runCatching { mp.duration }.getOrDefault(0)
+
+    override fun getCurrentPosition(): Int =
+        runCatching { mp.currentPosition }.getOrDefault(0)
+
+    override fun seekTo(pos: Int) {
+        runCatching { mp.seekTo(pos) }
+    }
+
+    override fun isPlaying(): Boolean = runCatching { mp.isPlaying }.getOrDefault(false)
+
+    override fun getBufferPercentage(): Int = 0
+
+    override fun canPause(): Boolean = true
+
+    override fun canSeekBackward(): Boolean = true
+
+    override fun canSeekForward(): Boolean = true
+
+    override fun getAudioSessionId(): Int =
+        runCatching { mp.audioSessionId }.getOrDefault(0)
 }
