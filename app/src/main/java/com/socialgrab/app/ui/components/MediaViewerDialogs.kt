@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -165,7 +166,9 @@ fun MediaViewerDialog(
         // mostrata nella pagina (per i bordi incollati) e bordo alto della
         // barra Scarica/Chiudi (limite del pan verso il basso)
         var contentSize by remember { mutableStateOf(IntSize.Zero) }
-        var barTopY by remember { mutableFloatStateOf(0f) }
+        var barTotalPx by remember { mutableFloatStateOf(0f) }
+        // padding 28dp della barra dal fondo dello schermo
+        val barPadPx = with(LocalDensity.current) { 28.dp.toPx() }
         LaunchedEffect(pagerState.currentPage) {
             scale = 1f
             offsetX = 0f
@@ -189,7 +192,7 @@ fun MediaViewerDialog(
                 val ratio = newScale / oldScale
                 val nx = d.x - (d.x - offsetX) * ratio + pan.x
                 val ny = d.y - (d.y - offsetY) * ratio + pan.y
-                val cl = clampOffset(newScale, nx, ny, page, contentSize, barTopY)
+                val cl = clampOffset(newScale, nx, ny, page, contentSize, barTotalPx)
                 offsetX = cl.x
                 offsetY = cl.y
             } else {
@@ -200,7 +203,7 @@ fun MediaViewerDialog(
         }
         val onOneFinger: (Offset, IntSize) -> Boolean = { delta, page ->
             if (scale > 1f) {
-                val cl = clampOffset(scale, offsetX + delta.x, offsetY + delta.y, page, contentSize, barTopY)
+                val cl = clampOffset(scale, offsetX + delta.x, offsetY + delta.y, page, contentSize, barTotalPx)
                 offsetX = cl.x
                 offsetY = cl.y
                 true
@@ -217,7 +220,7 @@ fun MediaViewerDialog(
                 // doppio tap: zoom 2x SUL PUNTO tappato (non al centro)
                 val newScale = 2f
                 val d = tap - Offset(page.width / 2f, page.height / 2f)
-                val cl = clampOffset(newScale, d.x - d.x * newScale, d.y - d.y * newScale, page, contentSize, barTopY)
+                val cl = clampOffset(newScale, d.x - d.x * newScale, d.y - d.y * newScale, page, contentSize, barTotalPx)
                 scale = newScale
                 offsetX = cl.x
                 offsetY = cl.y
@@ -315,12 +318,13 @@ fun MediaViewerDialog(
                 )
             }
 
-            // FIX v1.1.64 (richiesta di Ale): misuro il bordo ALTO della barra
-            // Scarica/Chiudi: la foto non scende mai sotto quella riga
+            // FIX v1.1.64 (richiesta di Ale): misuro lo spazio che occupa
+            // dal fondo la barra Scarica/Chiudi (altezza + padding): la
+            // foto non scende mai sotto quella riga
             ViewerButtons(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .onGloballyPositioned { barTopY = it.positionInRoot.y },
+                    .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
                 onDismiss,
                 onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } }
             )
@@ -679,7 +683,7 @@ private fun clampOffset(
     oy: Float,
     page: IntSize,
     content: IntSize,
-    barTopY: Float
+    barTotalPx: Float
 ): Offset {
     if (page.width <= 0 || page.height <= 0 || s <= 1f) return Offset.Zero
     val cw = if (content.width > 0) content.width.toFloat() else page.width.toFloat()
@@ -694,11 +698,7 @@ private fun clampOffset(
         0f
     }
     // sopra: incollato al bordo dello schermo; sotto: il limite e' la barra
-    val barTotal = if (barTopY > 0f && barTopY < page.height) {
-        page.height - barTopY
-    } else {
-        0f
-    }
+    val barTotal = if (barTotalPx > 0f) barTotalPx else 0f
     val ny = if (sh >= page.height - barTotal) {
         val upperY = sh / 2f - page.height / 2f
         val lowerY = page.height / 2f - barTotal - sh / 2f
@@ -739,8 +739,8 @@ private class AspectVideoView(ctx: android.content.Context) : TextureView(ctx) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             return
         }
-        val availW = android.view.MeasureSpec.getSize(widthMeasureSpec)
-        val availH = android.view.MeasureSpec.getSize(heightMeasureSpec)
+        val availW = android.view.View.MeasureSpec.getSize(widthMeasureSpec)
+        val availH = android.view.View.MeasureSpec.getSize(heightMeasureSpec)
         var w = availW
         var h = (w / videoAspect).toInt().coerceAtLeast(1)
         if (availH > 0 && h > availH) {
