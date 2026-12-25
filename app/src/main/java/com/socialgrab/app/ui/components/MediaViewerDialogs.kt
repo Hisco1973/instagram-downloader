@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -48,6 +49,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -115,7 +117,20 @@ fun MediaViewerDialog(
             }
             val original = activity?.requestedOrientation
                 ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            // FIX v1.1.63 (richiesta di Ale): il file ruota SOLO se nel
+            // telefono il ruota-schermo e' ATTIVO nelle impostazioni di
+            // Android; se e' disattivato la foto o il video non gira.
+            val autoRotate = runCatching {
+                android.provider.Settings.System.getInt(
+                    context.contentResolver,
+                    android.provider.Settings.System.ACCELEROMETER_ROTATION,
+                    0
+                ) == 1
+            }.getOrDefault(false)
+            if (autoRotate) {
+                activity?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            }
             onDispose {
                 activity?.requestedOrientation =
                     if (original == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
@@ -149,33 +164,51 @@ fun MediaViewerDialog(
         // Lambda di gesto: catturano gli stati STABILI sopra, quindi vedono
         // sempre il valore attuale anche se il blocco pointerInput e' partito
         // molte ricomposizioni prima.
-        val onZoom: (Float, Offset) -> Unit = { zoomChange, pan ->
-            val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+        // FIX v1.1.63 (richieste di Ale): lo zoom va SUL PUNTO dove
+        // stanno le dita (pizzico) o dove si fa il doppio tap, NON sul
+        // centro; la foto/video resta sempre incollata ai bordi del
+        // telefono (clampOffset); pizzico alzato da 6x a 8x; doppio tap 2x.
+        val onZoom: (Float, Offset, Offset, IntSize) -> Unit = { zoomChange, pan, centroid, page ->
+            val oldScale = scale
+            val newScale = (scale * zoomChange).coerceIn(1f, 8f)
             if (newScale > 1f) {
-                offsetX += pan.x
-                offsetY += pan.y
+                // il punto tra le dita resta sotto le dita
+                val d = centroid - Offset(page.width / 2f, page.height / 2f)
+                val ratio = newScale / oldScale
+                val nx = d.x - (d.x - offsetX) * ratio + pan.x
+                val ny = d.y - (d.y - offsetY) * ratio + pan.y
+                val cl = clampOffset(newScale, nx, ny, page)
+                offsetX = cl.x
+                offsetY = cl.y
             } else {
                 offsetX = 0f
                 offsetY = 0f
             }
             scale = newScale
         }
-        val onOneFinger: (Offset) -> Boolean = { delta ->
+        val onOneFinger: (Offset, IntSize) -> Boolean = { delta, page ->
             if (scale > 1f) {
-                offsetX += delta.x
-                offsetY += delta.y
+                val cl = clampOffset(scale, offsetX + delta.x, offsetY + delta.y, page)
+                offsetX = cl.x
+                offsetY = cl.y
                 true
             } else {
                 false
             }
         }
-        val onDoubleTap: () -> Unit = {
+        val onDoubleTap: (Offset, IntSize) -> Unit = { tap, page ->
             if (scale > 1f) {
                 scale = 1f
                 offsetX = 0f
                 offsetY = 0f
             } else {
-                scale = 2.5f
+                // doppio tap: zoom 2x SUL PUNTO tappato (non al centro)
+                val newScale = 2f
+                val d = tap - Offset(page.width / 2f, page.height / 2f)
+                val cl = clampOffset(newScale, d.x - d.x * newScale, d.y - d.y * newScale, page)
+                scale = newScale
+                offsetX = cl.x
+                offsetY = cl.y
             }
         }
 
@@ -289,9 +322,9 @@ private fun ViewerPage(
     scale: Float,
     offsetX: Float,
     offsetY: Float,
-    onZoom: (Float, Offset) -> Unit,
-    onOneFinger: (Offset) -> Boolean,
-    onDoubleTap: () -> Unit
+    onZoom: (Float, Offset, Offset, IntSize) -> Unit,
+    onOneFinger: (Offset, IntSize) -> Boolean,
+    onDoubleTap: (Offset, IntSize) -> Unit
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -360,7 +393,7 @@ private fun ViewerPage(
                 // NON chiude piu' niente. Si chiude con il tasto Chiudi, il
                 // tasto indietro o trascinando la foto verso il basso.
                 detectTapGestures(
-                    onDoubleTap = { onDoubleTap() }
+                    onDoubleTap = { onDoubleTap(it, size) }
                 )
             }
             // FIX v1.1.27: gesto custom al posto di transformable (che rubava
@@ -385,7 +418,7 @@ private fun ViewerPage(
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             if (zoomChange != 1f || panChange != Offset.Zero) {
-                                onZoom(zoomChange, panChange)
+                                onZoom(zoomChange, panChange, event.calculateCentroid(), size)
                                 event.changes.forEach { it.consume() }
                             }
                         } else {
@@ -396,7 +429,7 @@ private fun ViewerPage(
                             val delta = change.positionChange()
                             if (delta.x != 0f || delta.y != 0f) {
                                 moved += kotlin.math.hypot(delta.x, delta.y)
-                                if (onOneFinger(delta) && moved > slop) {
+                                if (onOneFinger(delta, size) && moved > slop) {
                                     change.consume()
                                 }
                             }
@@ -508,4 +541,17 @@ private fun ViewerButtons(modifier: Modifier = Modifier, onDismiss: () -> Unit, 
             Text("Chiudi", color = Color.White)
         }
     }
+}
+
+
+/**
+ * FIX v1.1.63 (richiesta di Ale): la foto o il video zoomato resta SEMPRE
+ * incollato ai bordi del telefono: gli offset non possono mai superare i
+ * margini dello schermo ingrandito (come le app ufficiali).
+ */
+private fun clampOffset(s: Float, ox: Float, oy: Float, page: IntSize): Offset {
+    if (page.width <= 0 || page.height <= 0 || s <= 1f) return Offset.Zero
+    val maxX = page.width * (s - 1f) / 2f
+    val maxY = page.height * (s - 1f) / 2f
+    return Offset(ox.coerceIn(-maxX, maxX), oy.coerceIn(-maxY, maxY))
 }
