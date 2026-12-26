@@ -3,10 +3,10 @@ package com.socialgrab.app.ui.components
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
-import android.widget.MediaController
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -29,8 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -302,7 +307,8 @@ fun MediaViewerDialog(
                     onZoom = onZoom,
                     onOneFinger = onOneFinger,
                     onDoubleTap = onDoubleTap,
-                    onContentSize = { contentSize = it }
+                    onContentSize = { contentSize = it },
+                    barTotalPx = barTotalPx
                 )
             }
 
@@ -334,7 +340,7 @@ fun MediaViewerDialog(
 
 /**
  * Una pagina del viewer: foto zoomabile o video. Il tap chiude solo per le
- * foto (sul video il tap serve al MediaController), il doppio tap zooma
+ * foto (sul video il tap mostra/nasconde la barra del player), il doppio tap zooma
  * (richiesta di Ale: il doppio tap zoom DEVE restare).
  */
 @Composable
@@ -347,6 +353,8 @@ private fun ViewerPage(
     onOneFinger: (Offset, IntSize) -> Boolean,
     onDoubleTap: (Offset, IntSize) -> Unit,
     onContentSize: (IntSize) -> Unit
+,
+    barTotalPx: Float
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -414,6 +422,40 @@ private fun ViewerPage(
             setPlayerSpeed(mp, 1f)
         }
     }
+    // v1.1.66 (richieste di Ale): barra del player COMPOSE al posto del
+    // MediaController di Android (una finestra separata che si posizionava
+    // a caso in mezzo allo schermo) e video MUTO quando il telefono e'
+    // in silenzioso/vibrazione
+    var controlsVisible by remember(path) { mutableStateOf(true) }
+    var controlsTick by remember(path) { mutableStateOf(0) }
+    var isPlaying by remember(path) { mutableStateOf(true) }
+    var posMs by remember(path) { mutableStateOf(0) }
+    var durMs by remember(path) { mutableStateOf(0) }
+    var muted by remember(path) { mutableStateOf(false) }
+    // tap corto sul video: mostra/nasconde la barra; la barra si nasconde
+    // da sola dopo 3 secondi (i tocchi tenuti del 2x non la toccano)
+    LaunchedEffect(controlsTick, path) {
+        if (!isVideo) return@LaunchedEffect
+        if (controlsTick > 0) controlsVisible = !controlsVisible
+        if (controlsVisible) {
+            delay(3000)
+            controlsVisible = false
+        }
+    }
+    // posizione/durata/stato letti dal player per la barra
+    LaunchedEffect(path, isVideo) {
+        if (!isVideo) return@LaunchedEffect
+        while (true) {
+            val mp = playerRef
+            if (mp != null) {
+                posMs = runCatching { mp.currentPosition }.getOrDefault(0)
+                val d = runCatching { mp.duration }.getOrDefault(0)
+                if (d > 0) durMs = d
+                isPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
+            }
+            delay(250)
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -440,7 +482,7 @@ private fun ViewerPage(
                                 aborted = true
                                 break
                             }
-                            if (c.positionChangeIgnoreConsumed().getDistance() > slop) {
+                            if ((c.position - down.position).getDistance() > slop) {
                                 aborted = true
                                 break
                             }
@@ -457,7 +499,7 @@ private fun ViewerPage(
                         if (e.changes.count { it.pressed } > 1) break
                         val c = e.changes.firstOrNull { it.id == down.id }
                         if (c == null || !c.pressed) break
-                        if (c.positionChangeIgnoreConsumed().getDistance() > slop) break
+                        if ((c.position - down.position).getDistance() > slop) break
                     }
                     holdSide = 0
                 }
@@ -542,6 +584,14 @@ private fun ViewerPage(
                     AspectVideoView(ctx).apply {
                         val player = MediaPlayer()
                         playerRef = player
+                        // v1.1.66 (richiesta di Ale): telefono in silenzioso
+                        // o vibrazione = il video parte MUTO, icona speaker
+                        // barrata in alto a destra (un tap e torna l'audio)
+                        val audioMgr = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+                        if (audioMgr != null && audioMgr.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+                            muted = true
+                            runCatching { player.setVolume(0f, 0f) }
+                        }
                         surfaceTextureListener =
                             object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(
@@ -579,12 +629,26 @@ private fun ViewerPage(
                             player.prepareAsync()
                             player.setOnPreparedListener { it.start() }
                         }
-                        val controller = MediaController(ctx)
-                        controller.setMediaPlayer(PlayerControl(player))
-                        controller.setAnchorView(this)
+                        // v1.1.66: niente piu' MediaController (era una
+                        // finestra sua che si posizionava a caso): la barra
+                        // del player e' COMPOSE, fissa in basso. Il tap
+                        // corto sul video la mostra/nasconde
+                        var touchDownX = 0f
+                        var touchDownY = 0f
+                        var touchDownAt = 0L
                         setOnTouchListener { _, ev ->
-                            if (ev.action == android.view.MotionEvent.ACTION_DOWN) {
-                                controller.show()
+                            when (ev.action) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    touchDownX = ev.x
+                                    touchDownY = ev.y
+                                    touchDownAt = android.os.SystemClock.uptimeMillis()
+                                }
+                                android.view.MotionEvent.ACTION_UP -> {
+                                    val moved = kotlin.math.hypot(ev.x - touchDownX, ev.y - touchDownY)
+                                    if (moved < 24f && android.os.SystemClock.uptimeMillis() - touchDownAt < 450L) {
+                                        controlsTick++
+                                    }
+                                }
                             }
                             false
                         }
@@ -627,6 +691,82 @@ private fun ViewerPage(
                     .background(Color(0xAA000000))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             )
+        }
+        // v1.1.66 (richiesta di Ale): telefono silenzioso = video partito
+        // muto, icona speaker barrata, un tap e torna l'audio
+        if (isVideo && muted) {
+            IconButton(
+                onClick = {
+                    muted = false
+                    runCatching { playerRef?.setVolume(1f, 1f) }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 40.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x88000000))
+            ) {
+                Icon(
+                    Icons.Filled.VolumeOff,
+                    contentDescription = null,
+                    tint = Color.White
+                )
+            }
+        }
+        // v1.1.66 (richiesta di Ale): barra del player FISSA in basso sopra
+        // la riga Scarica/Chiudi, semitrasparente, si nasconde da sola
+        if (isVideo && controlsVisible) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(
+                        start = 10.dp,
+                        end = 10.dp,
+                        bottom = with(LocalDensity.current) {
+                            (barTotalPx + 10.dp.toPx()).toDp()
+                        }
+                    )
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x66000000))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        val mp = playerRef ?: return@IconButton
+                        runCatching {
+                            if (mp.isPlaying) mp.pause() else mp.start()
+                        }
+                    }
+                ) {
+                    Icon(
+                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White
+                    )
+                }
+                Text(
+                    formatMs(posMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Slider(
+                    value = if (durMs > 0) posMs.toFloat() / durMs else 0f,
+                    onValueChange = { f ->
+                        val mp = playerRef
+                        if (mp != null && durMs > 0) {
+                            runCatching { mp.seekTo((f * durMs).toInt()) }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    formatMs(durMs),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
         }
     }
 }
@@ -752,37 +892,11 @@ private class AspectVideoView(ctx: android.content.Context) : TextureView(ctx) {
 }
 
 /**
- * FIX v1.1.64: ponte tra MediaPlayer e la barra classica play/pausa
- * (MediaController), che altrimenti sa parlare solo con VideoView.
+ * v1.1.66: tempo in formato m:ss per la barra del player.
  */
-private class PlayerControl(private val mp: MediaPlayer) : MediaController.MediaPlayerControl {
-    override fun start() {
-        runCatching { mp.start() }
-    }
-
-    override fun pause() {
-        runCatching { mp.pause() }
-    }
-
-    override fun getDuration(): Int = runCatching { mp.duration }.getOrDefault(0)
-
-    override fun getCurrentPosition(): Int =
-        runCatching { mp.currentPosition }.getOrDefault(0)
-
-    override fun seekTo(pos: Int) {
-        runCatching { mp.seekTo(pos) }
-    }
-
-    override fun isPlaying(): Boolean = runCatching { mp.isPlaying }.getOrDefault(false)
-
-    override fun getBufferPercentage(): Int = 0
-
-    override fun canPause(): Boolean = true
-
-    override fun canSeekBackward(): Boolean = true
-
-    override fun canSeekForward(): Boolean = true
-
-    override fun getAudioSessionId(): Int =
-        runCatching { mp.audioSessionId }.getOrDefault(0)
+private fun formatMs(ms: Int): String {
+    val totSec = ms / 1000
+    val m = totSec / 60
+    val s = totSec % 60
+    return m.toString() + ":" + s.toString().padStart(2, '0')
 }
