@@ -464,11 +464,19 @@ fun HistoryScreen(
                     // sola): altri 20 SOLO quando la sentinella in fondo alla
                     // lista entra sullo schermo, cioe' quando si arriva davvero
                     // in fondo a quelli gia' caricati.
+                    // v1.1.70 (richiesta di Ale, URLATA: "20 post alla
+                    // volta, NON te lo voglio ripetere piu'"): gli altri 20 si
+                    // caricano SOLO quando lo scroll si e' FERMATO con la
+                    // sentinella sullo schermo. Durante il fling non si carica
+                    // piu' niente: una scorsa veloce non si porta piu' dietro
+                    // tutti i post in cascata, ogni fermata carica UNA pagina
+                    // di 20 e si ferma li'.
                     LaunchedEffect(Unit) {
                         androidx.compose.runtime.snapshotFlow {
-                            listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
-                        }.collect { sentinel ->
-                            if (sentinel) viewModel.loadMore()
+                            listState.isScrollInProgress to
+                                listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
+                        }.collect { (scrolling, sentinel) ->
+                            if (sentinel && !scrolling) viewModel.loadMore()
                         }
                     }
                     LazyColumn(
