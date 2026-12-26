@@ -26,7 +26,7 @@ class InstagramExtractor(
 ) {
 
     private val UA_DESKTOP =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
 
     /**
      * FIX v1.1.48 (ricerca del 23/12): lo UA del crawler Google, per cui
@@ -277,7 +277,7 @@ class InstagramExtractor(
     private fun fetchPostPage(shortcode: String): PageInfo {
         val request = Request.Builder()
             .url("https://www.instagram.com/p/$shortcode/")
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
@@ -356,13 +356,16 @@ class InstagramExtractor(
 
         val request = Request.Builder()
             .url("https://www.instagram.com/api/graphql")
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("Referer", "https://www.instagram.com/p/$shortcode/")
             .header("X-Requested-With", "XMLHttpRequest")
             .header("X-FB-Friendly-Name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")
             .header("X-CSRFToken", csrf)
             .header("X-FB-LSD", lsd)
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
             .header("Cookie", "csrftoken=$csrf; ig_nrcb=1")
             .post(body)
         apiHeaders.forEach { (k, v) -> request.header(k, v) }
@@ -725,9 +728,24 @@ class InstagramExtractor(
         val client = if (withSession) session.client else StealthHttpClient.client()
         val request = Request.Builder().url(baseUrl)
             .header("User-Agent", if (baseUrl.contains("i.instagram.com"))
-                StealthHttpClient.UA_INSTAGRAM_APP else StealthHttpClient.UA_CHROME_MOBILE)
+                StealthHttpClient.instagramAppUa(context) else StealthHttpClient.ua())
             .header("Accept", "*/*")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
+        // v1.1.67 (audit): le API dell'app (i.instagram.com) vogliono il set
+        // COMPLETO di header X-IG-* con ID di dispositivo STABILI derivati
+        // da ANDROID_ID: ID diversi a ogni richiesta = segnale da bot
+        if (baseUrl.contains("i.instagram.com")) {
+            request.header("X-IG-Device-ID", StealthHttpClient.igDeviceId(context))
+            request.header("X-IG-Family-Device-ID", StealthHttpClient.igDeviceId(context))
+            request.header("X-IG-Android-ID", StealthHttpClient.igAndroidId(context))
+            request.header("X-IG-App-Region", "IT")
+            request.header("X-IG-Bandwidth-KBPS", "-1.000")
+            request.header("X-IG-Bandwidth-Delta-KBPS", "-1.000")
+            request.header("X-IG-Bandwidth-Total-Mass-KBPS", "-1.000")
+        }
         apiHeaders.forEach { (k, v) -> request.header(k, v) }
         client.newCall(request.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
@@ -831,7 +849,7 @@ class InstagramExtractor(
         val client = if (withSession) session.client else StealthHttpClient.client()
         val request = Request.Builder()
             .url("https://www.instagram.com/p/$shortcode/embed/captioned/")
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
@@ -885,7 +903,7 @@ class InstagramExtractor(
         if (pk == null) {
             val pageRequest = Request.Builder()
                 .url(url)
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("User-Agent", StealthHttpClient.ua())
                 .header("Accept", "text/html,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
@@ -906,9 +924,12 @@ class InstagramExtractor(
 
         val apiRequest = Request.Builder()
             .url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$pk")
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept", "*/*")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
         apiHeaders.forEach { (k, v) -> apiRequest.header(k, v) }
         session.client.newCall(apiRequest.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
@@ -973,7 +994,10 @@ class InstagramExtractor(
         val viaApi = runCatching {
             val request = Request.Builder()
                 .url("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username")
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("Sec-Fetch-Site", "same-origin")
+                .header("Sec-Fetch-Mode", "cors")
+                .header("Sec-Fetch-Dest", "empty")
+                .header("User-Agent", StealthHttpClient.ua())
                 .header("Accept", "*/*")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
@@ -1003,7 +1027,7 @@ class InstagramExtractor(
         return runCatching {
             val request = Request.Builder()
                 .url("https://www.instagram.com/$username/")
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("User-Agent", StealthHttpClient.ua())
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
@@ -1086,7 +1110,7 @@ class InstagramExtractor(
         // Fallback 1: regex sull'HTML della pagina della storia
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()

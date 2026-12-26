@@ -362,7 +362,16 @@ class ManualSiteActivity : ComponentActivity() {
             domStorageEnabled = true
             loadsImagesAutomatically = true
             mediaPlaybackRequiresUserGesture = false
-            userAgentString = StealthHttpClient.UA_CHROME_MOBILE
+            userAgentString = StealthHttpClient.ua()
+            // v1.1.67 (audit): X-Requested-With OFF anche sulla WebView dei siti a mano
+            runCatching {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                    )
+                ) {
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                }
+            }
         }
         runCatching {
             CookieManager.getInstance().setAcceptCookie(true)

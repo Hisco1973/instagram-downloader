@@ -101,14 +101,14 @@ class WebViewExtractor(private val context: Context) {
             "while((m2=re2.exec(t))!==null&&n2<40){var u2=__sgAbs(m2[0].replace(/^[^a-zA-Z0-9\\/]+/,'').replace(/[),.;\\]]+$/,''));" +
             "if(u2&&window.__sgSiteMedia.indexOf(u2)<0){window.__sgSiteMedia.push(u2);n2++;}}}catch(e){}}" +
             "}" +
-            "try{var of=window.fetch;if(of){window.fetch=function(){var p=of.apply(this,arguments);" +
+            "try{var of=window.fetch;if(of){window.fetch=new Proxy(of,{apply:function(t,th,a){var p=Reflect.apply(t,th,a);" +
             "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){__sgScan(t)}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
-            "return p};}}catch(e){}" +
+            "return p}});}}catch(e){}" +
             "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
-            "XMLHttpRequest.prototype.open=function(m,u){try{this.__sgUrl=u}catch(e){}return oo.apply(this,arguments)};" +
-            "XMLHttpRequest.prototype.send=function(b){var x=this;" +
+            "XMLHttpRequest.prototype.open=new Proxy(oo,{apply:function(t,th,a){try{th.__sgUrl=a&&a[1]}catch(e){}return Reflect.apply(t,th,a)}});" +
+            "XMLHttpRequest.prototype.send=new Proxy(os,{apply:function(t,th,a){var x=th;" +
             "try{x.addEventListener('load',function(){try{__sgScan(x.responseText)}catch(e){}})}catch(e){}" +
-            "return os.apply(x,arguments)};}catch(e){}}"
+            "return Reflect.apply(t,th,a)}});}catch(e){}}"
 
     private val HOOK_JS =
         "if(!window.__sgHookInstalled){window.__sgHookInstalled=1;window.__sgMedia=window.__sgMedia||[];window.__sgBlockedViews=0;" +
@@ -122,23 +122,23 @@ class WebViewExtractor(private val context: Context) {
             "if(b.indexOf('StoryView')>-1||b.indexOf('_seen')>-1||b.indexOf('seen_by')>-1||b.indexOf('markStorySeen')>-1)return true;" +
             "return false}catch(e){return false}};" +
             "try{var of=window.fetch;" +
-            "if(of){window.fetch=function(){" +
-            "try{var au=(typeof arguments[0]==='string')?arguments[0]:((arguments[0]&&arguments[0].url)||'');" +
-            "var ab=(arguments[1]&&arguments[1].body)||'';" +
+            "if(of){window.fetch=new Proxy(of,{apply:function(t,th,a){" +
+            "try{var au=(typeof a[0]==='string')?a[0]:((a[0]&&a[0].url)||'');" +
+            "var ab=(a[1]&&a[1].body)||'';" +
             "if(__sgIsViewCall(au,ab)){window.__sgBlockedViews++;return Promise.resolve(new Response('{}',{status:200}))}}catch(e){}" +
-            "var p=of.apply(this,arguments);" +
+            "var p=Reflect.apply(t,th,a);" +
             "try{p.then(function(r){try{var c=r.clone();c.text().then(function(t){" +
             "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
             "{window.__sgMedia.push(t)}}).catch(function(e){})}catch(e){}}).catch(function(e){})}catch(e){}" +
-            "return p};}}catch(e){}" +
+            "return p}});}}catch(e){}" +
             "try{var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;" +
-            "XMLHttpRequest.prototype.open=function(m,u){try{this.__sgUrl=u}catch(e){}return oo.apply(this,arguments)};" +
-            "XMLHttpRequest.prototype.send=function(b){var x=this;" +
-            "try{if(__sgIsViewCall(x.__sgUrl,b)){window.__sgBlockedViews++;return}}catch(e){}" +
+            "XMLHttpRequest.prototype.open=new Proxy(oo,{apply:function(t,th,a){try{th.__sgUrl=a&&a[1]}catch(e){}return Reflect.apply(t,th,a)}});" +
+            "XMLHttpRequest.prototype.send=new Proxy(os,{apply:function(t,th,a){var x=th;" +
+            "try{if(__sgIsViewCall(x.__sgUrl,(a&&a[0])||'')){window.__sgBlockedViews++;return}}catch(e){}" +
             "try{x.addEventListener('load',function(){try{var t=x.responseText;" +
             "if(t&&t.length<2100000&&(t.indexOf('video_versions')>-1||t.indexOf('image_versions2')>-1))" +
             "{window.__sgMedia.push(t)}}catch(e){}})}catch(e){}" +
-            "return os.apply(this,arguments)};}catch(e){}}"
+            "return Reflect.apply(t,th,a)}});}catch(e){}}"
 
     /** Legge l'HTML della pagina via JavaScript; se ci sono media, chiude l'attesa. */
     private fun evaluateAndCapture(
@@ -272,7 +272,18 @@ class WebViewExtractor(private val context: Context) {
                     loadsImagesAutomatically = true
                     mediaPlaybackRequiresUserGesture = false
                     cacheMode = WebSettings.LOAD_DEFAULT
-                    userAgentString = StealthHttpClient.UA_CHROME_MOBILE
+                    userAgentString = StealthHttpClient.ua()
+                    // v1.1.67 (audit): la WebView attacca l'header X-Requested-With:
+                    // <package> a OGNI richiesta: per Instagram e' la firma che il
+                    // "browser" e' un'app. Se il WebView di sistema lo supporta lo si spegne.
+                    runCatching {
+                        if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                            )
+                        ) {
+                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                        }
+                    }
                 }
                 runCatching {
                     val cookies = android.webkit.CookieManager.getInstance()
@@ -416,17 +427,12 @@ class WebViewExtractor(private val context: Context) {
                                 )
                             }, delay)
                         }
-                        // Piano B: scroll per forzare il lazy-load dei media
-                        mainHandler.postDelayed({
-                            if (!done.get()) {
-                                view.evaluateJavascript(
-                                    "window.scrollTo(0, 3000); " +
-                                        "document.querySelectorAll('video').forEach(function(v){try{v.muted=true;v.load();v.play().catch(function(e){})}catch(e){}}); " +
-                                        "document.querySelectorAll('img').forEach(function(i){i.loading='eager';try{i.src=i.src}catch(e){}});"
-                                ) { }
-                                AppLogger.log("WEBVIEW", "Piano B: scroll per forzare il lazy-load dei media")
-                            }
-                        }, 2500)
+                        // v1.1.67 (audit anti-rilevamento, voluto da Ale):
+                        // il Piano B e' STATO ELIMINATO: lo scroll sintetico
+                        // e i play() forzati generano eventi non-trusted che
+                        // Instagram puo' riconoscere come automazione. I media
+                        // arrivano dagli hook sulle API; le letture ritardate
+                        // (1.5/3/4.5s) restano.
                     }
 
                     override fun onReceivedError(
@@ -624,10 +630,13 @@ class WebViewExtractor(private val context: Context) {
             runCatching {
                 val request = okhttp3.Request.Builder()
                     .url(url)
-                    .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                    .header("User-Agent", StealthHttpClient.ua())
                     .header("Accept", "*/*")
                     .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                     .header("Referer", "https://www.instagram.com/")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Dest", "empty")
                     .build()
                 StealthHttpClient.client().newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
@@ -2138,7 +2147,18 @@ class WebViewExtractor(private val context: Context) {
                     domStorageEnabled = true
                     loadsImagesAutomatically = false
                     mediaPlaybackRequiresUserGesture = false
-                    userAgentString = StealthHttpClient.UA_CHROME_MOBILE
+                    userAgentString = StealthHttpClient.ua()
+                    // v1.1.67 (audit): la WebView attacca l'header X-Requested-With:
+                    // <package> a OGNI richiesta: per Instagram e' la firma che il
+                    // "browser" e' un'app. Se il WebView di sistema lo supporta lo si spegne.
+                    runCatching {
+                        if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                            )
+                        ) {
+                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                        }
+                    }
                 }
                 runCatching {
                     val cookies = android.webkit.CookieManager.getInstance()

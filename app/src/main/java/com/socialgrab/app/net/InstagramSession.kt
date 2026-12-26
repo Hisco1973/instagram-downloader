@@ -137,11 +137,14 @@ class InstagramSession(context: Context) {
 
         val request = Request.Builder()
             .url("https://www.instagram.com/accounts/login/ajax/")
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("X-CSRFToken", csrf)
             .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Referer", "https://www.instagram.com/accounts/login/")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
             .post(body.toRequestBody(null))
             .build()
 

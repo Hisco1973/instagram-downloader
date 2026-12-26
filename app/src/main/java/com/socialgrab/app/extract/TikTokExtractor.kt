@@ -37,7 +37,7 @@ class TikTokExtractor(private val context: android.content.Context) {
         extractViaMobileApi(resolved)?.let { return it }
         val request = Request.Builder()
             .url(resolved)
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .header("Referer", "https://www.tiktok.com/")
@@ -269,7 +269,7 @@ class TikTokExtractor(private val context: android.content.Context) {
         if (!url.contains("vm.tiktok.com") && !url.contains("vt.tiktok.com")) return url
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            .header("User-Agent", StealthHttpClient.ua())
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
             .build()
         StealthHttpClient.client().newCall(request).execute().use { response ->

@@ -77,7 +77,7 @@ class ThreadsExtractor(
         // restituivano SEMPRE 0 media e buttavano via ~10 secondi per post.
         // Ridotto a 2 richieste (solo UA mobile, che e' quello che serve
         // al WebView dopo): meta' del tempo sprecato.
-        val userAgents = listOf(StealthHttpClient.UA_CHROME_MOBILE)
+        val userAgents = listOf(StealthHttpClient.ua())
 
         var bestHtml: String? = null
         var bestUrl: String = canonical
@@ -267,7 +267,7 @@ class ThreadsExtractor(
         for (i in 0 until 6) {
             val request = Request.Builder()
                 .url(current)
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("User-Agent", StealthHttpClient.ua())
                 .header("Accept", "text/html,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
@@ -302,7 +302,7 @@ class ThreadsExtractor(
         return runCatching {
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+                .header("User-Agent", StealthHttpClient.ua())
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
@@ -316,7 +316,7 @@ class ThreadsExtractor(
 
     /** GET con log di ogni risposta: codice, byte, URL, UA. */
     private fun fetchPage(url: String): String? =
-        fetchPageWithUa(url, StealthHttpClient.UA_CHROME_MOBILE)
+        fetchPageWithUa(url, StealthHttpClient.ua())
 
     private fun fetchPageWithUa(url: String, userAgent: String): String? {
         return runCatching {

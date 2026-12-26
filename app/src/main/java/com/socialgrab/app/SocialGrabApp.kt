@@ -16,6 +16,10 @@ class SocialGrabApp : Application() {
         appInstance = this
         repository = ContentRepository(this)
         com.socialgrab.app.core.AppLogger.init(this)
+        // v1.1.67: lo UA di sistema ripulito (usato da estrazione, API e siti a
+        // mano) va calcolato UNA volta all'avvio, fuori dal main thread
+        val appCtx = this
+        Thread({ com.socialgrab.app.net.StealthHttpClient.initSystemUa(appCtx) }, "sg-ua-init").start()
         com.socialgrab.app.core.AppLogger.log("APP", "Avvio SocialGrab v" + com.socialgrab.app.BuildConfig.VERSION_NAME + " (build " + com.socialgrab.app.BuildConfig.VERSION_CODE + ")")
         // FIX v1.1.22: acchiappa ogni crash non gestito e scrive lo stack
         // trace esatto in Download/socialgrab_crash_<data>.txt, leggibile

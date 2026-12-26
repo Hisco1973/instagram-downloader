@@ -99,6 +99,17 @@ class InstagramLoginActivity : ComponentActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             mobileUa = cleanWebViewUa(settings.userAgentString)
             settings.userAgentString = mobileUa
+            // v1.1.67 (audit): spegne l'header X-Requested-With: <package> che la
+            // WebView attacca a OGNI richiesta: per Instagram e' la firma che il
+            // "browser" e' un'app (fingerprint piu' grosso di tutti)
+            runCatching {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                    )
+                ) {
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(settings, false)
+                }
+            }
             AppLogger.log("LOGIN", "UA in uso: " + settings.userAgentString)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
