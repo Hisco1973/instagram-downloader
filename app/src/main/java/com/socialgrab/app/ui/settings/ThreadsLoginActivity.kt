@@ -80,6 +80,18 @@ class ThreadsLoginActivity : ComponentActivity() {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             mobileUa = cleanWebViewUa(settings.userAgentString)
             settings.userAgentString = mobileUa
+            // v1.1.68 (audit Threads, voluto da Ale): spegne l'header
+            // X-Requested-With: <package> che la WebView attacca a OGNI
+            // richiesta: threads.net e' Meta come Instagram, stessa
+            // firma da app da spegnere anche qui
+            runCatching {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
+                    )
+                ) {
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet<String>())
+                }
+            }
             AppLogger.log("LOGIN THREADS", "UA in uso: " + settings.userAgentString)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)

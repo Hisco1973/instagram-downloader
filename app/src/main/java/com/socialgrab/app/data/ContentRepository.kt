@@ -102,6 +102,95 @@ class ContentRepository(private val context: Context) {
     }
 
     /**
+     * v1.1.68 (richiesta di Ale: "voglio unire 2 o piu' post"): unisce piu'
+     * post dentro il primo selezionato. TUTTI i file degli altri post
+     * vengono spostati nella cartella del primo (con le loro miniature
+     * leggere rinominate) e appesi in coda ai suoi; account, link, metodo,
+     * categorie e data restano quelli del PRIMO; i post di provenienza
+     * vengono eliminati dal database e le loro cartelle svuotate. Le copie
+     * gia' salvate in Galleria/Download dei post uniti NON si toccano.
+     */
+    suspend fun mergeInto(targetId: Long, sourceIds: List<Long>): Boolean {
+        val target = dao.getById(targetId) ?: return false
+        val sources = sourceIds.filter { it != targetId }.distinct().mapNotNull { dao.getById(it) }
+        if (sources.isEmpty()) return false
+        var result = false
+        withContext(Dispatchers.IO) {
+            val targetPaths = target.localPaths.toMutableList()
+            val targetMedia = targetPaths.filter { !it.endsWith("metadata.txt") }
+            val destDir: File? = targetMedia.firstOrNull()?.let { File(it).parentFile }
+                ?: sources.mapNotNull { s ->
+                    s.localPaths.firstOrNull { !it.endsWith("metadata.txt") }
+                }.firstOrNull()?.let { File(it).parentFile }
+            if (destDir != null) {
+                val targetThumbs = File(File(context.filesDir, "thumbs"), targetId.toString())
+                var counter = 1
+                val movedPaths = mutableListOf<String>()
+                for (source in sources) {
+                    val sourceThumbs = File(File(context.filesDir, "thumbs"), source.id.toString())
+                    for (path in source.localPaths) {
+                        if (path.endsWith("metadata.txt")) continue
+                        val src = File(path)
+                        if (!src.exists()) continue
+                        val ext = src.extension.ifBlank { "bin" }
+                        var dest = File(destDir, "merge_" + counter + "." + ext)
+                        counter++
+                        while (dest.exists()) {
+                            dest = File(destDir, "merge_" + counter + "." + ext)
+                            counter++
+                        }
+                        val moved = runCatching {
+                            if (!src.renameTo(dest)) {
+                                src.copyTo(dest, overwrite = true)
+                                src.delete()
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (!moved) continue
+                        movedPaths.add(dest.absolutePath)
+                        runCatching { targetThumbs.mkdirs() }
+                        val srcThumb = File(sourceThumbs, src.nameWithoutExtension + ".jpg")
+                        val dstThumb = File(targetThumbs, dest.nameWithoutExtension + ".jpg")
+                        if (srcThumb.exists()) {
+                            runCatching { srcThumb.renameTo(dstThumb) }
+                        } else {
+                            val isVideo = ext.equals("mp4", true) || ext.equals("webm", true)
+                            runCatching {
+                                com.socialgrab.app.util.ThumbnailGenerator.generate(dest, dstThumb, isVideo)
+                            }
+                        }
+                    }
+                    // Il post di provenienza esce dal database; la sua cartella
+                    // (svuotata dei media gia' spostati) si ripulisce SOLO se e'
+                    // diversa da quella di destinazione
+                    runCatching { sourceThumbs.deleteRecursively() }
+                    runCatching {
+                        val srcDir = source.localPaths.firstOrNull()?.let { File(it).parentFile }
+                        if (srcDir != null && srcDir.absolutePath != destDir.absolutePath) {
+                            srcDir.deleteRecursively()
+                        }
+                    }
+                    dao.deleteById(source.id)
+                }
+                if (movedPaths.isNotEmpty()) {
+                    dao.update(target.copy(localPaths = targetPaths + movedPaths))
+                    AppLogger.log(
+                        "REPO", "Merge: " + sources.size + " post uniti nel record #" + targetId +
+                            " (" + movedPaths.size + " file spostati)"
+                    )
+                } else {
+                    AppLogger.log(
+                        "REPO", "Merge nel record #" + targetId + ": nessun file da spostare, " +
+                            sources.size + " post di provenienza eliminati"
+                    )
+                }
+                result = true
+            }
+        }
+        return result
+    }
+
+    /**
      * v1.1.36 (richiesta di Ale): cancellazione dei FILE SINGOLI selezionati
      * dentro un post (es. su 5 file ne tolgo 3). Cancella dall'archivio
      * interno dell'app (filesDir/media) i file scelti, le loro miniature

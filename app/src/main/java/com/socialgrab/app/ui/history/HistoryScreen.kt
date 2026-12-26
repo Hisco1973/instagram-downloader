@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -162,6 +163,7 @@ fun HistoryScreen(
     val selectedIds = remember { mutableStateListOf<Long>() }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
+    var showMergeDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = selectionMode) {
         selectionMode = false
@@ -404,6 +406,18 @@ fun HistoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row {
+                        // v1.1.68 (richiesta di Ale: "voglio unire 2 o piu'
+                        // post"): unisce tutti i selezionati dentro il
+                        // PRIMO che hai toccato (i file di tutti finiscono
+                        // li', le info restano quelle del primo)
+                        IconButton(onClick = {
+                            if (selectedIds.size >= 2) showMergeDialog = true
+                        }) {
+                            Icon(
+                                Icons.Filled.Merge, "Unisci nel primo",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         // v1.1.50 (richiesta di Ale): categoria a TUTTI i
                         // post selezionati in un colpo, accanto al cestino
                         IconButton(onClick = {
@@ -551,6 +565,33 @@ fun HistoryScreen(
                     }) { Text("Solo post") }
                     TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Annulla") }
                 }
+            }
+        )
+    }
+
+    // v1.1.68 (richiesta di Ale): unione dei post selezionati nel primo
+    if (showMergeDialog) {
+        AlertDialog(
+            onDismissRequest = { showMergeDialog = false },
+            title = { Text("Unire ${selectedIds.size} post?") },
+            text = { Text("Tutti i file finiscono nel primo post che hai selezionato, che resta l'unico con account, link e informazioni. Gli altri post vengono eliminati. Le copie gia' salvate in Galleria restano sul telefono.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showMergeDialog = false
+                    val ids = selectedIds.toList()
+                    viewModel.mergeSelected(ids) { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) "Post uniti" else "Unione non riuscita",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    selectedIds.clear()
+                    selectionMode = false
+                }) { Text("Unisci") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMergeDialog = false }) { Text("Annulla") }
             }
         )
     }

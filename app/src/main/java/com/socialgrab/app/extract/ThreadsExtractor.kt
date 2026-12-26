@@ -21,7 +21,7 @@ class ThreadsExtractor(
     private fun log(msg: String) = com.socialgrab.app.core.AppLogger.log("THREADS", msg)
 
     private val UA_DESKTOP =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
 
     /**
      * FIX v1.1.48 (ricerca del 23/12): lo UA del crawler Google. Meta

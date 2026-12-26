@@ -159,6 +159,22 @@ class HistoryViewModel : ViewModel() {
     }
 
     /**
+     * v1.1.68 (richiesta di Ale): unisce i post selezionati dentro il PRIMO
+     * selezionato: i file di tutti finiscono li', le informazioni restano
+     * quelle del primo, gli altri post vengono eliminati.
+     */
+    fun mergeSelected(ids: List<Long>, onDone: (Boolean) -> Unit) {
+        if (ids.size < 2) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = repo.mergeInto(ids.first(), ids.drop(1))
+            withContext(Dispatchers.Main) { onDone(ok) }
+        }
+    }
+
+    /**
      * v1.1.36 (richiesta di Ale): cancella SOLO i file selezionati dentro un
      * post (es. 3 su 5) dall'archivio dell'app e, se chiesto, anche dalle
      * copie in Galleria/Download. Se la selezione copre TUTTI i file, il post

@@ -124,7 +124,10 @@ object MediaDownloader {
     ): String? {
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", StealthHttpClient.UA_CHROME_MOBILE)
+            // v1.1.68 (audit): UA del dispositivo VERO, non il Pixel 8
+            // fisso del 2024: i download devono mostrare lo STESSO
+            // profilo dell'estrazione sulla stessa sessione
+            .header("User-Agent", StealthHttpClient.ua())
         if (browserImageHeaders) {
             // Profilo di Chrome che carica un <img> cross-site: e' cosi' che
             // la WebView di estrazione ottiene le foto che a OkHttp arrivano

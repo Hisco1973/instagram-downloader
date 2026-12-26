@@ -653,7 +653,9 @@ class DownloadWorker(
         val html = runCatching {
             val request = okhttp3.Request.Builder()
                 .url(profileUrl)
-                .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.UA_CHROME_MOBILE)
+                // v1.1.68 (audit): UA del dispositivo VERO, non il Pixel 8
+                // fisso: questa pagina si chiede con i cookie di sessione
+                .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.ua())
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
