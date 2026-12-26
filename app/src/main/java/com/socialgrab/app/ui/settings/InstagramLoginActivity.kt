@@ -104,10 +104,10 @@ class InstagramLoginActivity : ComponentActivity() {
             // "browser" e' un'app (fingerprint piu' grosso di tutti)
             runCatching {
                 if (androidx.webkit.WebViewFeature.isFeatureSupported(
-                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
                     )
                 ) {
-                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(settings, false)
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet<String>())
                 }
             }
             AppLogger.log("LOGIN", "UA in uso: " + settings.userAgentString)

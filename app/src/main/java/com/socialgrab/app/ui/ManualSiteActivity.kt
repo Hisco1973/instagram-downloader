@@ -366,10 +366,10 @@ class ManualSiteActivity : ComponentActivity() {
             // v1.1.67 (audit): X-Requested-With OFF anche sulla WebView dei siti a mano
             runCatching {
                 if (androidx.webkit.WebViewFeature.isFeatureSupported(
-                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                        androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
                     )
                 ) {
-                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                    androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet<String>())
                 }
             }
         }

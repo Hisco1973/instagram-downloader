@@ -278,10 +278,10 @@ class WebViewExtractor(private val context: Context) {
                     // "browser" e' un'app. Se il WebView di sistema lo supporta lo si spegne.
                     runCatching {
                         if (androidx.webkit.WebViewFeature.isFeatureSupported(
-                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
                             )
                         ) {
-                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet<String>())
                         }
                     }
                 }
@@ -2153,10 +2153,10 @@ class WebViewExtractor(private val context: Context) {
                     // "browser" e' un'app. Se il WebView di sistema lo supporta lo si spegne.
                     runCatching {
                         if (androidx.webkit.WebViewFeature.isFeatureSupported(
-                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_CONTROL
+                                androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST
                             )
                         ) {
-                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderEnabled(this, false)
+                            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet<String>())
                         }
                     }
                 }
