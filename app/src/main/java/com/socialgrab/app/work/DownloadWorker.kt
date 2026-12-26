@@ -649,7 +649,8 @@ class DownloadWorker(
             return@withContext null
         }
         val isThreads = hay.contains("threads.")
-        val profileUrl = if (isThreads) "https://www.threads.net/@$user" else "https://www.instagram.com/$user/"
+        // v1.1.70 (audit Threads): profilo su threads.com (il .net redirecta)
+        val profileUrl = if (isThreads) "https://www.threads.com/@$user" else "https://www.instagram.com/$user/"
         val html = runCatching {
             val request = okhttp3.Request.Builder()
                 .url(profileUrl)

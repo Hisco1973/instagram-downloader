@@ -32,7 +32,7 @@ class SettingsViewModel : ViewModel() {
 
     /**
      * v1.1.35: login Threads separato (l'account e' quello Instagram ma i
-     * cookie di sessione vivono sul dominio threads.net).
+     * cookie di sessione vivono sul dominio threads.com, dal v1.1.69).
      */
     val threadsLoggedIn = MutableStateFlow(threadsSession.isLoggedIn())
 

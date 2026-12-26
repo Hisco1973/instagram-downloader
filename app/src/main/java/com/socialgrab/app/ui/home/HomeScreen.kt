@@ -229,11 +229,15 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // v1.1.51 (richiesta di Ale: la Home si riempiva da sola perche' l'indice
     // della lista conta anche casella del link e header): altri 10 SOLO quando
     // la sentinella in fondo alla lista entra sullo schermo.
+    // v1.1.70 (richiesta di Ale): come in Cronologia, gli altri 10 si
+    // caricano SOLO quando lo scroll si e' FERMATO con la sentinella sullo
+    // schermo: durante il fling niente caricamenti, niente cascata.
     LaunchedEffect(Unit) {
         androidx.compose.runtime.snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
-        }.collect { sentinel ->
-            if (sentinel) viewModel.loadMore()
+            listState.isScrollInProgress to
+                listState.layoutInfo.visibleItemsInfo.any { it.key == "load_more" }
+        }.collect { (scrolling, sentinel) ->
+            if (sentinel && !scrolling) viewModel.loadMore()
         }
     }
 
@@ -448,7 +452,11 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             }
             item { Spacer(Modifier.height(16.dp)) }
             }
-            ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = recent.size)
+            // v1.1.70 (richiesta di Ale): la barretta conta SOLO i post gia'
+            // caricati (recentShown), non tutto il database: prima sembrava
+            // che sotto fosse gia' caricato tutto; ora arriva in fondo e
+            // risale a ogni nuova pagina di 10.
+            ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = recentShown.size)
             }
         }
     }

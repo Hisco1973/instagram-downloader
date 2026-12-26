@@ -23,7 +23,8 @@ import java.util.Locale
 /**
  * v1.1.35 (richiesta di Ale): login Threads separato, sotto al login
  * Instagram nelle Impostazioni. L'account e' quello Instagram, la sessione
- * e' salvata sul dominio threads.net e serve per ritentare i post che da
+ * e' salvata sul dominio threads.com (dal v1.1.69 Meta ha spostato Threads
+ * dal .net al .com) e serve per ritentare i post che da
  * anonimi non idratano i media.
  */
 @Composable

@@ -54,15 +54,22 @@ jobs:
       - name: Rinomina APK con nome app e versione
         run: cp app/build/outputs/apk/release/app-release.apk "SocialGrab_v${{ steps.ver.outputs.version }}.apk"
 
-      - name: Crea tag (se non esiste)
+      - name: Cancella tag e release precedenti di questa versione
         run: |
           VER="${{ steps.ver.outputs.version }}"
+          echo "Pulizia della vecchia v$VER (se esiste): la release di questa versione si rifà da zero"
+          gh release delete "v$VER" --yes 2>/dev/null || true
           if git ls-remote --exit-code --tags origin "v$VER" >/dev/null 2>&1; then
-            echo "Il tag v$VER esiste gia', lo riuso"
-          else
-            git tag "v$VER"
-            git push origin "v$VER"
+            git push origin --delete "v$VER" || true
           fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Crea tag
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          git tag "v$VER"
+          git push origin "v$VER"
 
       - name: Crea/aggiorna Release con APK
         uses: softprops/action-gh-release@v2

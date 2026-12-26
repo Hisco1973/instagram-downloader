@@ -20,8 +20,8 @@ class ThreadsExtractor(
 
     private fun log(msg: String) = com.socialgrab.app.core.AppLogger.log("THREADS", msg)
 
-    private val UA_DESKTOP =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
+    // v1.1.70 (audit Threads): rimossa la costante UA_DESKTOP morta
+    // (definita e mai usata da nessuna fetch)
 
     /**
      * FIX v1.1.48 (ricerca del 23/12): lo UA del crawler Google. Meta
@@ -65,14 +65,17 @@ class ThreadsExtractor(
         }
         // FIX v1.1.42: salvo l'URL canonico gia' risolto per i siti di download
         lastCanonicalUrl = canonical
-        // threads.com serve la shell con redirect all'app; threads.net serve
-        // la web app con il JSON dei media. Prova entrambi i domini, con
-        // entrambi gli UA, loggando i marcatori dei media nel body.
+        // v1.1.70 (audit Threads): dal 2025 la web app vive su threads.com e
+        // threads.net rimbalza li' con un redirect: si prova PRIMA il .com,
+        // il .net resta solo come ripiego.
         val candidates = mutableListOf<String>()
+        if (canonical.contains("threads.net")) {
+            candidates.add(canonical.replace("threads.net", "threads.com"))
+        }
+        candidates.add(canonical)
         if (canonical.contains("threads.com")) {
             candidates.add(canonical.replace("threads.com", "threads.net"))
         }
-        candidates.add(canonical)
         // FIX v1.1.25: nel log di Ale i 4 GET diretti (2 domini x 2 UA)
         // restituivano SEMPRE 0 media e buttavano via ~10 secondi per post.
         // Ridotto a 2 richieste (solo UA mobile, che e' quello che serve
@@ -307,6 +310,11 @@ class ThreadsExtractor(
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
             client.newCall(request).execute().use { response ->
+                // v1.1.70 (audit Threads): 429 = pausa 90 secondi su
+                // threads.com, come fa Instagram (parita' anti-ban)
+                if (response.code == 429) {
+                    com.socialgrab.app.net.DomainRateLimiter.get().pause("threads.com", 90_000L)
+                }
                 val body = response.body?.string().orEmpty()
                 log("GET con sessione " + url + " -> HTTP " + response.code + ", " + body.length + " byte")
                 if (response.isSuccessful) body else null
@@ -327,6 +335,11 @@ class ThreadsExtractor(
                 .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
                 .build()
             StealthHttpClient.client().newCall(request).execute().use { response ->
+                // v1.1.70 (audit Threads): 429 = pausa 90 secondi su
+                // threads.com, come fa Instagram (parita' anti-ban)
+                if (response.code == 429) {
+                    com.socialgrab.app.net.DomainRateLimiter.get().pause("threads.com", 90_000L)
+                }
                 val body = response.body?.string().orEmpty()
                 log("GET $url -> HTTP ${response.code}, ${body.length} byte")
                 if (response.isSuccessful) body else null
@@ -351,10 +364,14 @@ class ThreadsExtractor(
             return null
         }
         val candidates = mutableListOf<String>()
+        // v1.1.70 (audit Threads): prima il .com (il .net redirecta)
+        if (canonical.contains("threads.net")) {
+            candidates.add(canonical.replace("threads.net", "threads.com"))
+        }
+        candidates.add(canonical)
         if (canonical.contains("threads.com")) {
             candidates.add(canonical.replace("threads.com", "threads.net"))
         }
-        candidates.add(canonical)
         for (candidateUrl in candidates) {
             val html = fetchPageWithUa(candidateUrl, UA_GOOGLEBOT) ?: continue
             val posts = mutableListOf<org.json.JSONObject>()

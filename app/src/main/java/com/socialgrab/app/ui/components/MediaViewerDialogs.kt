@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -174,6 +175,28 @@ fun MediaViewerDialog(
         var barTotalPx by remember { mutableFloatStateOf(0f) }
         // padding 28dp della barra dal fondo dello schermo
         val barPadPx = with(LocalDensity.current) { 28.dp.toPx() }
+        // v1.1.70 (richiesta di Ale, URLATA): la barra del player deve
+        // rispondere SEMPRE al tap sul video e stare A FILO del bordo
+        // inferiore dello schermo. controlsVisible vive QUI (genitore):
+        // la pagina video la mostra/nasconde col tap, i bottoni
+        // Scarica/Chiudi salgono sopra la barra quando c'e'.
+        var controlsVisible by remember { mutableStateOf(true) }
+        var controlsAliveTick by remember { mutableStateOf(0) }
+        val currentPath = paths[pagerState.currentPage]
+        val currentIsVideo = currentPath.endsWith(".mp4", true) || currentPath.endsWith(".webm", true) ||
+            currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
+        // nuova pagina = barra visibile di nuovo
+        LaunchedEffect(pagerState.currentPage) { controlsVisible = true }
+        // timer: la barra si nasconde da sola dopo 3 secondi, MA ogni
+        // tocco della seekbar o del play/pausa rinnova il timer (niente
+        // barra che sparisce mentre la trascini col dito)
+        LaunchedEffect(controlsVisible, controlsAliveTick, pagerState.currentPage) {
+            if (!currentIsVideo) return@LaunchedEffect
+            if (controlsVisible) {
+                delay(3000)
+                controlsVisible = false
+            }
+        }
         LaunchedEffect(pagerState.currentPage) {
             scale = 1f
             offsetX = 0f
@@ -308,7 +331,10 @@ fun MediaViewerDialog(
                     onOneFinger = onOneFinger,
                     onDoubleTap = onDoubleTap,
                     onContentSize = { contentSize = it },
-                    barTotalPx = barTotalPx
+                    barTotalPx = barTotalPx,
+                    controlsVisible = controlsVisible,
+                    onToggleControls = { controlsVisible = !controlsVisible },
+                    onControlsAlive = { controlsAliveTick++ }
                 )
             }
 
@@ -332,7 +358,8 @@ fun MediaViewerDialog(
                     .align(Alignment.BottomCenter)
                     .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
                 onDismiss,
-                onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } }
+                onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
+                bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp
             )
         }
     }
@@ -354,7 +381,10 @@ private fun ViewerPage(
     onDoubleTap: (Offset, IntSize) -> Unit,
     onContentSize: (IntSize) -> Unit
 ,
-    barTotalPx: Float
+    barTotalPx: Float,
+    controlsVisible: Boolean,
+    onToggleControls: () -> Unit,
+    onControlsAlive: () -> Unit
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -426,22 +456,16 @@ private fun ViewerPage(
     // MediaController di Android (una finestra separata che si posizionava
     // a caso in mezzo allo schermo) e video MUTO quando il telefono e'
     // in silenzioso/vibrazione
-    var controlsVisible by remember(path) { mutableStateOf(true) }
-    var controlsTick by remember(path) { mutableStateOf(0) }
+    // v1.1.70 (richiesta di Ale, URLATA: "la barra compare la prima volta
+    // ma poi non compare piu'"): il tap che mostrava/nascondeva la barra era
+    // su un OnTouchListener della TextureView che restituiva FALSE: Android
+    // non le consegnava MAI l'ACTION_UP, quindi dopo la prima (auto)nascosta
+    // il tap non faceva piu' niente. Ora il tap e' un vero detectTapGestures
+    // di Compose e controlsVisible vive nel genitore: risponde SEMPRE.
     var isPlaying by remember(path) { mutableStateOf(true) }
     var posMs by remember(path) { mutableStateOf(0) }
     var durMs by remember(path) { mutableStateOf(0) }
     var muted by remember(path) { mutableStateOf(false) }
-    // tap corto sul video: mostra/nasconde la barra; la barra si nasconde
-    // da sola dopo 3 secondi (i tocchi tenuti del 2x non la toccano)
-    LaunchedEffect(controlsTick, path) {
-        if (!isVideo) return@LaunchedEffect
-        if (controlsTick > 0) controlsVisible = !controlsVisible
-        if (controlsVisible) {
-            delay(3000)
-            controlsVisible = false
-        }
-    }
     // posizione/durata/stato letti dal player per la barra
     LaunchedEffect(path, isVideo) {
         if (!isVideo) return@LaunchedEffect
@@ -510,6 +534,7 @@ private fun ViewerPage(
                 // NON chiude piu' niente. Si chiude con il tasto Chiudi, il
                 // tasto indietro o trascinando la foto verso il basso.
                 detectTapGestures(
+                    onTap = { if (isVideo) onToggleControls() },
                     onDoubleTap = { onDoubleTap(it, size) }
                 )
             }
@@ -629,29 +654,11 @@ private fun ViewerPage(
                             player.prepareAsync()
                             player.setOnPreparedListener { it.start() }
                         }
-                        // v1.1.66: niente piu' MediaController (era una
-                        // finestra sua che si posizionava a caso): la barra
-                        // del player e' COMPOSE, fissa in basso. Il tap
-                        // corto sul video la mostra/nasconde
-                        var touchDownX = 0f
-                        var touchDownY = 0f
-                        var touchDownAt = 0L
-                        setOnTouchListener { _, ev ->
-                            when (ev.action) {
-                                android.view.MotionEvent.ACTION_DOWN -> {
-                                    touchDownX = ev.x
-                                    touchDownY = ev.y
-                                    touchDownAt = android.os.SystemClock.uptimeMillis()
-                                }
-                                android.view.MotionEvent.ACTION_UP -> {
-                                    val moved = kotlin.math.hypot(ev.x - touchDownX, ev.y - touchDownY)
-                                    if (moved < 24f && android.os.SystemClock.uptimeMillis() - touchDownAt < 450L) {
-                                        controlsTick++
-                                    }
-                                }
-                            }
-                            false
-                        }
+                        // v1.1.70: il tap che mostra/nasconde la barra del
+                        // player ora e' un detectTapGestures di Compose (nella
+                        // pagina): questo listener della TextureView restituiva
+                        // false e non riceveva MAI l'ACTION_UP, quindi dopo la
+                        // prima scomparsa la barra non tornava piu'. Via.
                     }
                 }
             )
@@ -713,27 +720,25 @@ private fun ViewerPage(
                 )
             }
         }
-        // v1.1.66 (richiesta di Ale): barra del player FISSA in basso sopra
-        // la riga Scarica/Chiudi, semitrasparente, si nasconde da sola
+        // v1.1.70 (richiesta di Ale, URLATA: "DEVE STARE PROPRIO A FILO
+        // DELLO SCHERMO"): barra del player INCOLLATA al bordo inferiore,
+        // tutta larghezza, niente angoli tondi ne' margini; i bottoni
+        // Scarica/Chiudi salgono sopra quando c'e'. Ogni tocco (play/pausa,
+        // seekbar col dito) rinnova i 3 secondi: non sparisce piu' mentre
+        // la stai usando.
         if (isVideo && controlsVisible) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(
-                        start = 10.dp,
-                        end = 10.dp,
-                        bottom = with(LocalDensity.current) {
-                            (barTotalPx + 10.dp.toPx()).toDp()
-                        }
-                    )
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0x66000000))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .height(52.dp)
+                    .background(Color(0x88000000))
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = {
+                        onControlsAlive()
                         val mp = playerRef ?: return@IconButton
                         runCatching {
                             if (mp.isPlaying) mp.pause() else mp.start()
@@ -754,6 +759,7 @@ private fun ViewerPage(
                 Slider(
                     value = if (durMs > 0) posMs.toFloat() / durMs else 0f,
                     onValueChange = { f ->
+                        onControlsAlive()
                         val mp = playerRef
                         if (mp != null && durMs > 0) {
                             runCatching { mp.seekTo((f * durMs).toInt()) }
@@ -777,10 +783,15 @@ private fun ViewerPage(
  * Il modifier con align(BottomCenter) lo passa il chiamante dentro il Box.
  */
 @Composable
-private fun ViewerButtons(modifier: Modifier = Modifier, onDismiss: () -> Unit, onDownload: (() -> Unit)?) {
+private fun ViewerButtons(
+    modifier: Modifier = Modifier,
+    onDismiss: () -> Unit,
+    onDownload: (() -> Unit)?,
+    bottomExtra: androidx.compose.ui.unit.Dp = 0.dp
+) {
     Row(
         modifier = modifier
-            .padding(bottom = 28.dp)
+            .padding(bottom = 28.dp + bottomExtra)
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xAA000000)),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
