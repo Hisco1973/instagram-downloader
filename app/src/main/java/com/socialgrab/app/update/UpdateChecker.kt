@@ -29,7 +29,7 @@ object UpdateChecker {
     private const val LATEST_PAGE = "$REPO_URL/releases/latest"
     private const val ASSET_API = "https://api.github.com/repos/Hisco1973/instagram-downloader/releases/latest"
 
-    data class Update(val version: String, val current: String, val apkUrl: String, val apkName: String)
+    data class Update(val version: String, val current: String, val apkUrl: String, val apkName: String, val remoteCode: Int? = null)
 
     sealed class CheckResult {
         data class Available(val update: Update) : CheckResult()
@@ -50,7 +50,7 @@ object UpdateChecker {
                 latestTagFromApi(currentVersion)?.let { return@withContext it }
                 directUrl
             }
-            CheckResult.Available(Update(tag, currentVersion, apkUrl, apkName))
+            CheckResult.Available(Update(tag, currentVersion, apkUrl, apkName, remoteCodeFor(tag)))
         } catch (e: Exception) {
             CheckResult.Failed(e.message ?: "errore di rete")
         }
@@ -80,6 +80,23 @@ object UpdateChecker {
         StealthHttpClient.client().newCall(request).execute().use { response -> response.isSuccessful }
     }.getOrDefault(false)
 
+    /**
+     * v1.1.70 (richiesta di Ale: nel dialog Aggiorna vuole vedere anche il
+     * versionCode): la CI allega alla release il file version_code.txt col
+     * versionCode VERO dell'APK. Se manca (release vecchie) resta null e la
+     * UI mostra solo il nome della versione.
+     */
+    private fun remoteCodeFor(tag: String): Int? = runCatching {
+        val request = Request.Builder()
+            .url("$REPO_URL/releases/download/v$tag/version_code.txt")
+            .header("User-Agent", "SocialGrab-Android")
+            .build()
+        StealthHttpClient.client().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            response.body?.string()?.trim()?.toIntOrNull()
+        }
+    }.getOrNull()
+
     /** Fallback via API (puo' andare in rate limit 403). */
     private fun latestTagFromApi(currentVersion: String): CheckResult? {
         val request = Request.Builder()
@@ -101,7 +118,7 @@ object UpdateChecker {
                     val name = asset.optString("name")
                     if (name.endsWith(".apk")) {
                         return@use CheckResult.Available(
-                            Update(tag, currentVersion, asset.optString("browser_download_url"), name)
+                            Update(tag, currentVersion, asset.optString("browser_download_url"), name, remoteCodeFor(tag))
                         )
                     }
                 }

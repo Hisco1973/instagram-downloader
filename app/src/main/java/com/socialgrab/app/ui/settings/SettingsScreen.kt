@@ -277,7 +277,7 @@ fun SettingsScreen(
 
             SettingsCard("Aggiornamenti") {
                 Text(
-                    "Versione installata: ${BuildConfig.VERSION_NAME}. L'app controlla automaticamente le nuove versioni all'avvio; da qui puoi forzare la verifica.",
+                    "Versione installata: ${BuildConfig.VERSION_NAME} (versionCode ${BuildConfig.VERSION_CODE}). L'app controlla automaticamente le nuove versioni all'avvio; da qui puoi forzare la verifica.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -290,7 +290,7 @@ fun SettingsScreen(
                             is UpdateChecker.CheckResult.Available ->
                                 UpdateBus.available.value = result.update
                             is UpdateChecker.CheckResult.UpToDate ->
-                                snackbar.showSnackbar("Sei gia' aggiornato (v${result.current})")
+                                snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})")
                             is UpdateChecker.CheckResult.Failed ->
                                 snackbar.showSnackbar("Controllo non riuscito: ${result.reason}")
                         }

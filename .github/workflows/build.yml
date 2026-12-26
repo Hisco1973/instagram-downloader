@@ -54,6 +54,12 @@ jobs:
       - name: Rinomina APK con nome app e versione
         run: cp app/build/outputs/apk/release/app-release.apk "SocialGrab_v${{ steps.ver.outputs.version }}.apk"
 
+      - name: Scrivi versionCode in version_code.txt (l'app lo mostra nel dialog Aggiorna)
+        run: |
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          echo "$CODE" > version_code.txt
+          echo "versionCode della release: $CODE"
+
       - name: Cancella tag e release precedenti di questa versione
         run: |
           VER="${{ steps.ver.outputs.version }}"
@@ -75,5 +81,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          files: SocialGrab_v*.apk
+          files: |
+            SocialGrab_v*.apk
+            version_code.txt
           generate_release_notes: true

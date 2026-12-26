@@ -205,7 +205,11 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                     Text("Download dell'aggiornamento in corso... $updateProgress%")
                 } else {
                     Text(
-                        "E' disponibile la versione ${update.version} (hai la ${update.current}).\n" +
+                        // v1.1.70 (richiesta di Ale): sopra il pulsante Aggiorna
+                        // si vedono ENTRAMBE le versioni, nome e versionCode
+                        "E' disponibile la versione ${update.version}" +
+                            (if (update.remoteCode != null) " (versionCode ${update.remoteCode})" else "") +
+                            " (hai la ${update.current}, versionCode ${BuildConfig.VERSION_CODE}).\n" +
                             "Vuoi scaricare e installare l'aggiornamento? I tuoi dati e le sessioni restano intatti."
                     )
                 }
