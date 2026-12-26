@@ -68,6 +68,9 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = viewModel { SettingsViewModel() }
     val loggedIn by viewModel.loggedIn.collectAsState()
     val username by viewModel.username.collectAsState()
+    // v1.1.71 (richiesta di Ale): stato del controllo sessione
+    val igCheck by viewModel.igSessionCheck.collectAsState()
+    val threadsCheck by viewModel.threadsSessionCheck.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
     var showClearDialog by remember { mutableStateOf(false) }
@@ -119,7 +122,13 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // v1.1.71 (richiesta di Ale): controllo VERO della
+                        // sessione lato server, PRIMA del pulsante Disconnetti
+                        TextButton(
+                            onClick = { viewModel.checkIgSession() },
+                            enabled = igCheck !is SettingsViewModel.SessionCheckUi.Checking
+                        ) { Text("Controlla sessione") }
                         TextButton(onClick = { viewModel.logout() }) { Text("Disconnetti") }
                     }
                 } else {
@@ -310,6 +319,93 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    // v1.1.71 (richiesta di Ale): risultato del controllo sessione Instagram
+    igCheck?.let { state ->
+        AlertDialog(
+            onDismissRequest = {
+                if (state !is SettingsViewModel.SessionCheckUi.Checking) viewModel.dismissIgSessionCheck()
+            },
+            title = {
+                Text(
+                    if (state is SettingsViewModel.SessionCheckUi.Checking) "Controllo sessione Instagram"
+                    else when ((state as SettingsViewModel.SessionCheckUi.Done).alive) {
+                        true -> "Sessione Instagram OK"
+                        false -> "Sessione Instagram scaduta"
+                        null -> "Controllo sessione Instagram"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    if (state is SettingsViewModel.SessionCheckUi.Checking)
+                        "Sto chiedendo a Instagram se i cookie valgono ancora..."
+                    else (state as SettingsViewModel.SessionCheckUi.Done).message
+                )
+            },
+            confirmButton = {
+                if (state is SettingsViewModel.SessionCheckUi.Done) {
+                    if (state.alive == false) {
+                        TextButton(onClick = {
+                            viewModel.dismissIgSessionCheck()
+                            onOpenLogin()
+                        }) { Text("Rifai il login") }
+                    } else {
+                        TextButton(onClick = { viewModel.dismissIgSessionCheck() }) { Text("Ok") }
+                    }
+                }
+            },
+            dismissButton = {
+                if (state is SettingsViewModel.SessionCheckUi.Done) {
+                    TextButton(onClick = { viewModel.dismissIgSessionCheck() }) { Text("Chiudi") }
+                }
+            }
+        )
+    }
+
+    // v1.1.71: risultato del controllo sessione Threads
+    threadsCheck?.let { state ->
+        val ctx2 = LocalContext.current
+        AlertDialog(
+            onDismissRequest = {
+                if (state !is SettingsViewModel.SessionCheckUi.Checking) viewModel.dismissThreadsSessionCheck()
+            },
+            title = {
+                Text(
+                    if (state is SettingsViewModel.SessionCheckUi.Checking) "Controllo sessione Threads"
+                    else when ((state as SettingsViewModel.SessionCheckUi.Done).alive) {
+                        true -> "Sessione Threads OK"
+                        false -> "Sessione Threads scaduta"
+                        null -> "Controllo sessione Threads"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    if (state is SettingsViewModel.SessionCheckUi.Checking)
+                        "Sto chiedendo a Threads se i cookie valgono ancora..."
+                    else (state as SettingsViewModel.SessionCheckUi.Done).message
+                )
+            },
+            confirmButton = {
+                if (state is SettingsViewModel.SessionCheckUi.Done) {
+                    if (state.alive == false) {
+                        TextButton(onClick = {
+                            viewModel.dismissThreadsSessionCheck()
+                            ctx2.startActivity(Intent(ctx2, ThreadsLoginActivity::class.java))
+                        }) { Text("Rifai il login") }
+                    } else {
+                        TextButton(onClick = { viewModel.dismissThreadsSessionCheck() }) { Text("Ok") }
+                    }
+                }
+            },
+            dismissButton = {
+                if (state is SettingsViewModel.SessionCheckUi.Done) {
+                    TextButton(onClick = { viewModel.dismissThreadsSessionCheck() }) { Text("Chiudi") }
+                }
+            }
+        )
     }
 
     if (showClearDialog) {

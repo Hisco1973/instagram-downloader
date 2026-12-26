@@ -41,8 +41,15 @@ fun ThreadsAccountCard(viewModel: SettingsViewModel) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (threadsLoggedIn) {
+                // v1.1.71 (richiesta di Ale): controllo VERO della sessione
+                // lato server, PRIMA del pulsante Disconnetti
+                val threadsCheck by viewModel.threadsSessionCheck.collectAsState()
+                TextButton(
+                    onClick = { viewModel.checkThreadsSession() },
+                    enabled = threadsCheck !is SettingsViewModel.SessionCheckUi.Checking
+                ) { Text("Controlla sessione") }
                 TextButton(onClick = { viewModel.logoutThreads() }) { Text("Disconnetti") }
             } else {
                 TextButton(onClick = {

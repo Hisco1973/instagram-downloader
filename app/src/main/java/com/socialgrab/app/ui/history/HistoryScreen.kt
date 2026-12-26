@@ -529,7 +529,9 @@ fun HistoryScreen(
                         }
                         item { Spacer(Modifier.height(16.dp)) }
                     }
-                    ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = contents.size)
+                    // v1.1.71 (richiesta di Ale): barretta ONESTA come in Home:
+                    // conta i post CARICATI (shown), non tutti quelli del DB
+                    ScrollThumb(modifier = Modifier.align(Alignment.CenterEnd), listState = listState, total = shown.size)
                 }
             }
         }

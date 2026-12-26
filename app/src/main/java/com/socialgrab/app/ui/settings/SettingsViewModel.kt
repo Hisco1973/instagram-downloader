@@ -61,6 +61,49 @@ class SettingsViewModel : ViewModel() {
         threadsLoggedIn.value = threadsSession.isLoggedIn()
     }
 
+    // ---------- v1.1.71 (richiesta di Ale): Controlla sessione ----------
+
+    /** Risultato del controllo VERO della sessione, chiesto al server. */
+    sealed class SessionCheckUi {
+        object Checking : SessionCheckUi()
+        data class Done(val alive: Boolean?, val message: String) : SessionCheckUi()
+    }
+
+    val igSessionCheck = MutableStateFlow<SessionCheckUi?>(null)
+    val threadsSessionCheck = MutableStateFlow<SessionCheckUi?>(null)
+
+    fun checkIgSession() {
+        if (igSessionCheck.value is SessionCheckUi.Checking) return
+        igSessionCheck.value = SessionCheckUi.Checking
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { session.checkAlive() }.getOrNull()
+            igSessionCheck.value = when (result) {
+                is com.socialgrab.app.net.SessionCheck.Alive -> SessionCheckUi.Done(true, result.detail)
+                is com.socialgrab.app.net.SessionCheck.Dead -> SessionCheckUi.Done(false, result.detail)
+                is com.socialgrab.app.net.SessionCheck.Unknown -> SessionCheckUi.Done(null, result.detail)
+                null -> SessionCheckUi.Done(null, "Controllo non riuscito: riprova tra poco.")
+            }
+        }
+    }
+
+    fun checkThreadsSession() {
+        if (threadsSessionCheck.value is SessionCheckUi.Checking) return
+        threadsSessionCheck.value = SessionCheckUi.Checking
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { threadsSession.checkAlive() }.getOrNull()
+            threadsSessionCheck.value = when (result) {
+                is com.socialgrab.app.net.SessionCheck.Alive -> SessionCheckUi.Done(true, result.detail)
+                is com.socialgrab.app.net.SessionCheck.Dead -> SessionCheckUi.Done(false, result.detail)
+                is com.socialgrab.app.net.SessionCheck.Unknown -> SessionCheckUi.Done(null, result.detail)
+                null -> SessionCheckUi.Done(null, "Controllo non riuscito: riprova tra poco.")
+            }
+        }
+    }
+
+    fun dismissIgSessionCheck() { igSessionCheck.value = null }
+
+    fun dismissThreadsSessionCheck() { threadsSessionCheck.value = null }
+
     fun logout() {
         session.logout()
         loggedIn.value = false

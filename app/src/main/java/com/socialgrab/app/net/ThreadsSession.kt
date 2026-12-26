@@ -8,6 +8,8 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * v1.1.35 (richiesta di Ale): sessione THREADS persistente. L'account e'
@@ -27,10 +29,24 @@ class ThreadsSession(context: Context) {
     private val appContext = context.applicationContext
 
     private val prefs by lazy {
+        // v1.1.71: come per Instagram, se il Keystore invalida la chiave
+        // master le prefs cifrate diventano illeggibili: si ricreano vuote
+        // invece di crashare a ogni accesso alla sessione.
+        runCatching { createEncryptedPrefs() }.getOrElse {
+            com.socialgrab.app.core.AppLogger.log(
+                "SESSIONE",
+                "Prefs cifrate Threads illeggibili (keystore invalidato?), le ricreo: " + (it.message ?: it.javaClass.simpleName)
+            )
+            runCatching { appContext.deleteSharedPreferences("threads_session") }
+            runCatching { createEncryptedPrefs() }.getOrThrow()
+        }
+    }
+
+    private fun createEncryptedPrefs(): android.content.SharedPreferences {
         val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        EncryptedSharedPreferences.create(
+        return EncryptedSharedPreferences.create(
             appContext,
             "threads_session",
             masterKey,
@@ -114,6 +130,55 @@ class ThreadsSession(context: Context) {
 
     fun logout() {
         prefs.edit().remove(KEY_COOKIES).apply()
+    }
+
+    /**
+     * v1.1.71 (richiesta di Ale): controllo VERO lato server anche per
+     * Threads: apre la home di threads.com con i cookie di sessione e
+     * guarda se il server serve la pagina da LOGGATO (i dati del viewer
+     * nel bootstrap) o da ANONIMO: nel secondo caso la sessione non vale
+     * piu' anche se i cookie sono ancora nel telefono.
+     */
+    suspend fun checkAlive(): SessionCheck = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            return@withContext SessionCheck.Dead("Nessun cookie di sessione salvato: serve il login.")
+        }
+        if (DomainRateLimiter.get().isPaused("threads.com")) {
+            return@withContext SessionCheck.Unknown("Threads e' in pausa anti rate limit: riprova tra poco.")
+        }
+        DomainRateLimiter.get().awaitTurn("threads.com")
+        val igUsername = runCatching { InstagramSession.get(appContext).username() }.getOrNull()
+        val request = okhttp3.Request.Builder()
+            .url("https://www.threads.com/")
+            .header("User-Agent", StealthHttpClient.ua())
+            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val alive = body.contains(\"viewer\":{") ||
+                    body.contains(\"userID\":\") ||
+                    body.contains(\"isLoggedIn\":true") ||
+                    body.contains(\"is_logged_in\":true") ||
+                    (!igUsername.isNullOrBlank() && body.contains(igUsername))
+                com.socialgrab.app.core.AppLogger.log(
+                    "SESSIONE",
+                    "checkAlive Threads: HTTP " + response.code + ", " + body.length + " byte, viewer=" + alive + ", igUser=" + (igUsername ?: "n/a")
+                )
+                when {
+                    response.isSuccessful && alive ->
+                        SessionCheck.Alive("Threads riconosce la sessione: sei loggato a tutti gli effetti.")
+                    response.isSuccessful ->
+                        SessionCheck.Dead("Threads serve la pagina da ANONIMO: la sessione non vale piu', rifai il login.")
+                    else ->
+                        SessionCheck.Unknown("Threads risponde HTTP " + response.code + ": non riesco a verificare ora.")
+                }
+            }
+        } catch (e: Exception) {
+            com.socialgrab.app.core.AppLogger.log("SESSIONE", "checkAlive Threads errore: " + (e.message ?: e.javaClass.simpleName))
+            SessionCheck.Unknown("Errore di rete (" + (e.message ?: e.javaClass.simpleName) + "): non riesco a verificare ora.")
+        }
     }
 
     companion object {

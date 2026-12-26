@@ -189,14 +189,60 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     }
     }
 
+    // v1.1.71 (richiesta di Ale): a ogni apertura, PRIMA del controllo
+    // aggiornamenti, controllo VERO delle sessioni Instagram e Threads: se
+    // il server rifiuta i cookie (sessione scaduta o invalidata da Meta),
+    // dialog che propone il login e al Si' apre la WebView giusta.
+    val reloginQueue = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        val app = com.socialgrab.app.SocialGrabApp.get()
+        val igSession = InstagramSession.get(app)
+        if (igSession.isLoggedIn()) {
+            val ig = runCatching { igSession.checkAlive() }.getOrNull()
+            if (ig is com.socialgrab.app.net.SessionCheck.Dead) reloginQueue.add("instagram")
+        }
+        val thSession = com.socialgrab.app.net.ThreadsSession.get(app)
+        if (thSession.isLoggedIn()) {
+            val th = runCatching { thSession.checkAlive() }.getOrNull()
+            if (th is com.socialgrab.app.net.SessionCheck.Dead) reloginQueue.add("threads")
+        }
         val result = withContext(Dispatchers.IO) { UpdateChecker.check(BuildConfig.VERSION_NAME) }
         if (result is UpdateChecker.CheckResult.Available) {
             UpdateBus.available.value = result.update
         }
     }
 
-    updateAvailable?.let { update ->
+    reloginQueue.firstOrNull()?.let { target ->
+        val targetIsIg = target == "instagram"
+        AlertDialog(
+            onDismissRequest = { reloginQueue.remove(target) },
+            title = { Text(if (targetIsIg) "Instagram si e' disconnesso" else "Threads si e' disconnesso") },
+            text = {
+                Text(
+                    (if (targetIsIg) "La sessione di Instagram" else "La sessione di Threads") +
+                        " non vale piu' per il server (Meta la fa scadere o la invalida). Rifare il login adesso?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    reloginQueue.remove(target)
+                    context.startActivity(
+                        android.content.Intent(
+                            context,
+                            if (targetIsIg) InstagramLoginActivity::class.java
+                            else com.socialgrab.app.ui.settings.ThreadsLoginActivity::class.java
+                        )
+                    )
+                }) { Text("Si', rifai il login") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reloginQueue.remove(target) }) { Text("Più tardi") }
+            }
+        )
+    }
+
+    updateAvailable?.takeIf { reloginQueue.isEmpty() }?.let { update ->
         AlertDialog(
             onDismissRequest = { if (!updateDownloading) UpdateBus.available.value = null },
             title = { Text("Nuova versione ${update.version}") },
