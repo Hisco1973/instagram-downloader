@@ -49,11 +49,13 @@ class InstagramExtractor(
     var lastResortOg: ExtractedContent? = null
         private set
 
+    // v1.1.69 (audit): "Origin" e' uscito dalla mappa comune: un browser
+    // NON manda Origin sulle GET same-origin (lo manda solo sui POST):
+    // resta esplicito solo sulla graphql, che e' un POST
     private val apiHeaders = mapOf(
         "X-IG-App-ID" to StealthHttpClient.IG_APP_ID,
         "X-ASBD-ID" to "359341",
         "X-IG-WWW-Claim" to "0",
-        "Origin" to "https://www.instagram.com",
         "Accept" to "*/*"
     )
 
@@ -356,8 +358,12 @@ class InstagramExtractor(
 
         val request = Request.Builder()
             .url("https://www.instagram.com/api/graphql")
-            .header("User-Agent", StealthHttpClient.ua())
+            // v1.1.69 (audit): la query e' quella DESKTOP loggata fuori
+            // (PolarisLoggedOutDesktopWWWPostRootContentQuery): la si
+            // chiede con lo UA desktop, non con quello mobile
+            .header("User-Agent", UA_DESKTOP)
             .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Origin", "https://www.instagram.com")
             .header("Referer", "https://www.instagram.com/p/$shortcode/")
             .header("X-Requested-With", "XMLHttpRequest")
             .header("X-FB-Friendly-Name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")

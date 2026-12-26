@@ -6,11 +6,7 @@ import androidx.security.crypto.MasterKey
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -116,61 +112,11 @@ class InstagramSession(context: Context) {
         prefs.edit().remove(KEY_COOKIES).remove(KEY_USERNAME).apply()
     }
 
-    /**
-     * Login con username/password. Se Instagram chiede il 2FA restituisce
-     * LoginResult.NeedTwoFactor e va richiamato con il codice.
-     */
-    suspend fun login(username: String, password: String, twoFactorCode: String? = null): LoginResult {
-        val baseUrl = "https://www.instagram.com/"
-        client.newCall(Request.Builder().url(baseUrl).build()).execute().use { }
-
-        val csrf = cookieJar.loadForRequest("https://www.instagram.com/".toHttpUrl())
-            .firstOrNull { it.name == "csrftoken" }?.value ?: ""
-
-        val body = if (twoFactorCode == null) {
-            val ts = System.currentTimeMillis() / 1000
-            val encPassword = "#PWD_INSTAGRAM_BROWSER:10:$ts:$password"
-            "username=${urlEncode(username)}&enc_password=${urlEncode(encPassword)}&queryParams=%7B%7D"
-        } else {
-            "username=${urlEncode(username)}&verificationCode=${urlEncode(twoFactorCode)}&queryParams=%7B%7D"
-        }
-
-        val request = Request.Builder()
-            .url("https://www.instagram.com/accounts/login/ajax/")
-            .header("User-Agent", StealthHttpClient.ua())
-            .header("X-CSRFToken", csrf)
-            .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Referer", "https://www.instagram.com/accounts/login/")
-            .header("Sec-Fetch-Site", "same-origin")
-            .header("Sec-Fetch-Mode", "cors")
-            .header("Sec-Fetch-Dest", "empty")
-            .post(body.toRequestBody(null))
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrElse { return LoginResult.Error("Risposta non valida dal server") }
-            when {
-                json.optBoolean("authenticated") -> {
-                    prefs.edit().putString(KEY_USERNAME, username).apply()
-                    return LoginResult.Success
-                }
-                json.optBoolean("two_factor_required") -> return LoginResult.NeedTwoFactor
-                json.has("message") -> return LoginResult.Error(json.optString("message"))
-                else -> return LoginResult.Error("Credenziali non valide")
-            }
-        }
-    }
-
-    private fun urlEncode(value: String): String =
-        java.net.URLEncoder.encode(value, "UTF-8")
-
-    sealed class LoginResult {
-        object Success : LoginResult()
-        object NeedTwoFactor : LoginResult()
-        data class Error(val message: String) : LoginResult()
-    }
+    // v1.1.69 (audit): il login programmatico username/password e' STATO
+    // CANCELLATO: non aveva nessun chiamante (il login vero e' quello manuale
+    // nella WebView di InstagramLoginActivity) e il suo formato
+    // enc_password "#PWD_INSTAGRAM_BROWSER:10" non e' quello di un browser
+    // vero (il 10 reale e' AES-GCM): una bomba inattiva, meglio via.
 
     companion object {
         private const val KEY_COOKIES = "ig_cookies"

@@ -11,10 +11,16 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * v1.1.35 (richiesta di Ale): sessione THREADS persistente. L'account e'
- * quello Instagram ("Accedi con Instagram" su threads.net) ma i cookie di
- * sessione vivono sul dominio threads.net: per questo hanno una scorta
- * cifrata separata, gemella di quella Instagram. Serve per ritentare i
- * post Threads che da anonimi non idratano i media.
+ * quello Instagram ("Accedi con Instagram") ma i cookie di sessione vivono
+ * sul dominio di Threads: per questo hanno una scorta cifrata separata,
+ * gemella di quella Instagram. Serve per ritentare i post Threads che da
+ * anonimi non idratano i media.
+ *
+ * v1.1.69: Meta ha spostato Threads su threads.com (aprile 2025) e
+ * threads.net rimbalza li' con un redirect: la sessione vive sul .com.
+ * Ogni host Threads (.com o .net, con o senza www) viene normalizzato a
+ * "threads.com": i cookie salvati dal login sul .com partono con tutte
+ * le richieste Threads, comprese quelle al .net (che redirecta comunque).
  */
 class ThreadsSession(context: Context) {
 
@@ -36,8 +42,14 @@ class ThreadsSession(context: Context) {
     private val cookieJar = object : CookieJar {
         private val store = ConcurrentHashMap<String, List<Cookie>>()
 
+        private fun normalizeHost(host: String): String? =
+            when (host.removePrefix("www.")) {
+                "threads.com", "threads.net" -> "threads.com"
+                else -> null
+            }
+
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            val host = url.host.removePrefix("www.")
+            val host = normalizeHost(url.host) ?: return
             val merged = (store[host].orEmpty().filter { old ->
                 cookies.none { it.name == old.name }
             } + cookies)
@@ -46,18 +58,18 @@ class ThreadsSession(context: Context) {
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val host = url.host.removePrefix("www.")
+            val host = normalizeHost(url.host) ?: return emptyList()
             return store.getOrPut(host) { restore(host) }
         }
 
         private fun persist(host: String, cookies: List<Cookie>) {
-            if (host != "threads.net") return
+            if (host != "threads.com") return
             val joined = cookies.joinToString(";") { it.name + "=" + it.value }
             prefs.edit().putString(KEY_COOKIES, joined).apply()
         }
 
         private fun restore(host: String): List<Cookie> {
-            if (host != "threads.net") return emptyList()
+            if (host != "threads.com") return emptyList()
             val raw = prefs.getString(KEY_COOKIES, null) ?: return emptyList()
             return raw.split(";").filter { it.contains("=") }.mapNotNull { part ->
                 val idx = part.indexOf('=')
@@ -65,7 +77,7 @@ class ThreadsSession(context: Context) {
                     Cookie.Builder()
                         .name(part.substring(0, idx).trim())
                         .value(part.substring(idx + 1))
-                        .domain("threads.net")
+                        .domain("threads.com")
                         .path("/")
                         .build()
                 }.getOrNull()

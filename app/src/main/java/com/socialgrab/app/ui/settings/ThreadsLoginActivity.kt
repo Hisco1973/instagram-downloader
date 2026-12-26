@@ -60,12 +60,28 @@ class ThreadsLoginActivity : ComponentActivity() {
     private fun isThreadsHome(url: String): Boolean {
         val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return false
         val path = runCatching { android.net.Uri.parse(url).path }.getOrNull() ?: ""
-        return (host == "threads.net" || host == "www.threads.net") &&
+        // v1.1.69: la home di Threads e' threads.com (Meta ci ha spostato
+        // il sito ad aprile 2025); il .net resta per sicurezza
+        return (host == "threads.com" || host == "www.threads.com" ||
+            host == "threads.net" || host == "www.threads.net") &&
             (path.isNullOrEmpty() || path == "/")
     }
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * v1.1.69: Meta ha spostato Threads su threads.com (aprile 2025) e
+     * threads.net rimbalza li': la sessione vive sul dominio .com. Si
+     * leggono i cookie di ENTRAMBI i domini e si fondono (il .net resta
+     * come rete di sicurezza per i cookie legacy).
+     */
+    private fun threadsCookies(): String {
+        val cm = CookieManager.getInstance()
+        val com = runCatching { cm.getCookie("https://www.threads.com/") }.getOrNull().orEmpty()
+        val net = runCatching { cm.getCookie("https://www.threads.net/") }.getOrNull().orEmpty()
+        return if (com.isBlank()) net else com + ";" + net
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -95,7 +111,7 @@ class ThreadsLoginActivity : ComponentActivity() {
             AppLogger.log("LOGIN THREADS", "UA in uso: " + settings.userAgentString)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            val stale = CookieManager.getInstance().getCookie("https://www.threads.net/").orEmpty()
+            val stale = threadsCookies()
             if (stale.contains("sessionid=")) {
                 AppLogger.log("LOGIN THREADS", "Sessione precedente trovata nella WebView: usa Ricomincia per pulire")
             }
@@ -109,8 +125,7 @@ class ThreadsLoginActivity : ComponentActivity() {
                         "(function(){try{document.documentElement.style.backgroundColor='#ffffff';" +
                             "document.body.style.backgroundColor='#ffffff'}catch(e){}})()"
                     ) { }
-                    val cookies = CookieManager.getInstance()
-                        .getCookie("https://www.threads.net/").orEmpty()
+                    val cookies = threadsCookies()
                     val names = cookies.split(";")
                         .mapNotNull { it.substringBefore("=").trim().takeIf { it.isNotBlank() } }
                     AppLogger.log("LOGIN THREADS", "Cookie presenti (nomi): " + names.joinToString(","))
@@ -154,7 +169,9 @@ class ThreadsLoginActivity : ComponentActivity() {
                     return !(scheme == "http" || scheme == "https")
                 }
             }
-            loadUrl("https://www.threads.net/login")
+            // v1.1.69: si parte dal dominio UFFICIALE (threads.com):
+            // threads.net redirecta qui da aprile 2025
+            loadUrl("https://www.threads.com/login")
         }
 
         val restartButton = Button(this).apply {
@@ -173,8 +190,7 @@ class ThreadsLoginActivity : ComponentActivity() {
         val doneButton = Button(this).apply {
             text = "Fatto"
             setOnClickListener {
-                val cookies = CookieManager.getInstance()
-                    .getCookie("https://www.threads.net/").orEmpty()
+                val cookies = threadsCookies()
                 if (cookies.contains("sessionid=")) {
                     ThreadsSession.get(applicationContext).saveWebCookies(cookies)
                     val ancoraInVerifica = webView.url?.let { isChallengeUrl(it) || isLoginUrl(it) } == true
