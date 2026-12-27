@@ -101,7 +101,17 @@ class InstagramSession(context: Context) {
         return raw.contains("ds_user_id=") && raw.contains("sessionid=")
     }
 
+
     fun username(): String? = prefs.getString(KEY_USERNAME, null)
+
+    /**
+     * v1.1.72: salva lo username Instagram (il login lo ricava dalla pagina
+     * e lo verifica col pk): marker extra nei check sessione e "accesso
+     * effettuato come X" nelle Impostazioni.
+     */
+    fun saveUsername(value: String) {
+        prefs.edit().putString(KEY_USERNAME, value).apply()
+    }
 
     /**
      * Importa i cookie scritti dalla WebView del login (l'utente si e'
@@ -138,58 +148,59 @@ class InstagramSession(context: Context) {
     // vero (il 10 reale e' AES-GCM): una bomba inattiva, meglio via.
 
     /**
-     * v1.1.71 (richiesta di Ale): controllo VERO lato server, non solo
-     * "i cookie esistono". Chiede il vassoio reels_media del PROPRIO account
-     * (lo stesso metodo collaudato delle storie): se Instagram risponde
-     * require_login, la sessione e' rifiutata dal server anche se i cookie
-     * sono ancora nel telefono.
+     * v1.1.72 (log di Ale del 27/12: reels_media risponde HTTP 500 SEMPRE,
+     * loggato o sloggato che sia: endpoint inutilizzabile per il check):
+     * controllo VERO rifatto con lo STESSO metodo del check Threads, che il
+     * log ha dimostrato dire la verita': si apre la home di Instagram con i
+     * cookie di sessione e si guarda se il server serve la pagina da LOGGATO
+     * (dati del viewer nel bootstrap) o rimbalza sulla pagina di login.
      */
     suspend fun checkAlive(): SessionCheck = withContext(Dispatchers.IO) {
         if (!isLoggedIn()) {
             return@withContext SessionCheck.Dead("Nessun cookie di sessione salvato: serve il login.")
         }
-        val userId = rawCookies()
-            ?.split(";")
-            ?.firstOrNull { it.trim().startsWith("ds_user_id=") }
-            ?.substringAfter("=")?.trim()
-        if (userId.isNullOrBlank()) {
-            return@withContext SessionCheck.Dead("Cookie ds_user_id assente: sessione incompleta, rifai il login.")
-        }
         if (DomainRateLimiter.get().isPaused("instagram.com")) {
             return@withContext SessionCheck.Unknown("Instagram e' in pausa anti rate limit (troppi tentativi di recente): riprova tra poco.")
         }
         DomainRateLimiter.get().awaitTurn("instagram.com")
+        val igUsername = runCatching { username() }.getOrNull()
         val request = okhttp3.Request.Builder()
-            .url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=" + userId)
+            .url("https://www.instagram.com/")
             .header("User-Agent", StealthHttpClient.ua())
-            .header("Accept", "*/*")
+            .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
             .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-            .header("Sec-Fetch-Site", "same-origin")
-            .header("Sec-Fetch-Mode", "cors")
-            .header("Sec-Fetch-Dest", "empty")
-            .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
-            .header("X-ASBD-ID", "359341")
-            .header("X-IG-WWW-Claim", "0")
             .build()
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
+                val finalUrl = response.request.url.toString()
+                val lower = body.lowercase()
+                val mViewerId = body.contains("\u0022viewerId\u0022:")
+                val mViewer = body.contains("\u0022viewer\u0022:{")
+                val mLogged1 = body.contains("\u0022isLoggedIn\u0022:true")
+                val mLogged2 = body.contains("\u0022is_logged_in\u0022:true")
+                val mIgUser = !igUsername.isNullOrBlank() && body.contains(igUsername)
+                val alive = mViewerId || mViewer || mLogged1 || mLogged2 || mIgUser
+                val loginWall = finalUrl.contains("/accounts/login") || finalUrl.contains("/login") ||
+                    lower.contains("loginandsignuppage") || lower.contains("logintwofactor")
                 com.socialgrab.app.core.AppLogger.log(
                     "SESSIONE",
-                    "checkAlive IG: HTTP " + response.code + ", " + body.length + " byte, body=" + body.take(300)
+                    "checkAlive IG: HTTP " + response.code + ", " + body.length + " byte, urlFinale=" + finalUrl.take(80) +
+                        ", viewer=" + alive + ", loginWall=" + loginWall + ", igUser=" + (igUsername ?: "n/a")
                 )
-                val lower = body.lowercase()
                 when {
-                    lower.contains("require_login") || lower.contains("session_expired") ->
-                        SessionCheck.Dead("Instagram RIFIUTA la sessione (scaduta o invalidata): rifai il login.")
                     lower.contains("attendi qualche minuto") || lower.contains("please wait") ->
                         SessionCheck.Unknown("Instagram sta rallentando le richieste (rate limit): non riesco a verificare ora, riprova tra poco.")
-                    response.code == 401 || response.code == 403 ->
-                        SessionCheck.Dead("Instagram risponde HTTP " + response.code + ": sessione rifiutata, rifai il login.")
-                    response.isSuccessful && body.trimStart().startsWith("{") ->
+                    response.code == 429 ->
+                        SessionCheck.Unknown("Instagram risponde 429 (rate limit): non riesco a verificare ora, riprova tra poco.")
+                    !response.isSuccessful ->
+                        SessionCheck.Unknown("Instagram risponde HTTP " + response.code + ": non riesco a verificare ora.")
+                    alive ->
                         SessionCheck.Alive("Instagram riconosce la sessione: sei loggato a tutti gli effetti.")
+                    loginWall ->
+                        SessionCheck.Dead("Instagram rimbalza sulla pagina di login: la sessione non vale piu', rifai il login.")
                     else ->
-                        SessionCheck.Unknown("Risposta inattesa (HTTP " + response.code + "): non riesco a verificare ora.")
+                        SessionCheck.Unknown("Risposta inattesa dalla home (HTTP " + response.code + "): non riesco a verificare ora.")
                 }
             }
         } catch (e: Exception) {

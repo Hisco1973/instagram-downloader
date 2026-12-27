@@ -129,6 +129,19 @@ fun SettingsScreen(
                             onClick = { viewModel.checkIgSession() },
                             enabled = igCheck !is SettingsViewModel.SessionCheckUi.Checking
                         ) { Text("Controlla sessione") }
+                        // v1.1.72 (richiesta di Ale): apre la home di
+                        // Instagram nel browser dell'app coi cookie di
+                        // sessione: il feed = loggato, la pagina di login =
+                        // sloggato, con i SUOI occhi
+                        val ctx = LocalContext.current
+                        TextButton(onClick = {
+                            ctx.startActivity(
+                                Intent(ctx, SessionViewActivity::class.java)
+                                    .putExtra(SessionViewActivity.EXTRA_URL, "https://www.instagram.com/")
+                                    .putExtra(SessionViewActivity.EXTRA_COOKIES, com.socialgrab.app.net.InstagramSession.get(ctx).rawCookies() ?: "")
+                                    .putExtra(SessionViewActivity.EXTRA_COOKIE_HOST, "instagram.com")
+                            )
+                        }) { Text("Apri pagina") }
                         TextButton(onClick = { viewModel.logout() }) { Text("Disconnetti") }
                     }
                 } else {

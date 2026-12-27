@@ -41,7 +41,21 @@ class ThreadsExtractor(
     var lastCanonicalUrl: String? = null
         private set
 
+    /**
+     * v1.1.72 (log di Ale del 27/12: 2 post Threads pubblici finiti a 0
+     * media con ~3 minuti di roulette sui siti dietro): TRUE se l'ultimo
+     * giro di crawler ha VISTO il post pubblicamente (og: o media nel SSR),
+     * FALSE se e' girato e non ha visto niente di pubblico, NULL se non e'
+     * girato. L'engine lo legge per saltare i siti di download quando e'
+     * gia' provato che il post non e' servito pubblicamente.
+     */
+    @Volatile var lastPublicEvidence: Boolean? = null
+        private set
+
     suspend fun extract(url: String): ExtractedContent {
+        // v1.1.72: il flag del crawler si resetta a OGNI estrazione (vale
+        // solo per questa, niente residui dell'estrazione precedente)
+        lastPublicEvidence = null
         var canonical = resolveCanonicalUrl(url) ?: url
         if (canonical != url) {
             log("share risolto in: $canonical")
@@ -363,6 +377,9 @@ class ThreadsExtractor(
             log("Crawler UA: niente shortcode in $canonical, niente selezione sicura del post: salto")
             return null
         }
+        // v1.1.72: parto da "il crawler non ha visto niente di pubblico";
+        // se in un candidato spuntano og: o il post con i media, diventa true
+        lastPublicEvidence = false
         val candidates = mutableListOf<String>()
         // v1.1.70 (audit Threads): prima il .com (il .net redirecta)
         if (canonical.contains("threads.net")) {
@@ -400,6 +417,9 @@ class ThreadsExtractor(
                 }
             val target = posts.filter { it.optString("code") == code }
             log("Crawler UA $candidateUrl: ${html.length} byte, blob=$blobCount ok=$okCount falliti=$failCount, post con media=${posts.size}, col code $code=${target.size}, marker video_versions=${html.contains("video_versions")}, og:video=${html.contains("og:video")}, og:image=${html.contains("og:image")}, fbcdn=${html.contains("fbcdn")}")
+            if (html.contains("og:image") || html.contains("og:video") || target.isNotEmpty()) {
+                lastPublicEvidence = true
+            }
             for (post in target) {
                 val out = mutableListOf<MediaItem>()
                 mediaFromCrawlerPost(post, out)

@@ -1131,6 +1131,53 @@ class WebViewExtractor(private val context: Context) {
     }
 
     /**
+     * v1.1.72 (log di Ale del 27/12: i 2 post Threads pubblici che finiscono a
+     * 0 media): quando un post si arrende si svuota nel log TUTTO quello che
+     * la pagina ha (o non ha) servito: marker nell'HTML, risposte API
+     * catturate coi loro flag, URL di rete visti. Il log successivo dice in
+     * che formato Threads serve quei media e l'estrazione si aggiusta.
+     */
+    private fun logZeroMediaDeepDive(result: CaptureResult?) {
+        if (result == null) return
+        try {
+            val html = result.html
+            AppLogger.log(
+                "THREADS",
+                "ZERO-MEDIA html: " + html.length + " caratteri, video_versions=" + html.contains("video_versions") +
+                    ", image_versions2=" + html.contains("image_versions2") +
+                    ", scontent=" + html.contains("scontent") +
+                    ", fbcdn=" + html.contains("fbcdn") +
+                    ", tagImg=" + (html.split("<img").size - 1) +
+                    ", tagVideo=" + (html.split("<video").size - 1) +
+                    ", viewer=" + html.contains("viewer") +
+                    ", og:image=" + html.contains("og:image")
+            )
+            AppLogger.log(
+                "THREADS",
+                "ZERO-MEDIA rete: richiesteMedia=" + result.mediaUrls.size +
+                    ", pageUrls=" + result.pageUrls.size + ", apiRaw=" + result.apiRaw.size
+            )
+            result.apiRaw.take(10).forEachIndexed { i, body ->
+                AppLogger.log(
+                    "THREADS",
+                    "ZERO-MEDIA apiRaw[" + i + "]: " + body.length + " byte, video_versions=" + body.contains("video_versions") +
+                        ", image_versions2=" + body.contains("image_versions2") +
+                        ", scontent=" + body.contains("scontent") +
+                        ", code=" + body.contains("code")
+                )
+            }
+            result.mediaUrls.take(10).forEach { u ->
+                AppLogger.log("THREADS", "ZERO-MEDIA mediaUrl: " + u.take(150))
+            }
+            result.pageUrls.take(10).forEach { u ->
+                AppLogger.log("THREADS", "ZERO-MEDIA pageUrl: " + u.take(150))
+            }
+        } catch (e: Exception) {
+            AppLogger.log("THREADS", "ZERO-MEDIA diagnostica in errore: " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    /**
      * FIX v1.1.41 (post Threads che non scaricavano, log delle 21:28): il
      * player dei video Threads chiede il file a PEZZETTI (streaming DASH)
      * con i parametri bytestart/byteend negli URL: senza questo strip il
@@ -1905,6 +1952,10 @@ class WebViewExtractor(private val context: Context) {
                     if (ogMedia.first().kind == MediaKind.VIDEO) ContentType.VIDEO else ContentType.PHOTO
                 )
             }
+            // v1.1.72 (log di Ale del 27/12: post pubblici che finiscono a
+            // 0 media): prima di arrenderci si svuota nel log TUTTO quello
+            // che la pagina ha (o non ha) servito: il log successivo chiude il caso.
+            logZeroMediaDeepDive(result)
             throw ExtractionException("Nessun media trovato nella pagina Threads [${diag(result)}]")
         }
         // Un post Threads ha al piu' un video; i post foto hanno N immagini reali

@@ -157,14 +157,18 @@ class ThreadsSession(context: Context) {
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                val alive = body.contains("\u0022viewer\u0022:{") ||
-                    body.contains("\u0022userID\u0022:\u0022") ||
-                    body.contains("\u0022isLoggedIn\u0022:true") ||
-                    body.contains("\u0022is_logged_in\u0022:true") ||
-                    (!igUsername.isNullOrBlank() && body.contains(igUsername))
+                val mViewer = body.contains("\u0022viewer\u0022:{")
+                val mUserId = body.contains("\u0022userID\u0022:\u0022")
+                val mLogged1 = body.contains("\u0022isLoggedIn\u0022:true")
+                val mLogged2 = body.contains("\u0022is_logged_in\u0022:true")
+                val mIgUser = !igUsername.isNullOrBlank() && body.contains(igUsername)
+                val alive = mViewer || mUserId || mLogged1 || mLogged2 || mIgUser
                 com.socialgrab.app.core.AppLogger.log(
                     "SESSIONE",
-                    "checkAlive Threads: HTTP " + response.code + ", " + body.length + " byte, viewer=" + alive + ", igUser=" + (igUsername ?: "n/a")
+                    "checkAlive Threads: HTTP " + response.code + ", " + body.length + " byte, viewer=" + alive +
+                        " (marker: " + (if (mViewer) "viewer," else "") + (if (mUserId) "userID," else "") +
+                        (if (mLogged1) "isLoggedIn," else "") + (if (mLogged2) "is_logged_in," else "") +
+                        (if (mIgUser) "igUser" else "") + "), igUser=" + (igUsername ?: "n/a")
                 )
                 when {
                     response.isSuccessful && alive ->

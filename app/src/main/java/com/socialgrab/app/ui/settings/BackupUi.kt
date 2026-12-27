@@ -50,6 +50,16 @@ fun ThreadsAccountCard(viewModel: SettingsViewModel) {
                     onClick = { viewModel.checkThreadsSession() },
                     enabled = threadsCheck !is SettingsViewModel.SessionCheckUi.Checking
                 ) { Text("Controlla sessione") }
+                // v1.1.72 (richiesta di Ale): apre la home di Threads nel
+                // browser dell'app coi cookie di sessione: verifica a occhio
+                TextButton(onClick = {
+                    ctx.startActivity(
+                        Intent(ctx, SessionViewActivity::class.java)
+                            .putExtra(SessionViewActivity.EXTRA_URL, "https://www.threads.com/")
+                            .putExtra(SessionViewActivity.EXTRA_COOKIES, com.socialgrab.app.net.ThreadsSession.get(ctx).rawCookies() ?: "")
+                            .putExtra(SessionViewActivity.EXTRA_COOKIE_HOST, "threads.com")
+                    )
+                }) { Text("Apri pagina") }
                 TextButton(onClick = { viewModel.logoutThreads() }) { Text("Disconnetti") }
             } else {
                 TextButton(onClick = {

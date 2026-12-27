@@ -93,6 +93,20 @@ class ExtractionEngine(context: Context) {
             // FIX v1.1.33 (via di Ale): i siti di download subentrano anche
             // per i post THREADS che non idratano i media senza login
             if (platform != Platform.INSTAGRAM && platform != Platform.THREADS) throw e
+            // v1.1.72 (log di Ale del 27/12: 2 post pubblici finiti a 0 media
+            // con ~3 minuti di roulette sui siti a vuoto per ognuno): se il
+            // crawler ha GIÀ visto che Threads non serve questo post
+            // pubblicamente (niente og:, niente media nel SSR), i siti di
+            // download, che sono anonimi di terze parti, non possono vedere
+            // piu' di noi: errore onesto subito, zero minuti buttati.
+            if (platform == Platform.THREADS && threads.lastPublicEvidence == false) {
+                AppLogger.log("ENGINE", "Crawler girato senza trovare niente di pubblico: salto i siti di download, errore onesto subito")
+                throw ExtractionException(
+                    "Post non scaricabile: Threads non serve i media di questo post a nessun metodo, " +
+                        "nemmeno ai siti di download con i loro account. Se lo vedi nell'app Threads " +
+                        "ufficiale, esporta il log dalle Impostazioni per farlo sistemare. Falliti: " + short(e)
+                )
+            }
             failed.add("nativo: " + short(e))
             AppLogger.log("ENGINE", "Estrazione nativa fallita (" + short(e) + "): provo i siti di download")
         }

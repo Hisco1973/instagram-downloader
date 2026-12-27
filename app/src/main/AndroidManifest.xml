@@ -64,6 +64,15 @@
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- v1.1.72 (richiesta di Ale): WebView di controllo a occhio nudo,
+             apre la home IG/Threads coi cookie di sessione per vedere se si
+             e' loggati davvero, senza interpretazioni dell'app -->
+        <activity
+            android:name=".ui.settings.SessionViewActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- v1.1.57 (direttiva di Ale): siti di download a mano in WebView
              dentro l'app: i media che Ale scarica finiscono nel post -->
         <activity

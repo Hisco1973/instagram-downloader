@@ -178,6 +178,9 @@ class InstagramLoginActivity : ComponentActivity() {
                         isInstagramHome(url) -> {
                             // FIX v1.1.35: l'unica pagina che chiude da sola.
                             AppLogger.log("LOGIN", "Login completo: home di Instagram raggiunta, chiudo")
+                            // v1.1.72: ricavo lo username dalla pagina e lo
+                            // salvo nella sessione (marker extra dei check)
+                            harvestUsername(view)
                             toast("Login riuscito")
                             view.post { finish() }
                         }
@@ -241,6 +244,7 @@ class InstagramLoginActivity : ComponentActivity() {
                     .getCookie("https://www.instagram.com/").orEmpty()
                 if (cookies.contains("sessionid=") && cookies.contains("ds_user_id=")) {
                     InstagramSession.get(applicationContext).saveWebCookies(cookies)
+                    harvestUsername(webView)
                     val ancoraInVerifica = webView.url?.let { isChallengeUrl(it) || isLoginUrl(it) } == true
                     if (ancoraInVerifica) {
                         AppLogger.log("LOGIN", "Fatto premuto ma la pagina e' ancora una verifica: sessione salvata, verifica NON completata")
@@ -304,6 +308,68 @@ class InstagramLoginActivity : ComponentActivity() {
             }
         )
     }
+
+    /**
+     * v1.1.72 (log di Ale 27/12: igUser=n/a nei check, lo username non veniva
+     * mai salvato): ricava lo username Instagram dalla home loggata (il link
+     * al profilo nella nav e' un /nome/ a segmento singolo) e lo VERIFICA con
+     * web_profile_info: il pk del profilo deve essere il ds_user_id dei
+     * cookie. Solo se combacia viene salvato: niente username sbagliati.
+     */
+    private fun harvestUsername(view: WebView) {
+        view.evaluateJavascript(
+            "(function(){try{var hs=Array.from(document.querySelectorAll('a[href]'))" +
+                ".map(function(a){return a.getAttribute('href')||''})" +
+                ".filter(function(h){return h.indexOf('/')===0&&h.lastIndexOf('/')===h.length-1&&h.length>3});" +
+                "var known=['/explore/','/reels/','/direct/','/accounts/','/stories/','/about/','/legal/','/press/','/developers/','/api/','/web/','/emails/','/session/','/challenge/','/signup/','/graphql/','/directory/','/channels/','/help/','/invites/','/notifications/','/topics/','/p/','/reel/','/tv/','/s/','/share/'];" +
+                "for(var i=0;i<hs.length;i++){var h=hs[i];var seg=h.substring(1,h.length-1);" +
+                "if(seg.indexOf('/')<0){var ok=true;for(var k=0;k<known.length;k++){if(h.indexOf(known[k])===0){ok=false;break}}" +
+                "if(ok&&seg.length>1&&seg.length<31){return seg}}}catch(e){}return ''})()"
+        ) { raw ->
+            val candidate = raw?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "null" }
+            if (candidate.isNullOrBlank() || !Regex("^[A-Za-z0-9._]{2,30}$").matches(candidate)) {
+                AppLogger.log("LOGIN", "Username Instagram non trovato nella pagina (niente di grave, solo un marker in meno)")
+                return@evaluateJavascript
+            }
+            AppLogger.log("LOGIN", "Candidate username dalla pagina: @" + candidate + ", verifico con web_profile_info")
+            Thread {
+                val verified = verifyUsername(candidate)
+                if (verified) {
+                    InstagramSession.get(applicationContext).saveUsername(candidate)
+                    AppLogger.log("LOGIN", "Username Instagram verificato e salvato: @" + candidate)
+                } else {
+                    AppLogger.log("LOGIN", "Username @" + candidate + " NON verificato (pk diverso dal ds_user_id): non lo salvo")
+                }
+            }.start()
+        }
+    }
+
+    /** Verifica che il pk del profilo candidato sia il ds_user_id dei cookie. */
+    private fun verifyUsername(candidate: String): Boolean = runCatching {
+        val dsUserId = InstagramSession.get(applicationContext).rawCookies()
+            ?.split(";")
+            ?.firstOrNull { it.trim().startsWith("ds_user_id=") }
+            ?.substringAfter("=")?.trim() ?: return false
+        val request = okhttp3.Request.Builder()
+            .url("https://www.instagram.com/api/v1/users/web_profile_info/?username=" + candidate)
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
+            .header("User-Agent", com.socialgrab.app.net.StealthHttpClient.ua())
+            .header("Accept", "*/*")
+            .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+            .header("X-IG-App-ID", com.socialgrab.app.net.StealthHttpClient.IG_APP_ID)
+            .header("Referer", "https://www.instagram.com/" + candidate + "/")
+            .build()
+        InstagramSession.get(applicationContext).client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            AppLogger.log("LOGIN", "web_profile_info @" + candidate + ": HTTP " + response.code + ", " + body.length + " byte")
+            if (!response.isSuccessful) return false
+            val pk = org.json.JSONObject(body)
+                .optJSONObject("data")?.optJSONObject("user")?.optString("pk").orEmpty()
+            pk.isNotBlank() && pk != "null" && pk == dsUserId
+        }
+    }.getOrDefault(false)
 
     private fun switchUa(level: Int) {
         webView.settings.userAgentString = if (level == 1) uaDesktopChrome else mobileUa
