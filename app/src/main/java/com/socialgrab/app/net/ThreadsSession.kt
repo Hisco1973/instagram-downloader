@@ -157,10 +157,10 @@ class ThreadsSession(context: Context) {
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                val alive = body.contains(\"viewer\":{") ||
-                    body.contains(\"userID\":\") ||
-                    body.contains(\"isLoggedIn\":true") ||
-                    body.contains(\"is_logged_in\":true") ||
+                val alive = body.contains("\u0022viewer\u0022:{") ||
+                    body.contains("\u0022userID\u0022:\u0022") ||
+                    body.contains("\u0022isLoggedIn\u0022:true") ||
+                    body.contains("\u0022is_logged_in\u0022:true") ||
                     (!igUsername.isNullOrBlank() && body.contains(igUsername))
                 com.socialgrab.app.core.AppLogger.log(
                     "SESSIONE",
