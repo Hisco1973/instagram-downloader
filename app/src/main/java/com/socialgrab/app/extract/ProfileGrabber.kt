@@ -351,7 +351,7 @@ object ProfileGrabber {
         context: android.content.Context,
         recordId: Long,
         scan: ProfileScan,
-        onProgress: (List<String>, Int, Int, Int) -> Unit
+        onProgress: suspend (List<String>, Int, Int, Int) -> Unit
     ): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val engine = ExtractionEngine(app)
