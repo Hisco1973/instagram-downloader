@@ -394,7 +394,7 @@ object ProfileGrabber {
         val failures = mutableListOf<String>()
         var fatti = 0
         val total = lavori.size
-        fun segnala() { onProgress(paths.toList(), fatti, total, failures.size) }
+        suspend fun segnala() { onProgress(paths.toList(), fatti, total, failures.size) }
 
         for (lavoro in lavori) {
             if (lavoro.url in doneUrls) { fatti++; segnala(); continue }
