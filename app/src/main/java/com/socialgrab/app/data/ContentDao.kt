@@ -42,6 +42,14 @@ interface ContentDao {
     @Query("UPDATE contents SET method = :method, failedMethods = :failed WHERE id = :id")
     suspend fun updateMethod(id: Long, method: String, failed: List<String>)
 
+    // v1.1.73 (richiesta di Ale): resoconto degli elementi del profilo non
+    // scaricati ("url|motivo") + recupero del nome account a scarico finito
+    @Query("UPDATE contents SET failedItems = :items WHERE id = :id")
+    suspend fun updateFailedItems(id: Long, items: List<String>)
+
+    @Query("UPDATE contents SET author = :author WHERE id = :id")
+    suspend fun updateAuthor(id: Long, author: String)
+
     @Query("UPDATE contents SET savedToGallery = :saved WHERE id = :id")
     suspend fun setSavedToGallery(id: Long, saved: Boolean)
 

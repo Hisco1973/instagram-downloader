@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 enum class Platform { INSTAGRAM, THREADS, TIKTOK, UNKNOWN }
 
 // FIX v1.1.31: HIGHLIGHT = storie in evidenza (link /s/ o /stories/highlights/)
-enum class ContentType { PHOTO, VIDEO, CAROUSEL, STORY, HIGHLIGHT, ALBUM, UNKNOWN }
+enum class ContentType { PHOTO, VIDEO, CAROUSEL, STORY, HIGHLIGHT, ALBUM, PROFILE, UNKNOWN }
 
 enum class ContentStatus { QUEUED, EXTRACTING, DOWNLOADING, SAVED_LOCALLY, ERROR }
 
@@ -37,5 +37,10 @@ data class ContentEntity(
      */
     val method: String = "",
     /** v1.1.32: metodi provati e falliti prima di quello buono */
-    val failedMethods: List<String> = emptyList()
+    val failedMethods: List<String> = emptyList(),
+    /**
+     * v1.1.73 (richiesta di Ale): elementi del profilo NON scaricati dal
+     * grabber ("url|motivo"), per il resoconto e il "Riprova i falliti".
+     */
+    val failedItems: List<String> = emptyList()
 )

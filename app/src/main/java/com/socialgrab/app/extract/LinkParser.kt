@@ -22,12 +22,39 @@ object LinkParser {
         val isTh = lower.contains("threads.net") || lower.contains("threads.com")
         val isTt = lower.contains("tiktok.com")
         if (!isIg && !isTh && !isTt) return null
+        // v1.1.73 (richiesta di Ale): link di PROFILO intero (instagram.com/nome
+        // oppure threads.com|net/@nome): il grabber fa la scansione, chiede
+        // ad Ale e solo al SI' nasce il riquadro unico del profilo
+        if (profileUsername(url) != null) {
+            return LinkInfo(
+                if (isTh) Platform.THREADS else Platform.INSTAGRAM,
+                ContentType.PROFILE
+            )
+        }
         return when {
             isIg -> LinkInfo(Platform.INSTAGRAM, igType(lower, url))
             isTh -> LinkInfo(Platform.THREADS, if ("/post/" in lower || "/p/" in lower) ContentType.PHOTO else ContentType.UNKNOWN)
             isTt -> LinkInfo(Platform.TIKTOK, ttType(lower))
             else -> null
         }
+    }
+
+    /**
+     * v1.1.73: username del profilo se il link e' un PROFILO
+     * (instagram.com/nome senza /p/ /reel/ /stories/... oppure
+     * threads.com|net/@nome senza /post/). Per gli altri link ritorna null.
+     */
+    fun profileUsername(url: String): String? {
+        val clean = url.substringBefore('?').trimEnd('/')
+        val ig = Regex("""https?://(?:www\.)?(?:instagram\.com|instagr\.am)/([A-Za-z0-9._]{1,30})/?$""").find(clean)
+        if (ig != null) {
+            val name = ig.groupValues[1]
+            val riservate = listOf("p", "reel", "reels", "tv", "stories", "s", "explore", "accounts", "direct", "about", "developer", "legal", "share")
+            return if (name.lowercase() !in riservate) name else null
+        }
+        val th = Regex("""https?://(?:www\.)?threads\.(?:com|net)/@([A-Za-z0-9._]{1,30})/?$""").find(clean)
+        if (th != null) return th.groupValues[1]
+        return null
     }
 
     private fun igType(lower: String, original: String): ContentType = when {

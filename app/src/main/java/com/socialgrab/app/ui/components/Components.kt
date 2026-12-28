@@ -135,6 +135,7 @@ fun TypeLabel(platform: Platform, contentType: ContentType) {
         ContentType.STORY -> "Storia"
         ContentType.HIGHLIGHT -> "Evidenza"
         ContentType.ALBUM -> "Album"
+        ContentType.PROFILE -> "Profilo"
         ContentType.UNKNOWN -> "Contenuto"
     }
     Box(
@@ -178,11 +179,15 @@ fun MediaThumbnails(
     content: ContentEntity,
     onOpenFile: (List<String>, Int) -> Unit,
     onSaveSingle: (String) -> Unit,
-    onDeleteFiles: ((paths: List<String>, deleteGallery: Boolean) -> Unit)? = null
+    onDeleteFiles: ((paths: List<String>, deleteGallery: Boolean) -> Unit)? = null,
+    // v1.1.73 (richiesta di Ale): sezione del profilo da mostrare (posts/
+    // stories/highlights/profile), null = tutti i file del riquadro
+    sectionFilter: String? = null
 ) {
     val context = LocalContext.current
     val files = content.localPaths
         .filter { !it.endsWith("metadata.txt") }
+        .filter { sectionFilter == null || it.contains("/" + sectionFilter + "/") }
         .map { java.io.File(it) }
         .filter { it.exists() }
     if (files.isEmpty()) return

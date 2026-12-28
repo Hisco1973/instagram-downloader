@@ -125,6 +125,8 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var viewerIndex by remember { mutableStateOf(0) }
     var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showCategoryPicker by remember { mutableStateOf(false) }
+    // v1.1.73 (richiesta di Ale): scansione del profilo prima di scaricare
+    var profileScan by remember { mutableStateOf<HomeEvent.AskProfileScan?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -178,6 +180,7 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
                 is HomeEvent.AskCategoryFolder -> showCategoryFolderDialog = event.content
                 is HomeEvent.AlreadyDownloaded -> alreadyDownloaded = event
+                is HomeEvent.AskProfileScan -> profileScan = event
             }
         }
     }
@@ -205,9 +208,29 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     LaunchedEffect(Unit) {
         com.socialgrab.app.ui.home.ContentFocusBus.pendingRecordId.collect { rid ->
             if (rid != null) {
-                val idx = recent.indexOfFirst { it.id == rid }
+                // v1.1.73 (richiesta di Ale: "quando clicco sulla notifica a
+                // volte non si apre la home col post evidenziato"): il record
+                // puo' non essere ancora nella lista (database ancora in
+                // caricamento): si ASPETTA fino a 8 secondi invece di buttare
+                // l'evento al primo tentativo fallito
+                var idx = viewModel.recent.value.indexOfFirst { it.id == rid }
+                if (idx < 0) {
+                    val scadenza = System.currentTimeMillis() + 8000
+                    while (idx < 0 && System.currentTimeMillis() < scadenza) {
+                        kotlinx.coroutines.delay(150)
+                        idx = viewModel.recent.value.indexOfFirst { it.id == rid }
+                    }
+                }
                 if (idx >= 0) {
                     while (visibleCount <= idx) viewModel.loadMore()
+                    // v1.1.73: si aspetta anche che la lista abbia DAVVERO
+                    // composto il post, altrimenti lo scroll parte a vuoto
+                    val scadenza2 = System.currentTimeMillis() + 3000
+                    while (listState.layoutInfo.totalItemsCount <= 3 + idx &&
+                        System.currentTimeMillis() < scadenza2
+                    ) {
+                        kotlinx.coroutines.delay(50)
+                    }
                     highlightId = rid
                     listState.animateScrollToItem(3 + idx)
                 }
@@ -222,8 +245,12 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // tab o dalla Cronologia) il caricamento infinito si RESETTA a 10 e la
     // lista torna in cima: niente centinaia di post che appesantiscono.
     LaunchedEffect(Unit) {
-        viewModel.resetPagination()
-        listState.scrollToItem(0)
+        // v1.1.73: se il tap su una notifica sta portando qui il focus su un
+        // post, il reset NON scatta: niente scroll in cima sopra il focus
+        if (com.socialgrab.app.ui.home.ContentFocusBus.pendingRecordId.value == null) {
+            viewModel.resetPagination()
+            listState.scrollToItem(0)
+        }
     }
 
     // v1.1.51 (richiesta di Ale: la Home si riempiva da sola perche' l'indice
@@ -264,6 +291,61 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { alreadyDownloaded = null }) { Text("Annulla") }
+            }
+        )
+    }
+
+    // v1.1.73 (richiesta di Ale): il profilo si scarica SOLO dopo la sua OK:
+    // prima la scansione dice quanti post/storie/evidenze/foto profilo ha
+    // trovato, al NO non nasce nessun riquadro
+    profileScan?.let { ev ->
+        val sc = ev.scan
+        AlertDialog(
+            onDismissRequest = { profileScan = null },
+            title = { Text("Scaricare il profilo @${sc.username}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Trovati nel profilo:", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Post: " + sc.postUrls.size +
+                            (if (sc.totalPosts > sc.postUrls.size) " (il profilo ne dichiara " + sc.totalPosts + ")" else ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Storie: " + if (sc.storyCount >= 0) sc.storyCount.toString() else "serve il login",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Evidenze: " + sc.highlights.size +
+                            (if (sc.highlights.isNotEmpty()) " (" + sc.highlights.sumOf { it.mediaCount } + " item)" else ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Foto profilo: " + if (sc.profilePicUrl != null) "si" else "no",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Tutto in UN riquadro solo, diviso in sezioni (Post, Storie, Evidenze, Profilo).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    sc.notes.forEach { nota ->
+                        Text(
+                            nota,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    profileScan = null
+                    viewModel.confirmProfileDownload(ev.url)
+                }) { Text("Si', scarica tutto") }
+            },
+            dismissButton = {
+                TextButton(onClick = { profileScan = null }) { Text("No") }
             }
         )
     }
@@ -442,7 +524,8 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         onSaveSingle = { path -> viewModel.saveSingleFile(content, path) },
                         onDeleteFiles = { paths, gallery -> viewModel.deleteFiles(content, paths, gallery) },
                         categories = allCategories,
-                        onToggleCategory = { viewModel.toggleCategory(content, it) }
+                        onToggleCategory = { viewModel.toggleCategory(content, it) },
+                        onRetryProfile = { viewModel.retryProfile(content) }
                     )
                 }
             }
@@ -612,6 +695,7 @@ private fun LinkValidationLabel(link: String) {
                 ContentType.STORY -> "Storia"
                 ContentType.HIGHLIGHT -> "Storie in evidenza"
                 ContentType.ALBUM -> "Album foto"
+                ContentType.PROFILE -> "Profilo"
                 ContentType.UNKNOWN -> "Contenuto"
             })
         }
@@ -642,16 +726,50 @@ private fun RecentCard(
     onSaveSingle: (String) -> Unit,
     onDeleteFiles: (List<String>, Boolean) -> Unit,
     categories: List<String> = emptyList(),
-    onToggleCategory: (String) -> Unit = {}
+    onToggleCategory: (String) -> Unit = {},
+    onRetryProfile: () -> Unit = {}
 ) {
     // v1.1.52 (richiesta di Ale): "aggiungi link clicca qui" nel riquadro
     var showAddLinks by remember { mutableStateOf(false) }
     var showSites by remember { mutableStateOf(false) }
+    // v1.1.73 (richiesta di Ale): sezione del profilo aperta nel riquadro
+    // (chip Post/Storie/Evidenze/Profilo) + dialog dei falliti
+    var profileSection by remember { mutableStateOf<String?>(null) }
+    var showFailedDialog by remember { mutableStateOf(false) }
     if (showAddLinks) {
         AddLinksDialog(content, { showAddLinks = false })
     }
     if (showSites) {
         AddLinksDialog(content, { showSites = false }, sitesMode = true)
+    }
+    // v1.1.73: resoconto degli elementi del profilo non scaricati
+    if (showFailedDialog) {
+        AlertDialog(
+            onDismissRequest = { showFailedDialog = false },
+            title = { Text(content.failedItems.size.toString() + " non scaricati") },
+            text = {
+                LazyColumn(Modifier.height(320.dp)) {
+                    items(content.failedItems.size) { i ->
+                        val parti = content.failedItems[i].split("|", limit = 2)
+                        Text(
+                            text = parti[0].take(70) + "\n" + parti.getOrElse(1) { "?" }.take(120),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFEF4444),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showFailedDialog = false
+                    onRetryProfile()
+                }) { Text("Riprova i falliti") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFailedDialog = false }) { Text("Chiudi") }
+            }
+        )
     }
     val baseModifier = if (selected) Modifier.fillMaxWidth().border(
         2.dp, AccentCyan, RoundedCornerShape(20.dp)
@@ -668,13 +786,74 @@ private fun RecentCard(
             modifier = Modifier.fillMaxWidth().padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // v1.1.73 (richiesta di Ale): nome dell'account SOPRA le foto del
+            // post, come in Cronologia (il dato c'e' gia' nel database)
+            if (content.author.isNotBlank()) {
+                Text(
+                    content.author.trim(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            // v1.1.73: chip delle sezioni del profilo (Post/Storie/Evidenze/
+            // Profilo): filtrano le miniature e il viewer di QUESTO riquadro
+            if (content.contentType == ContentType.PROFILE) {
+                val sezioni = listOf("posts", "stories", "highlights", "profile")
+                val etichette = mapOf("posts" to "Post", "stories" to "Storie", "highlights" to "Evidenze", "profile" to "Profilo")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = profileSection == null,
+                        onClick = { profileSection = null },
+                        label = {
+                            Text(
+                                "Tutti (" + content.localPaths.count { !it.endsWith("metadata.txt") && File(it).exists() } + ")",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                    sezioni.forEach { sec ->
+                        val n = content.localPaths.count {
+                            !it.endsWith("metadata.txt") && File(it).exists() && it.contains("/" + sec + "/")
+                        }
+                        if (n > 0) {
+                            FilterChip(
+                                selected = profileSection == sec,
+                                onClick = { profileSection = if (profileSection == sec) null else sec },
+                                label = {
+                                    Text(etichette[sec] + " (" + n + ")", style = MaterialTheme.typography.labelSmall)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            // v1.1.73 (richiesta di Ale): quanti elementi del profilo NON sono
+            // arrivati, sempre visibili: tap = resoconto + Riprova i falliti
+            if (content.failedItems.isNotEmpty()) {
+                Text(
+                    content.failedItems.size.toString() + " non scaricati (tocca per i dettagli)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFEF4444),
+                    modifier = Modifier.combinedClickable(
+                        onClick = { showFailedDialog = true },
+                        onLongClick = { }
+                    )
+                )
+            }
             val hasFiles = content.localPaths.any { File(it).exists() && !it.endsWith("metadata.txt") }
             if (hasFiles) {
                 MediaThumbnails(
                     content = content,
                     onOpenFile = onOpenFile,
                     onSaveSingle = onSaveSingle,
-                    onDeleteFiles = onDeleteFiles
+                    onDeleteFiles = onDeleteFiles,
+                    sectionFilter = if (content.contentType == ContentType.PROFILE) profileSection else null
                 )
             }
             Row(

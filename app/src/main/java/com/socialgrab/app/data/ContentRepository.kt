@@ -56,6 +56,13 @@ class ContentRepository(private val context: Context) {
     suspend fun updateMethod(id: Long, method: String, failedMethods: List<String>) =
         dao.updateMethod(id, method, failedMethods)
 
+    /** v1.1.73: resoconto dei falliti del profilo intero + nome account recuperato */
+    suspend fun updateFailedItems(id: Long, items: List<String>) = dao.updateFailedItems(id, items)
+
+    suspend fun updateAuthor(id: Long, author: String) = dao.updateAuthor(id, author)
+
+    suspend fun getAllOnce(): List<ContentEntity> = dao.getAllOnce()
+
     suspend fun setSavedToGallery(id: Long, saved: Boolean) = dao.setSavedToGallery(id, saved)
     suspend fun setSavedToDownloads(id: Long, saved: Boolean) = dao.setSavedToDownloads(id, saved)
 

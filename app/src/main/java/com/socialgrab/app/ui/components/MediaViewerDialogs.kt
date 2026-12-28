@@ -8,6 +8,9 @@ import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -182,6 +185,36 @@ fun MediaViewerDialog(
         // Scarica/Chiudi salgono sopra la barra quando c'e'.
         var controlsVisible by remember { mutableStateOf(true) }
         var controlsAliveTick by remember { mutableStateOf(0) }
+        // v1.1.73 (richiesta di Ale): quando col tap spariscono le scritte,
+        // sparisce ANCHE la barra di sistema (batteria, notifiche, ora):
+        // immersive mode come Instagram/YouTube. Al ritorno dei controlli la
+        // barra torna; dal bordo col dito si affaccia un momento.
+        val viewerWindow = (androidx.compose.ui.platform.LocalView.current.parent as?
+            androidx.compose.ui.window.DialogWindowProvider)?.window
+        LaunchedEffect(controlsVisible) {
+            val w = viewerWindow ?: return@LaunchedEffect
+            runCatching {
+                androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)?.let { controller ->
+                    controller.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (controlsVisible) {
+                        controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            }
+        }
+        DisposableEffect(viewerWindow) {
+            onDispose {
+                runCatching {
+                    viewerWindow?.let { w ->
+                        androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+                            ?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            }
+        }
         val currentPath = paths[pagerState.currentPage]
         val currentIsVideo = currentPath.endsWith(".mp4", true) || currentPath.endsWith(".webm", true) ||
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
@@ -338,36 +371,50 @@ fun MediaViewerDialog(
                 )
             }
 
-            // contatore file del post (es. "2/5")
-            if (paths.size > 1) {
-                Text(
-                    "${pagerState.currentPage + 1}/${paths.size}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 40.dp)
-                )
+            // contatore file del post (es. "2/5") - v1.1.73: in fade col tap
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                if (paths.size > 1) {
+                    Text(
+                        "${pagerState.currentPage + 1}/${paths.size}",
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 40.dp)
+                    )
+                }
             }
 
             // FIX v1.1.64 (richiesta di Ale): misuro lo spazio che occupa
             // dal fondo la barra Scarica/Chiudi (altezza + padding): la
             // foto non scende mai sotto quella riga
-            ViewerButtons(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
-                onDismiss,
-                onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
-                bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp
-            )
+            // v1.1.73: anche la barra Scarica/Chiudi va in fade col tap
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                ViewerButtons(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
+                    onDismiss,
+                    onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
+                    bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp
+                )
+            }
         }
     }
 }
 
 /**
- * Una pagina del viewer: foto zoomabile o video. Il tap chiude solo per le
- * foto (sul video il tap mostra/nasconde la barra del player), il doppio tap zooma
+ * Una pagina del viewer: foto zoomabile o video. v1.1.73: il tap mostra e
+ * nasconde TUTTE le scritte (foto e video, zoomati o no, barra di sistema
+ * compresa), il doppio tap zooma
  * (richiesta di Ale: il doppio tap zoom DEVE restare).
  */
 @Composable
@@ -492,7 +539,8 @@ private fun ViewerPage(
                     val sideRight = down.position.x > size.width / 2f
                     val slop = 8.dp.toPx()
                     var aborted = false
-                    val held = withTimeoutOrNull(350L) {
+                    // v1.1.73 (richiesta di Ale): finestra del 2x a 450ms
+                    val held = withTimeoutOrNull(450L) {
                         while (true) {
                             val e = awaitPointerEvent()
                             // FIX v1.1.64 (Ale): secondo dito = pizzico, il 2x
@@ -514,8 +562,11 @@ private fun ViewerPage(
                     } == null
                     if (!held || aborted) return@awaitEachGesture
                     holdSide = if (sideRight) 2 else 1
-                    // si tiene finche' il dito resta premuto (se si muova
-                    // troppo, subentra il pan e il 2x si ferma)
+                    // v1.1.73 (richiesta di Ale): una volta partito, il 2x e'
+                    // ATTACCATO al dito finche' non lo alzi: muovere il dito
+                    // NON lo stacca e NON sposta il video (i movimenti li
+                    // consumo io, il pan non vede niente). Si stacca solo col
+                    // dito alzato o col secondo dito (pizzico).
                     while (true) {
                         val e = withTimeoutOrNull(3000L) { awaitPointerEvent() } ?: break
                         // FIX v1.1.64 (Ale): se arriva il secondo dito il 2x
@@ -523,7 +574,7 @@ private fun ViewerPage(
                         if (e.changes.count { it.pressed } > 1) break
                         val c = e.changes.firstOrNull { it.id == down.id }
                         if (c == null || !c.pressed) break
-                        if ((c.position - down.position).getDistance() > slop) break
+                        e.changes.forEach { it.consume() }
                     }
                     holdSide = 0
                 }
@@ -534,7 +585,10 @@ private fun ViewerPage(
                 // NON chiude piu' niente. Si chiude con il tasto Chiudi, il
                 // tasto indietro o trascinando la foto verso il basso.
                 detectTapGestures(
-                    onTap = { if (isVideo) onToggleControls() },
+                    // v1.1.73 (richiesta di Ale): 1 tap = fade di TUTTE le
+                    // scritte (contatore, Scarica/Chiudi, barra del player e
+                    // barra di sistema), su FOTO e VIDEO, zoomati o no
+                    onTap = { onToggleControls() },
                     onDoubleTap = { onDoubleTap(it, size) }
                 )
             }
@@ -571,7 +625,10 @@ private fun ViewerPage(
                             val delta = change.positionChange()
                             if (delta.x != 0f || delta.y != 0f) {
                                 moved += kotlin.math.hypot(delta.x, delta.y)
-                                if (onOneFinger(delta, size) && moved > slop) {
+                                // v1.1.73: col 2x attivo il video NON si sposta
+                                // (il gesto del 2x consuma i movimenti: qui
+                                // c'e' la doppia sicurezza)
+                                if (holdSide == 0 && onOneFinger(delta, size) && moved > slop) {
                                     change.consume()
                                 }
                             }
@@ -726,7 +783,13 @@ private fun ViewerPage(
         // Scarica/Chiudi salgono sopra quando c'e'. Ogni tocco (play/pausa,
         // seekbar col dito) rinnova i 3 secondi: non sparisce piu' mentre
         // la stai usando.
-        if (isVideo && controlsVisible) {
+        if (isVideo) {
+            // v1.1.73: la barra del player va in fade col tap come tutto il resto
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -772,6 +835,7 @@ private fun ViewerPage(
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall
                 )
+            }
             }
         }
     }

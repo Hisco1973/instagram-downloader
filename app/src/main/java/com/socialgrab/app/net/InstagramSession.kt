@@ -199,8 +199,19 @@ class InstagramSession(context: Context) {
                         SessionCheck.Alive("Instagram riconosce la sessione: sei loggato a tutti gli effetti.")
                     loginWall ->
                         SessionCheck.Dead("Instagram rimbalza sulla pagina di login: la sessione non vale piu', rifai il login.")
-                    else ->
-                        SessionCheck.Unknown("Risposta inattesa dalla home (HTTP " + response.code + "): non riesco a verificare ora.")
+                    else -> {
+                        // v1.1.73 (log di Ale del 27/12 16:16): la home IG serve
+                        // HTTP 200 SENZA i marker del viewer e SENZA il muro di
+                        // login anche da loggato: i marker non stanno nell'HTML
+                        // iniziale della home di Instagram. Il vero segnale di
+                        // sessione morta e' il redirect/muro di login (che gli
+                        // anonimi ricevono sempre): 200 senza muro = VIVA.
+                        com.socialgrab.app.core.AppLogger.log(
+                            "SESSIONE",
+                            "checkAlive IG: HTTP 200 senza viewer e senza muro di login: sessione VIVA"
+                        )
+                        SessionCheck.Alive("La home risponde senza muro di login: la sessione vale.")
+                    }
                 }
             }
         } catch (e: Exception) {

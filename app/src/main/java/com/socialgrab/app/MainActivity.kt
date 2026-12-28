@@ -136,6 +136,18 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             if (c != null) showHistory = true
         }
     }
+    // v1.1.73 (richiesta di Ale: "quando clicco sulla notifica deve aprirsi
+    // l'app SEMPRE"): il tap su una notifica chiude la Cronologia se aperta
+    // e torna alla tab Home; poi HomeScreen scrolla e evidenzia il post
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.socialgrab.app.ui.home.ContentFocusBus.goHome.collect { rid ->
+            if (rid != null) {
+                showHistory = false
+                scope.launch { pagerState.scrollToPage(0) }
+                com.socialgrab.app.ui.home.ContentFocusBus.consumedGoHome()
+            }
+        }
+    }
     // v1.1.18: filtro categoria condiviso tra la sezione Categorie e la
     // Cronologia: tocchi una categoria -> Cronologia filtrata su quella
     val categoryFilter = remember { mutableStateOf<String?>(null) }
@@ -194,6 +206,26 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     // il server rifiuta i cookie (sessione scaduta o invalidata da Meta),
     // dialog che propone il login e al Si' apre la WebView giusta.
     val reloginQueue = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+
+    // v1.1.73 (richiesta di Ale): i post VECCHI col nome account mancante
+    // ("Instagram"/"Threads" al posto del nome giusto) si riparano da soli
+    // una volta sola, in secondo piano: un post alla volta, con pace tra le
+    // richieste. I file non si toccano, si aggiunge solo il nome.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("author_backfill_done", false)) {
+            prefs.edit().putBoolean("author_backfill_done", true).apply()
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { com.socialgrab.app.extract.AuthorRecovery.backfill(context) }
+                    .onFailure {
+                        com.socialgrab.app.core.AppLogger.log(
+                            "APP",
+                            "Riparazione nomi non riuscita: " + (it.message ?: "?")
+                        )
+                    }
+            }
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         val app = com.socialgrab.app.SocialGrabApp.get()

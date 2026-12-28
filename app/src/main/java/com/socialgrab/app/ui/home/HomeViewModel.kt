@@ -29,6 +29,15 @@ sealed class HomeEvent {
     data class AskCategoryFolder(val content: ContentEntity) : HomeEvent()
     /** v1.1.41: il link e' gia' stato scaricato in passato (anche mesi fa) */
     data class AlreadyDownloaded(val existing: ContentEntity, val url: String) : HomeEvent()
+    /**
+     * v1.1.73 (richiesta di Ale): scansione del profilo finita: nel dialog ci
+     * sono i numeri (post, storie, evidenze, foto profilo); solo al Si' nasce
+     * il riquadro unico del profilo, al No non si crea niente.
+     */
+    data class AskProfileScan(
+        val scan: com.socialgrab.app.extract.ProfileScan,
+        val url: String
+    ) : HomeEvent()
 }
 
 enum class PendingSave { GALLERY, DOWNLOADS }
@@ -144,6 +153,26 @@ class HomeViewModel : ViewModel() {
                 _events.emit(HomeEvent.AlreadyDownloaded(giaScaricato, url))
                 return@launch
             }
+            // v1.1.73 (richiesta di Ale): link di PROFILO intero -> prima la
+            // scansione (quanti post, storie, evidenze, foto profilo), poi
+            // la domanda: SOLO al Si' nasce il riquadro, al No niente
+            if (info.contentType == com.socialgrab.app.data.ContentType.PROFILE) {
+                _events.emit(HomeEvent.Message("Leggo il profilo, un attimo..."))
+                val scan = try {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        com.socialgrab.app.extract.ProfileGrabber.scan(app, url)
+                    }
+                } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _events.emit(
+                        HomeEvent.Message("Profilo non leggibile: " + (e.message ?: e.javaClass.simpleName))
+                    )
+                    return@launch
+                }
+                _events.emit(HomeEvent.AskProfileScan(scan, url))
+                return@launch
+            }
             doStart(url)
         }
     }
@@ -171,6 +200,43 @@ class HomeViewModel : ViewModel() {
     /** v1.1.41: "Scarica comunque" dal dialog "Gia' scaricato" */
     fun confirmDownloadAnyway(url: String) {
         doStart(url)
+    }
+
+    /**
+     * v1.1.73: "Si', scarica tutto" del dialog del profilo: nasce il riquadro
+     * unico (contentType PROFILE) e parte il grabber.
+     */
+    fun confirmProfileDownload(url: String) {
+        doStart(url)
+    }
+
+    /**
+     * v1.1.73: "Riprova i falliti" del riquadro profilo: il riquadro NON si
+     * resetta (i file gia' scaricati restano), si rilancia il grabber sullo
+     * STESSO record: il manifest salta i gia' scaricati e riprova i falliti.
+     */
+    fun retryProfile(content: ContentEntity) {
+        viewModelScope.launch {
+            val giaInCorso = recent.value.any {
+                it.id == content.id && (
+                    it.status == ContentStatus.QUEUED ||
+                        it.status == ContentStatus.EXTRACTING ||
+                        it.status == ContentStatus.DOWNLOADING
+                    )
+            }
+            if (giaInCorso) {
+                _events.emit(HomeEvent.Message("Questo profilo e' gia' in corso: aspetta che finisca"))
+                return@launch
+            }
+            com.socialgrab.app.core.AppLogger.log("HOME", "Riprovo i falliti del profilo #${content.id}")
+            repo.updateExtraction(
+                content.id, ContentStatus.QUEUED, null, content.localPaths, content.thumbnailPath,
+                content.contentType, content.caption, content.author,
+                content.postedAt, content.likes, false
+            )
+            DownloadScheduler.enqueue(app, content.id, content.originalUrl)
+            _events.emit(HomeEvent.Message("Riprova dei falliti avviata nello stesso riquadro"))
+        }
     }
 
     /**

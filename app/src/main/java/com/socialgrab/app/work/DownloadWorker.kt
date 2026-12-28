@@ -78,6 +78,13 @@ class DownloadWorker(
             // si va avanti come worker normale
             AppLogger.log("WORKER", "Foreground non attivabile (${e.message}): continuo in background")
         }
+        // v1.1.73 (richiesta di Ale): il PROFILO intero vive in UN riquadro
+        // solo: questo record non passa dall'estrazione del singolo post, ha
+        // un suo giro dedicato (scansione + scarico a sezioni + resoconto)
+        val recordEsistente = runCatching { repo.getById(recordId) }.getOrNull()
+        if (recordEsistente?.contentType == com.socialgrab.app.data.ContentType.PROFILE) {
+            return@withContext runProfileJob(recordId, url)
+        }
         try {
             showProgressNotification(recordId.toInt(), "Estrazione del contenuto in corso...")
             repo.updateExtraction(
@@ -233,8 +240,22 @@ class DownloadWorker(
             // SUONO (canale HIGH) che dice QUANTI file e di CHE ACCOUNT:
             // "Scaricati 2 file di pucchiacca2010". Id per-record cosi'
             // piu' download finiti = piu' notifiche, non l'ultima che sovrascrive.
+            // v1.1.73 (richiesta di Ale: "prima scarichi tutto, DOPO controlli
+            // il nome"): i file sono gia' in tasca; se l'estrattore non ha
+            // trovato il nome dell'account, ADESSO parte il recupero dedicato
+            // (embed/crawler per Instagram, link/crawler per Threads)
+            var author = content.author.trim()
+            if (author.isBlank()) {
+                val recovered = runCatching {
+                    com.socialgrab.app.extract.AuthorRecovery.recoverAuthor(applicationContext, url)
+                }.getOrNull()
+                if (!recovered.isNullOrBlank()) {
+                    author = recovered.trim()
+                    runCatching { repo.updateAuthor(recordId, author) }
+                    AppLogger.log("WORKER", "Nome account recuperato a scarico finito: " + author)
+                }
+            }
             val fileCount = paths.size
-            val author = content.author.trim()
             val doneText = when {
                 author.isBlank() && fileCount == 1 -> "Scaricato 1 file"
                 author.isBlank() -> "Scaricati $fileCount file"
@@ -468,6 +489,118 @@ class DownloadWorker(
         else -> "Sconosciuta"
     }
 
+    /**
+     * v1.1.73 (richiesta di Ale): profilo INTERO in UN riquadro solo. Il
+     * grabber scandisce il profilo (post, storie, evidenze, foto profilo),
+     * scarica tutto dentro la cartella del record divisa in sezioni e il
+     * riquadro si riempie in tempo reale. I falliti finiscono nel resoconto
+     * ("N non scaricati", tap = dettagli + Riprova i falliti).
+     */
+    private suspend fun runProfileJob(recordId: Long, url: String): Result {
+        val repo = ContentRepository(applicationContext)
+        showProgressNotification(recordId.toInt(), "Lettura del profilo in corso...")
+        val scan = try {
+            com.socialgrab.app.extract.ProfileGrabber.scan(applicationContext, url)
+        } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val msg = "Profilo non leggibile: " + (e.message ?: e.javaClass.simpleName)
+            AppLogger.log("WORKER", msg)
+            repo.updateExtraction(
+                recordId, ContentStatus.ERROR, msg, emptyList(), null,
+                com.socialgrab.app.data.ContentType.PROFILE, "", "", "", 0, false
+            )
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Profilo non scaricato", msg.take(140))
+            cancelProgressNotification(recordId)
+            return Result.failure()
+        }
+        AppLogger.log(
+            "WORKER",
+            "Profilo @" + scan.username + ": " + scan.postUrls.size + " post, storie=" +
+                scan.storyCount + ", evidenze=" + scan.highlights.size
+        )
+        repo.updateExtraction(
+            recordId, ContentStatus.EXTRACTING, null, emptyList(), null,
+            com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+        )
+        val esito = try {
+            com.socialgrab.app.extract.ProfileGrabber.downloadProfile(applicationContext, recordId, scan) { pathsFinora, done, total, failed ->
+                showProgressNotification(
+                    recordId.toInt(),
+                    "Profilo @" + scan.username + ": " + done + "/" + total +
+                        (if (failed > 0) " (falliti: " + failed + ")" else "")
+                )
+                runCatching {
+                    if (pathsFinora.isNotEmpty()) {
+                        repo.updateExtraction(
+                            recordId, ContentStatus.DOWNLOADING, null, pathsFinora, null,
+                            com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+                        )
+                    }
+                }
+            }
+        } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val msg = "Profilo interrotto: " + (e.message ?: e.javaClass.simpleName)
+            AppLogger.log("WORKER", msg)
+            repo.updateExtraction(
+                recordId, ContentStatus.ERROR, msg, emptyList(), null,
+                com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+            )
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Profilo non scaricato", msg.take(140))
+            cancelProgressNotification(recordId)
+            return Result.failure()
+        }
+        val paths = esito.first
+        val failures = esito.second
+        cancelProgressNotification(recordId)
+        if (paths.isEmpty()) {
+            val msg = "Profilo non scaricato: nessun file (privato, bloccato o tutti gli elementi falliti)"
+            repo.updateExtraction(
+                recordId, ContentStatus.ERROR, msg, emptyList(), null,
+                com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+            )
+            repo.updateFailedItems(recordId, failures)
+            showErrorNotification(recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(), "Profilo non scaricato", msg.take(140))
+            return Result.failure()
+        }
+        // cover leggera per la card, dal primo file arrivato
+        var thumb: String? = null
+        runCatching {
+            val firstPhoto = paths.firstOrNull { !it.endsWith(".mp4") && !it.endsWith(".webm") } ?: paths.first()
+            val cover = File(File(File(applicationContext.filesDir, "thumbs"), recordId.toString()), "cover.jpg")
+            val isVid = firstPhoto.endsWith(".mp4") || firstPhoto.endsWith(".webm")
+            if (com.socialgrab.app.util.ThumbnailGenerator.generate(File(firstPhoto), cover, isVid)) {
+                thumb = cover.absolutePath
+            }
+        }
+        if (failures.isEmpty()) {
+            repo.updateExtraction(
+                recordId, ContentStatus.SAVED_LOCALLY, null, paths, thumb,
+                com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+            )
+            repo.updateFailedItems(recordId, emptyList())
+            showDoneNotification(
+                recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
+                "Profilo @" + scan.username + " completo: " + paths.size + " file"
+            )
+        } else {
+            repo.updateExtraction(
+                recordId, ContentStatus.SAVED_LOCALLY,
+                failures.size.toString() + " elementi del profilo non scaricati (tocca per i dettagli)",
+                paths, thumb,
+                com.socialgrab.app.data.ContentType.PROFILE, "", scan.username, "", 0, false
+            )
+            repo.updateFailedItems(recordId, failures)
+            showDoneNotification(
+                recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
+                "Profilo @" + scan.username + ": " + paths.size + " file (" + failures.size + " non scaricati)"
+            )
+        }
+        return Result.success()
+    }
+
     private fun contentIntent(): PendingIntent =
         PendingIntent.getActivity(
             applicationContext, 0,
@@ -533,10 +666,9 @@ class DownloadWorker(
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent(recordId))
-            // v1.1.62 (richiesta di Ale): la notifica RESTA nell'area
-            // notifiche (niente auto-cancel, niente timeout): la leva Ale
-            // lui quando ha visto com'e' andato quel post
-            .setAutoCancel(false)
+            // v1.1.73 (richiesta di Ale): il tap sulla notifica la TOGLIE
+            // dall'area notifiche (auto-cancel) e apre l'app sul post
+            .setAutoCancel(true)
             .build()
         notifySafe(id, notification)
     }
@@ -555,10 +687,9 @@ class DownloadWorker(
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent(recordId))
-            // v1.1.62 (richiesta di Ale): anche le notifiche di errore
-            // RESTANO: cosi' si capisce chi e' fallito e chi no anche
-            // dopo tanto tempo, e il tap apre il post giusto
-            .setAutoCancel(false)
+            // v1.1.73 (richiesta di Ale): il tap sulla notifica di errore la
+            // toglie dall'area notifiche e apre l'app sul post giusto
+            .setAutoCancel(true)
             .build()
         notifySafe(id, notification)
     }

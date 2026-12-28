@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.TypeConverters
 
-@Database(entities = [ContentEntity::class, CategoryEntity::class], version = 3, exportSchema = false)
+@Database(entities = [ContentEntity::class, CategoryEntity::class], version = 4, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun contentDao(): ContentDao
@@ -46,13 +46,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v1.1.73: migrazione 3 -> 4 NON distruttiva (colonna failedItems
+         * nei contents, per il resoconto dei falliti del profilo intero).
+         * La cronologia esistente non si tocca.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `contents` ADD COLUMN `failedItems` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "socialgrab.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).fallbackToDestructiveMigration()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration()
                     .build().also { instance = it }
             }
     }

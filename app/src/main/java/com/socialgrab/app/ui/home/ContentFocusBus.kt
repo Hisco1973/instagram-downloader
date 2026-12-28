@@ -30,8 +30,22 @@ object ContentFocusBus {
      */
     val pendingRecordId = MutableStateFlow<Long?>(null)
 
+    /**
+     * v1.1.73 (richiesta di Ale: "quando clicco sulla notifica deve aprirsi
+     * l'app SEMPRE, non solo se sono gia' in Home"): segnale per SocialGrabApp,
+     * che chiude la Cronologia se aperta e torna alla tab Home. Vive separato
+     * da pendingRecordId perche' il consumatore e' diverso: niente gara con
+     * HomeScreen, che consuma l'altro.
+     */
+    val goHome = MutableStateFlow<Long?>(null)
+
     fun requestRecordFocus(id: Long) {
         pendingRecordId.value = id
+        goHome.value = id
+    }
+
+    fun consumedGoHome() {
+        goHome.value = null
     }
 
     fun consumedRecordId() {
