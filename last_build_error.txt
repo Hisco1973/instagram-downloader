@@ -22,9 +22,9 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:mapReleaseSourceSetPaths
 > Task :app:generateReleaseResources
 > Task :app:packageReleaseResources
-> Task :app:mergeReleaseResources
 > Task :app:createReleaseCompatibleScreenManifests
 > Task :app:extractDeepLinksRelease
+> Task :app:mergeReleaseResources
 > Task :app:parseReleaseLocalResources
 > Task :app:processReleaseMainManifest
 > Task :app:processReleaseManifest
@@ -35,19 +35,19 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:stripReleaseDebugSymbols NO-SOURCE
 > Task :app:extractReleaseNativeSymbolTables NO-SOURCE
 > Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
-> Task :app:processReleaseManifestForPackage
-> Task :app:checkReleaseDuplicateClasses
 > Task :app:desugarReleaseFileDependencies
 > Task :app:mergeReleaseStartupProfile
-> Task :app:processReleaseResources
-> Task :app:mergeExtDexRelease
+> Task :app:checkReleaseDuplicateClasses
 > Task :app:mergeReleaseArtProfile
+> Task :app:processReleaseManifestForPackage
+> Task :app:mergeExtDexRelease
 > Task :app:mergeReleaseShaders
 > Task :app:compileReleaseShaders NO-SOURCE
 > Task :app:generateReleaseAssets UP-TO-DATE
 > Task :app:mergeReleaseAssets
 > Task :app:compressReleaseAssets
 > Task :app:extractReleaseVersionControlInfo
+> Task :app:processReleaseResources
 > Task :app:collectReleaseDependencies
 > Task :app:sdkReleaseDependencyData
 > Task :app:validateSigningRelease
@@ -57,71 +57,7 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:kspReleaseKotlin
 
 > Task :app:compileReleaseKotlin FAILED
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:219:58 Unresolved reference: AuthorRecovery
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:223:66 Unresolved reference: it
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:320:91 Unresolved reference: it
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:332:30 Overload resolution ambiguity: 
-public inline fun <T> Iterable<TypeVariable(T)>.forEach(action: (TypeVariable(T)) -> Unit): Unit defined in kotlin.collections
-public inline fun <K, V> Map<out TypeVariable(K), TypeVariable(V)>.forEach(action: (Map.Entry<TypeVariable(K), TypeVariable(V)>) -> Unit): Unit defined in kotlin.collections
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:332:40 Cannot infer a type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:333:25 Overload resolution ambiguity: 
-public fun Text(text: AnnotatedString, modifier: Modifier = ..., color: Color = ..., fontSize: TextUnit = ..., fontStyle: FontStyle? = ..., fontWeight: FontWeight? = ..., fontFamily: FontFamily? = ..., letterSpacing: TextUnit = ..., textDecoration: TextDecoration? = ..., textAlign: TextAlign? = ..., lineHeight: TextUnit = ..., overflow: TextOverflow = ..., softWrap: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., inlineContent: Map<String, InlineTextContent> = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., style: TextStyle = ...): Unit defined in androidx.compose.material3
-public fun Text(text: String, modifier: Modifier = ..., color: Color = ..., fontSize: TextUnit = ..., fontStyle: FontStyle? = ..., fontWeight: FontWeight? = ..., fontFamily: FontFamily? = ..., letterSpacing: TextUnit = ..., textDecoration: TextDecoration? = ..., textAlign: TextAlign? = ..., lineHeight: TextUnit = ..., overflow: TextOverflow = ..., softWrap: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., onTextLayout: ((TextLayoutResult) -> Unit)? = ..., style: TextStyle = ...): Unit defined in androidx.compose.material3
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:335:51 @Composable invocations can only happen from the context of a @Composable function
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeScreen.kt:336:51 @Composable invocations can only happen from the context of a @Composable function
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeViewModel.kt:38:46 Unresolved reference: ProfileScan
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/home/HomeViewModel.kt:163:52 Unresolved reference: ProfileGrabber
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:250:48 Unresolved reference: AuthorRecovery
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:503:40 Unresolved reference: ProfileGrabber
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:519:32 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:519:55 Unresolved reference: postUrls
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:520:22 Unresolved reference: storyCount
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:520:56 Unresolved reference: highlights
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:524:67 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:527:40 Unresolved reference: ProfileGrabber
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:527:109 Cannot infer a type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:527:122 Cannot infer a type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:527:128 Cannot infer a type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:527:135 Cannot infer a type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:530:40 Unresolved reference: username
 e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:535:30 Suspension functions can be called only within coroutine body
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:537:83 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:549:71 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:555:27 Function invocation 'first(...)' expected
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:555:27 Overload resolution ambiguity: 
-public fun <T> Array<out TypeVariable(T)>.first(): TypeVariable(T) defined in kotlin.collections
-public fun BooleanArray.first(): Boolean defined in kotlin.collections
-public fun ByteArray.first(): Byte defined in kotlin.collections
-public fun CharArray.first(): Char defined in kotlin.collections
-public fun CharSequence.first(): Char defined in kotlin.text
-public fun DoubleArray.first(): Double defined in kotlin.collections
-public fun FloatArray.first(): Float defined in kotlin.collections
-public fun IntArray.first(): Int defined in kotlin.collections
-public fun LongArray.first(): Long defined in kotlin.collections
-public fun ShortArray.first(): Short defined in kotlin.collections
-public inline fun UByteArray.first(): UByte defined in kotlin.collections
-public inline fun UIntArray.first(): UInt defined in kotlin.collections
-public inline fun ULongArray.first(): ULong defined in kotlin.collections
-public inline fun UShortArray.first(): UShort defined in kotlin.collections
-public fun <T> Iterable<TypeVariable(T)>.first(): TypeVariable(T) defined in kotlin.collections
-public fun <T> List<TypeVariable(T)>.first(): TypeVariable(T) defined in kotlin.collections
-public fun CharProgression.first(): Char defined in kotlin.ranges
-public fun IntProgression.first(): Int defined in kotlin.ranges
-public fun LongProgression.first(): Long defined in kotlin.ranges
-public fun UIntProgression.first(): UInt defined in kotlin.ranges
-public fun ULongProgression.first(): ULong defined in kotlin.ranges
-public fun <T> Sequence<TypeVariable(T)>.first(): TypeVariable(T) defined in kotlin.sequences
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:556:30 Unresolved reference: second
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:562:71 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:571:51 Unresolved reference: it
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:571:75 Unresolved reference: it
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:574:69 Overload resolution ambiguity: 
-public constructor File(p0: URI!) defined in java.io.File
-public constructor File(p0: String!) defined in java.io.File
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:581:71 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:586:36 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:593:71 Unresolved reference: username
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/work/DownloadWorker.kt:598:36 Unresolved reference: username
 
 FAILURE: Build failed with an exception.
 
@@ -167,6 +103,36 @@ org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:com
 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:463)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:380)
+	at org.gradle.execution.plan.DefaultPlanExecutor.process(DefaultPlanExecutor.java:116)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.executeWithServices(DefaultTaskExecutionGraph.java:138)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.execute(DefaultTaskExecutionGraph.java:123)
+	at org.gradle.execution.SelectedTaskExecutionAction.execute(SelectedTaskExecutionAction.java:35)
+	at org.gradle.execution.DryRunBuildExecutionAction.execute(DryRunBuildExecutionAction.java:51)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:54)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:43)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:200)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:195)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:73)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor.execute(BuildOperationFiringBuildWorkerExecutor.java:40)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.lambda$executeTasks$10(DefaultBuildLifecycleController.java:313)
+	at org.gradle.internal.model.StateTransitionController.doTransition(StateTransitionController.java:266)
+	at org.gradle.internal.model.StateTransitionController.lambda$tryTransition$8(StateTransitionController.java:177)
+	at org.gradle.internal.work.DefaultSynchronizer.withLock(DefaultSynchronizer.java:44)
+	at org.gradle.internal.model.StateTransitionController.tryTransition(StateTransitionController.java:177)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.executeTasks(DefaultBuildLifecycleController.java:304)
+	at org.gradle.internal.build.DefaultBuildWorkGraphController$DefaultBuildWorkGraph.runWork(DefaultBuildWorkGraphController.java:220)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:264)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:128)
+	at org.gradle.composite.internal.DefaultBuildController.doRun(DefaultBuildController.java:181)
+	at org.gradle.composite.internal.DefaultBuildController.access$000(DefaultBuildController.java:50)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.lambda$run$0(DefaultBuildController.java:198)
+	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.run(DefaultBuildController.java:198)
 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
 Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
@@ -294,6 +260,36 @@ Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionExcept
 	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:463)
 	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:380)
+	at org.gradle.execution.plan.DefaultPlanExecutor.process(DefaultPlanExecutor.java:116)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.executeWithServices(DefaultTaskExecutionGraph.java:138)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph.execute(DefaultTaskExecutionGraph.java:123)
+	at org.gradle.execution.SelectedTaskExecutionAction.execute(SelectedTaskExecutionAction.java:35)
+	at org.gradle.execution.DryRunBuildExecutionAction.execute(DryRunBuildExecutionAction.java:51)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:54)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor$ExecuteTasks.call(BuildOperationFiringBuildWorkerExecutor.java:43)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:200)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:195)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:157)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.internal.operations.DefaultBuildOperationExecutor.call(DefaultBuildOperationExecutor.java:73)
+	at org.gradle.execution.BuildOperationFiringBuildWorkerExecutor.execute(BuildOperationFiringBuildWorkerExecutor.java:40)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.lambda$executeTasks$10(DefaultBuildLifecycleController.java:313)
+	at org.gradle.internal.model.StateTransitionController.doTransition(StateTransitionController.java:266)
+	at org.gradle.internal.model.StateTransitionController.lambda$tryTransition$8(StateTransitionController.java:177)
+	at org.gradle.internal.work.DefaultSynchronizer.withLock(DefaultSynchronizer.java:44)
+	at org.gradle.internal.model.StateTransitionController.tryTransition(StateTransitionController.java:177)
+	at org.gradle.internal.build.DefaultBuildLifecycleController.executeTasks(DefaultBuildLifecycleController.java:304)
+	at org.gradle.internal.build.DefaultBuildWorkGraphController$DefaultBuildWorkGraph.runWork(DefaultBuildWorkGraphController.java:220)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:264)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:128)
+	at org.gradle.composite.internal.DefaultBuildController.doRun(DefaultBuildController.java:181)
+	at org.gradle.composite.internal.DefaultBuildController.access$000(DefaultBuildController.java:50)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.lambda$run$0(DefaultBuildController.java:198)
+	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:80)
+	at org.gradle.composite.internal.DefaultBuildController$BuildOpRunnable.run(DefaultBuildController.java:198)
 	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
 Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilation error. See log for more details
@@ -330,5 +326,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 2m 5s
+BUILD FAILED in 2m 43s
 36 actionable tasks: 36 executed
