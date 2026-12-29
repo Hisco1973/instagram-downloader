@@ -221,7 +221,8 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                         .setStyle(
                             androidx.core.app.NotificationCompat.BigTextStyle().bigText(
                                 "Trovati " + ask.scan.postUrls.size + " post di @" + ask.scan.username +
-                                    " (il profilo ne dichiara " + ask.scan.totalPosts + ")" +
+                                    (if (ask.scan.totalPosts > ask.scan.postUrls.size)
+                                        " (il profilo ne dichiara " + ask.scan.totalPosts + ")" else "") +
                                     ": tocca per decidere se scaricare"
                             )
                         )
