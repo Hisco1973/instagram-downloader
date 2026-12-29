@@ -779,12 +779,12 @@ class InstagramExtractor(
             val item = json.optJSONArray("items")?.optJSONObject(0)
                 ?: json.optJSONObject("item")
                 ?: return null
-            return runCatching { parseProductInfo(item) }.getOrNull()
+            return runCatching { parseProductInfo(item, usedAccount = withSession) }.getOrNull()
         }
     }
 
     /** Converte il "product info" (struttura app: video_versions, image_versions2, carousel_media). */
-    private fun parseProductInfo(product: JSONObject): ExtractedContent {
+    private fun parseProductInfo(product: JSONObject, usedAccount: Boolean = false): ExtractedContent {
         val product = if (product.has("if_not_gated_logged_out")) {
             product.optJSONObject("if_not_gated_logged_out") ?: product
         } else product
@@ -813,7 +813,7 @@ class InstagramExtractor(
             hasVideo -> ContentType.VIDEO
             else -> ContentType.PHOTO
         }
-        return ExtractedContent(media, caption, author, postedAt, likes, type, usedAccount = withSession)
+        return ExtractedContent(media, caption, author, postedAt, likes, type, usedAccount = usedAccount)
     }
 
     private fun addApiMedia(out: MutableList<MediaItem>, node: JSONObject) {
