@@ -125,8 +125,9 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     var viewerIndex by remember { mutableStateOf(0) }
     var showCategoryFolderDialog by remember { mutableStateOf<ContentEntity?>(null) }
     var showCategoryPicker by remember { mutableStateOf(false) }
-    // v1.1.73 (richiesta di Ale): scansione del profilo prima di scaricare
-    var profileScan by remember { mutableStateOf<HomeEvent.AskProfileScan?>(null) }
+    // v1.1.74: il dialog del profilo non vive piu' qui (si perdeva quando la
+    // tab Home non era composta): lo mostra MainActivity sopra OGNI
+    // schermata, via ContentFocusBus.profileAsk
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -180,7 +181,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                 is HomeEvent.ConfirmDelete -> showDeleteDialog = event.content
                 is HomeEvent.AskCategoryFolder -> showCategoryFolderDialog = event.content
                 is HomeEvent.AlreadyDownloaded -> alreadyDownloaded = event
-                is HomeEvent.AskProfileScan -> profileScan = event
             }
         }
     }
@@ -205,6 +205,17 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // si apre in Home e la lista scrolla sul post di quella notifica,
     // evidenziato per qualche secondo (bordo come la selezione)
     var highlightId by remember { mutableStateOf<Long?>(null) }
+    // v1.1.74 (bug segnalato da Ale: "il post resta evidenziato e non si
+    // toglie mai, pure riaprendo l'app o cliccando un'altra notifica"):
+    // l'auto-spegnimento del bordo vive in un LaunchedEffect a SE', con chiave
+    // highlightId: prima era incatenato allo stesso coroutine dello scroll,
+    // che moriva a meta' se lo scroll animato veniva interrotto e cosi' il
+    // delay(3000) + highlightId = null non partivano MAI
+    LaunchedEffect(highlightId) {
+        val acceso = highlightId ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(3000)
+        if (highlightId == acceso) highlightId = null
+    }
     LaunchedEffect(Unit) {
         com.socialgrab.app.ui.home.ContentFocusBus.pendingRecordId.collect { rid ->
             if (rid != null) {
@@ -232,11 +243,22 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
                         kotlinx.coroutines.delay(50)
                     }
                     highlightId = rid
-                    listState.animateScrollToItem(3 + idx)
+                    // v1.1.74: lo scroll animato puo' essere interrotto dal
+                    // dito (l'eccezione ammazzava il coroutine PRIMA del
+                    // consumedRecordId e il rid restava appiccicato): try/catch
+                    // con fallback allo scroll secco
+                    try {
+                        listState.animateScrollToItem(3 + idx)
+                    } catch (e: Exception) {
+                        runCatching { listState.scrollToItem(3 + idx) }
+                    }
                 }
-                com.socialgrab.app.ui.home.ContentFocusBus.consumedRecordId()
-                kotlinx.coroutines.delay(3000)
-                if (highlightId == rid) highlightId = null
+                // v1.1.74: il record si consuma SOLO se e' ancora quello in
+                // coda: una seconda notifica arrivata mentre si scrollava la
+                // prima non deve essere cancellata dal collector della prima
+                if (com.socialgrab.app.ui.home.ContentFocusBus.pendingRecordId.value == rid) {
+                    com.socialgrab.app.ui.home.ContentFocusBus.consumedRecordId()
+                }
             }
         }
     }
@@ -291,61 +313,6 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { alreadyDownloaded = null }) { Text("Annulla") }
-            }
-        )
-    }
-
-    // v1.1.73 (richiesta di Ale): il profilo si scarica SOLO dopo la sua OK:
-    // prima la scansione dice quanti post/storie/evidenze/foto profilo ha
-    // trovato, al NO non nasce nessun riquadro
-    profileScan?.let { ev ->
-        val sc = ev.scan
-        AlertDialog(
-            onDismissRequest = { profileScan = null },
-            title = { Text("Scaricare il profilo @${sc.username}?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Trovati nel profilo:", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Post: " + sc.postUrls.size +
-                            (if (sc.totalPosts > sc.postUrls.size) " (il profilo ne dichiara " + sc.totalPosts + ")" else ""),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Storie: " + if (sc.storyCount >= 0) sc.storyCount.toString() else "serve il login",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Evidenze: " + sc.highlights.size +
-                            (if (sc.highlights.isNotEmpty()) " (" + sc.highlights.sumOf { it.mediaCount } + " item)" else ""),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Foto profilo: " + if (sc.profilePicUrl != null) "si" else "no",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Tutto in UN riquadro solo, diviso in sezioni (Post, Storie, Evidenze, Profilo).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    sc.notes.forEach { nota ->
-                        Text(
-                            nota,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    profileScan = null
-                    viewModel.confirmProfileDownload(ev.url)
-                }) { Text("Si', scarica tutto") }
-            },
-            dismissButton = {
-                TextButton(onClick = { profileScan = null }) { Text("No") }
             }
         )
     }

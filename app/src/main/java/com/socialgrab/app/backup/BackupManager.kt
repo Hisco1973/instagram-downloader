@@ -77,7 +77,9 @@ object BackupManager {
         val createdAt: Long,
         val categories: List<String>,
         val method: String,
-        val failedMethods: List<String>
+        val failedMethods: List<String>,
+        val failedItems: List<String>,
+        val accountUsed: Boolean
     )
 
     class BackupCategory(val name: String, val createdAt: Long)
@@ -195,6 +197,9 @@ object BackupManager {
             .put("categories", JSONArray(p.categories))
             .put("method", p.method)
             .put("failedMethods", JSONArray(p.failedMethods))
+            // v1.1.74: anche i falliti del profilo e il flag "account usato"
+            .put("failedItems", JSONArray(p.failedItems))
+            .put("accountUsed", p.accountUsed)
     }
 
     private fun settingsToJson(appContext: Context): JSONObject {
@@ -307,6 +312,13 @@ object BackupManager {
                 val failed = mutableListOf<String>()
                 val fm = o.getJSONArray("failedMethods")
                 for (j in 0 until fm.length()) failed.add(fm.getString(j))
+                // v1.1.74: nei backup vecchi non ci sono: default vuoto/false
+                val failedItems = mutableListOf<String>()
+                if (o.has("failedItems")) {
+                    val fi = o.getJSONArray("failedItems")
+                    for (j in 0 until fi.length()) failedItems.add(fi.getString(j))
+                }
+                val accountUsed = o.optBoolean("accountUsed", false)
                 out.add(
                     BackupPost(
                         id = o.getLong("id"),
@@ -329,7 +341,9 @@ object BackupManager {
                         createdAt = o.optLong("createdAt", 0L),
                         categories = cats,
                         method = o.optString("method", ""),
-                        failedMethods = failed
+                        failedMethods = failed,
+                        failedItems = failedItems,
+                        accountUsed = accountUsed
                     )
                 )
             } catch (e: BackupException) {
@@ -523,7 +537,9 @@ object BackupManager {
             createdAt = createdAt,
             categories = categories,
             method = method,
-            failedMethods = failedMethods
+            failedMethods = failedMethods,
+            failedItems = failedItems,
+            accountUsed = accountUsed
         )
     }
 

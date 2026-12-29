@@ -976,6 +976,13 @@ private fun DetailDialog(
                 if (content.failedMethods.isNotEmpty()) {
                     LabeledText("Metodi falliti", content.failedMethods.joinToString("\n"))
                 }
+                // v1.1.74 (richiesta di Ale: "voglio sapere se hai usato o no
+                // il mio account per scaricare la roba"): riga esplicita nel
+                // dettaglio del post
+                LabeledText(
+                    "Il tuo account",
+                    if (content.accountUsed) "USATO per scaricare questo post" else "non usato (scaricato da anonimo)"
+                )
                 if (content.savedToGallery) LabeledText("In galleria", "sì")
                 content.errorMessage?.let { LabeledText("Errore", it) }
                 Spacer(Modifier.height(8.dp))

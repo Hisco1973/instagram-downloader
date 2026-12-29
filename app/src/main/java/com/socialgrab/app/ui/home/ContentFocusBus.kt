@@ -4,6 +4,19 @@ import com.socialgrab.app.data.ContentEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
+ * v1.1.74 (richiesta di Ale): risultato della scansione profilo pronto per
+ * la domanda "scaricare tutto?". Vive in un StateFlow (non piu' nell'evento
+ * SharedFlow della Home, che si PERDEVA quando la tab Home non era composta:
+ * Ale in Impostazioni non vedeva mai il dialog). Lo raccoglie MainActivity,
+ * che e' composta SEMPRE: dialog sopra qualsiasi schermata se l'app e' aperta,
+ * notifica se l'app e' in background.
+ */
+data class ProfileAsk(
+    val scan: com.socialgrab.app.extract.ProfileScan,
+    val url: String
+)
+
+/**
  * FIX v1.1.45 (richiesta di Ale): un tap su un post della Home apre il
  * dettaglio dello stesso post in Cronologia. Il bus porta l'entity dalla
  * Home (che la ha gia' in mano) alla HistoryScreen (che potrebbe non
@@ -42,6 +55,21 @@ object ContentFocusBus {
     fun requestRecordFocus(id: Long) {
         pendingRecordId.value = id
         goHome.value = id
+    }
+
+    /**
+     * v1.1.74: la scansione profilo e' finita e aspetta la risposta di Ale.
+     * StateFlow: l'evento NON si perde anche se nessuna schermata sta
+     * ascoltando in questo momento.
+     */
+    val profileAsk = MutableStateFlow<ProfileAsk?>(null)
+
+    fun requestProfileAsk(scan: com.socialgrab.app.extract.ProfileScan, url: String) {
+        profileAsk.value = ProfileAsk(scan, url)
+    }
+
+    fun consumedProfileAsk() {
+        profileAsk.value = null
     }
 
     fun consumedGoHome() {

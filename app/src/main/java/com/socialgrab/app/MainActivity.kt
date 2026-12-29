@@ -48,6 +48,7 @@ import com.socialgrab.app.extract.LinkParser
 import com.socialgrab.app.net.InstagramSession
 import com.socialgrab.app.ui.history.HistoryScreen
 import com.socialgrab.app.ui.home.HomeScreen
+import com.socialgrab.app.ui.home.HomeViewModel
 import com.socialgrab.app.ui.categories.CategoriesScreen
 import com.socialgrab.app.ui.home.SharedLinkBus
 import com.socialgrab.app.ui.settings.InstagramLoginActivity
@@ -128,6 +129,33 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     var showHistory by remember { mutableStateOf(false) }
 
+    // v1.1.74 (richiesta di Ale): "se sto nelle impostazioni o categorie o
+    // cronologia o qualsiasi altro e vado indietro, l'app deve tornare nella
+    // home, se poi dalla home ripeto indietro allora si chiude, se invece
+    // sono gia' nella home la prima volta che faccio indietro esce l'avviso
+    // premi un'altra volta per chiudere". Questo BackHandler globale e'
+    // composto PRIMA di quelli interni (Cronologia, selezione multipla,
+    // dialog): cosi' quando c'e' un handler piu' specifico vince lui,
+    // altrimenti vince questo.
+    var lastBackPress by remember { mutableStateOf(0L) }
+    androidx.activity.compose.BackHandler {
+        if (pagerState.currentPage != 0) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        } else {
+            val adesso = System.currentTimeMillis()
+            if (adesso - lastBackPress < 2000) {
+                (context as? android.app.Activity)?.finish()
+            } else {
+                lastBackPress = adesso
+                android.widget.Toast.makeText(
+                    context,
+                    "Premi un'altra volta indietro per chiudere",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     // FIX v1.1.45 (richiesta di Ale): tap su un post della Home → dettaglio
     // dello stesso post in Cronologia: qui si scrolla sulla tab giusta, il
     // dettaglio lo apre HistoryScreen ascoltando il bus
@@ -152,9 +180,130 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     // Cronologia: tocchi una categoria -> Cronologia filtrata su quella
     val categoryFilter = remember { mutableStateOf<String?>(null) }
 
+    // ================ v1.1.74: DIALOG DEL PROFILO OVUNQUE ================
+    // (richiesta di Ale: "se l'app e' aperta ovunque sono mi esce sta dialogo
+    // da vedere, ma se sta in background mi fa uscire una notifica che se
+    // clicco apro l'app e mi esce sta dialogo")
+    // La stessa istanza del ViewModel della Home (stesso owner activity):
+    // il Si' del dialog parte con la stessa logica di sempre.
+    val homeViewModel: HomeViewModel = androidx.lifecycle.viewmodel.compose.viewModel { HomeViewModel() }
+    // l'app e' in primo piano? (per decidere se mostrare il dialog o la
+    // notifica quando la scansione finisce)
+    var appInPrimoPiano by remember { mutableStateOf(true) }
+    val lifecycleOwnerMain = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwnerMain) {
+        val osservatore = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> appInPrimoPiano = true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> appInPrimoPiano = false
+                else -> {}
+            }
+        }
+        lifecycleOwnerMain.lifecycle.addObserver(osservatore)
+        onDispose { lifecycleOwnerMain.lifecycle.removeObserver(osservatore) }
+    }
+    // se la scansione finisce mentre l'app e' in BACKGROUND: notifica "ho
+    // letto il profilo", il tap apre l'app e il dialog e' gia' li' (il bus
+    // e' uno StateFlow, il valore non si perde)
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.socialgrab.app.ui.home.ContentFocusBus.profileAsk.collect { ask ->
+            if (ask != null && !appInPrimoPiano) {
+                runCatching {
+                    val notifica = androidx.core.app.NotificationCompat.Builder(
+                        context, SocialGrabApp.CHANNEL_DOWNLOADS_DONE
+                    )
+                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setContentTitle("Profilo letto")
+                        .setContentText(
+                            "Trovati " + ask.scan.postUrls.size + " post di @" + ask.scan.username +
+                                ": tocca per decidere se scaricare"
+                        )
+                        .setStyle(
+                            androidx.core.app.NotificationCompat.BigTextStyle().bigText(
+                                "Trovati " + ask.scan.postUrls.size + " post di @" + ask.scan.username +
+                                    " (il profilo ne dichiara " + ask.scan.totalPosts + ")" +
+                                    ": tocca per decidere se scaricare"
+                            )
+                        )
+                        .setAutoCancel(true)
+                        .setContentIntent(
+                            android.app.PendingIntent.getActivity(
+                                context, 0,
+                                android.content.Intent(context, MainActivity::class.java),
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                            )
+                        )
+                        .build()
+                    val manager = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE)
+                        as android.app.NotificationManager
+                    manager.notify(777001, notifica)
+                }
+            }
+        }
+    }
+    // il dialog VERO: composto qui in MainActivity, quindi sta sopra OGNI
+    // schermata (Home, Categorie, Impostazioni, Cronologia aperta)
+    val profileAsk by com.socialgrab.app.ui.home.ContentFocusBus.profileAsk.collectAsState()
+    profileAsk?.let { ask ->
+        val sc = ask.scan
+        AlertDialog(
+            onDismissRequest = { com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk() },
+            title = { Text("Scaricare il profilo @${sc.username}?") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                    Text("Trovati nel profilo:", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Post: " + sc.postUrls.size +
+                            (if (sc.totalPosts > sc.postUrls.size) " (il profilo ne dichiara " + sc.totalPosts + ": li leggo TUTTI durante il download)" else ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Storie: " + if (sc.storyCount >= 0) sc.storyCount.toString() else "serve il login",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Evidenze: " + sc.highlights.size +
+                            (if (sc.highlights.isNotEmpty()) " (" + sc.highlights.sumOf { it.mediaCount } + " item)" else ""),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Foto profilo: " + if (sc.profilePicUrl != null) "si" else "no",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Tutto in UN riquadro solo, diviso in sezioni (Post, Storie, Evidenze, Profilo).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    sc.notes.forEach { nota ->
+                        Text(
+                            nota,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk()
+                    homeViewModel.confirmProfileDownload(ask.url)
+                }) { Text("Si', scarica tutto") }
+            },
+            dismissButton = {
+                TextButton(onClick = { com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk() }) { Text("No") }
+            }
+        )
+    }
+
     if (showHistory) {
         // v1.1.50: la Cronologia a schermo intero; il tasto indietro la chiude
-        androidx.activity.compose.BackHandler { showHistory = false }
+        // v1.1.74 (richiesta di Ale): da qualunque schermata il tasto indietro
+        // riporta SEMPRE alla Home, anche chiudendo la Cronologia
+        androidx.activity.compose.BackHandler {
+            showHistory = false
+            scope.launch { pagerState.scrollToPage(0) }
+        }
         HistoryScreen(
             categoryFilter = categoryFilter.value,
             onClearCategoryFilter = { categoryFilter.value = null },

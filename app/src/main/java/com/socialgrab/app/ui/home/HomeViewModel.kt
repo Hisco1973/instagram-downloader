@@ -29,15 +29,6 @@ sealed class HomeEvent {
     data class AskCategoryFolder(val content: ContentEntity) : HomeEvent()
     /** v1.1.41: il link e' gia' stato scaricato in passato (anche mesi fa) */
     data class AlreadyDownloaded(val existing: ContentEntity, val url: String) : HomeEvent()
-    /**
-     * v1.1.73 (richiesta di Ale): scansione del profilo finita: nel dialog ci
-     * sono i numeri (post, storie, evidenze, foto profilo); solo al Si' nasce
-     * il riquadro unico del profilo, al No non si crea niente.
-     */
-    data class AskProfileScan(
-        val scan: com.socialgrab.app.extract.ProfileScan,
-        val url: String
-    ) : HomeEvent()
 }
 
 enum class PendingSave { GALLERY, DOWNLOADS }
@@ -54,6 +45,13 @@ class HomeViewModel : ViewModel() {
 
     private val pendingSave = MutableStateFlow<Pair<ContentEntity, PendingSave>?>(null)
     private val pendingDelete = MutableStateFlow<ContentEntity?>(null)
+    /**
+     * v1.1.74 (richiesta di Ale): UNA scansione profilo alla volta. Nel log
+     * del 29/12 tre Scarica di fila partivano in TRE scansioni parallele che
+     * si pestavano i piedi: il secondo Scarica adesso risponde "sto gia'
+     * leggendo" e non spara altre richieste.
+     */
+    private val profileScanning = java.util.concurrent.atomic.AtomicBoolean(false)
     /** v1.1.18: true = salva in Galleria/SocialGrab/{categoria} sul telefono */
     private var pendingUseCategoryFolder = false
 
@@ -157,20 +155,36 @@ class HomeViewModel : ViewModel() {
             // scansione (quanti post, storie, evidenze, foto profilo), poi
             // la domanda: SOLO al Si' nasce il riquadro, al No niente
             if (info.contentType == com.socialgrab.app.data.ContentType.PROFILE) {
-                _events.emit(HomeEvent.Message("Leggo il profilo, un attimo..."))
-                val scan = try {
-                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        com.socialgrab.app.extract.ProfileGrabber.scan(app, url)
-                    }
-                } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    _events.emit(
-                        HomeEvent.Message("Profilo non leggibile: " + (e.message ?: e.javaClass.simpleName))
-                    )
+                // v1.1.74: anti-doppio: una scansione alla volta
+                if (!profileScanning.compareAndSet(false, true)) {
+                    com.socialgrab.app.core.AppLogger.log("HOME", "Scansione profilo gia' in corso: il secondo Scarica non parte")
+                    _events.emit(HomeEvent.Message("Sto gia' leggendo il profilo, aspetta che finisca"))
                     return@launch
                 }
-                _events.emit(HomeEvent.AskProfileScan(scan, url))
+                try {
+                    _events.emit(HomeEvent.Message("Leggo il profilo, un attimo..."))
+                    val scan = try {
+                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            com.socialgrab.app.extract.ProfileGrabber.scan(app, url)
+                        }
+                    } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        _events.emit(
+                            HomeEvent.Message("Profilo non leggibile: " + (e.message ?: e.javaClass.simpleName))
+                        )
+                        return@launch
+                    }
+                    // v1.1.74 (richiesta di Ale: "se l'app e' aperta ovunque
+                    // sono mi esce sta dialogo, se sta in background mi esce
+                    // la notifica che se la clicco apro l'app e mi esce sta
+                    // dialogo"): il risultato va sul BUS (StateFlow, non si
+                    // perde), lo raccoglie MainActivity che e' composta
+                    // SEMPRE, sopra qualsiasi schermata
+                    com.socialgrab.app.ui.home.ContentFocusBus.requestProfileAsk(scan, url)
+                } finally {
+                    profileScanning.set(false)
+                }
                 return@launch
             }
             doStart(url)
@@ -485,6 +499,8 @@ class HomeViewModel : ViewModel() {
         if (content.failedMethods.isNotEmpty()) {
             appendLine("Metodi falliti prima di questo: ${content.failedMethods.joinToString(", ")}")
         }
+        // v1.1.74 (richiesta di Ale): il download ha usato il SUO account?
+        appendLine("Il tuo account: " + if (content.accountUsed) "USATO per scaricare" else "non usato (tutto anonimo)")
         appendLine("Didascalia:")
         appendLine(content.caption)
     }

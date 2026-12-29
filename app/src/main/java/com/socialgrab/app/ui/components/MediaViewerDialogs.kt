@@ -372,8 +372,13 @@ fun MediaViewerDialog(
             }
 
             // contatore file del post (es. "2/5") - v1.1.73: in fade col tap
+            // v1.1.74 (bug di Ale: "la barra e' al centro dello schermo"):
+            // l'align dentro il contenuto di AnimatedVisibility NON vale (il
+            // figlio non e' piu' un figlio diretto del Box): l'align va sul
+            // MODIFIER di AnimatedVisibility, che del Box e' figlio diretto
             AnimatedVisibility(
                 visible = controlsVisible,
+                modifier = Modifier.align(Alignment.TopCenter),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -382,9 +387,7 @@ fun MediaViewerDialog(
                         "${pagerState.currentPage + 1}/${paths.size}",
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 40.dp)
+                        modifier = Modifier.padding(top = 40.dp)
                     )
                 }
             }
@@ -395,12 +398,12 @@ fun MediaViewerDialog(
             // v1.1.73: anche la barra Scarica/Chiudi va in fade col tap
             AnimatedVisibility(
                 visible = controlsVisible,
+                modifier = Modifier.align(Alignment.BottomCenter),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
                 ViewerButtons(
                     Modifier
-                        .align(Alignment.BottomCenter)
                         .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
                     onDismiss,
                     onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
@@ -785,14 +788,19 @@ private fun ViewerPage(
         // la stai usando.
         if (isVideo) {
             // v1.1.73: la barra del player va in fade col tap come tutto il resto
+            // v1.1.74 (bug di Ale: "nei video la barra e' al centro dello
+            // schermo"): il Box della pagina video ha contentAlignment =
+            // Center, quindi l'AnimatedVisibility SENZA align finiva al centro
+            // (l'align scritto DENTRO, sulla Row, non vale: la Row non e' figlia
+            // diretta del Box). L'align va sul modifier di AnimatedVisibility
             AnimatedVisibility(
                 visible = controlsVisible,
+                modifier = Modifier.align(Alignment.BottomCenter),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(52.dp)
                     .background(Color(0x88000000))
