@@ -644,7 +644,8 @@ fun HistoryScreen(
             },
             onSetCategories = { cats ->
                 viewModel.setCategories(content, cats)
-            }
+            },
+            onRecoverName = { viewModel.recoverAuthorNow(content) }
         )
     }
 }
@@ -862,7 +863,8 @@ private fun DetailDialog(
     onDelete: (deleteFiles: Boolean) -> Unit,
     onDeleteFiles: (paths: List<String>, deleteGallery: Boolean) -> Unit,
     onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit, categoryFolder: String?) -> Unit,
-    onSetCategories: (List<String>) -> Unit
+    onSetCategories: (List<String>) -> Unit,
+    onRecoverName: () -> Unit
 ) {
     val context = LocalContext.current
     var viewer by remember { mutableStateOf<String?>(null) }
@@ -938,6 +940,12 @@ private fun DetailDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        // v1.2.0 (richiesta di Ale): retry manuale del nome quando manca
+                        if (content.author.isBlank()) {
+                            TextButton(onClick = onRecoverName) {
+                                Text("Recupera nome account", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)

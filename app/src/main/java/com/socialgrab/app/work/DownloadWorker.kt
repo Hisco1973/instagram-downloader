@@ -96,7 +96,7 @@ class DownloadWorker(
             // istanze irraggiungibili). extractDirect ora fa TUTTO da solo:
             // prima l'estrazione nativa, poi in automatico i siti di download
             // (storysaver/snapgram/saveclip) come ultima spiaggia.
-            var content = engine.extractDirect(url)
+            var content = com.socialgrab.app.extract.VariantBest.apply(engine.extractDirect(url))
             AppLogger.log(
                 "WORKER",
                 "Estrazione riuscita: ${content.media.size} media, tipo=${content.contentType}, " +
@@ -126,7 +126,7 @@ class DownloadWorker(
                         "WORKER",
                         "PLACEHOLDER al posto del media (${e.message}): ri-estraggo con token freschi e riprovo"
                     )
-                    content = engine.extractDirect(url)
+                    content = com.socialgrab.app.extract.VariantBest.apply(engine.extractDirect(url))
                     runCatching { repo.updateMethod(recordId, content.method, content.failedMethods) }
                     AppLogger.log(
                         "WORKER",
