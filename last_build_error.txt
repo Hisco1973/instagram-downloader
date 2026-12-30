@@ -52,37 +52,37 @@ Installing CMake 3.22.1 in /usr/local/lib/android/sdk/cmake/3.22.1
 
 > Task :app:buildCMakeRelWithDebInfo[arm64-v8a]
 > Task :app:mergeReleaseJniLibFolders
-> Task :app:processReleaseManifestForPackage
 > Task :app:mergeReleaseNativeLibs
-> Task :app:processReleaseResources
-> Task :app:stripReleaseDebugSymbols
+> Task :app:processReleaseManifestForPackage
 > Task :app:checkReleaseDuplicateClasses
 > Task :app:desugarReleaseFileDependencies
 > Task :app:mergeReleaseStartupProfile
-> Task :app:kspReleaseKotlin
-> Task :app:extractReleaseNativeSymbolTables
+> Task :app:stripReleaseDebugSymbols
+> Task :app:processReleaseResources
 > Task :app:mergeExtDexRelease
-> Task :app:mergeReleaseNativeDebugMetadata
+> Task :app:extractReleaseNativeSymbolTables
 > Task :app:mergeReleaseArtProfile
 > Task :app:mergeReleaseShaders
 > Task :app:compileReleaseShaders NO-SOURCE
 > Task :app:generateReleaseAssets UP-TO-DATE
 > Task :app:mergeReleaseAssets
-> Task :app:compressReleaseAssets
 > Task :app:extractReleaseVersionControlInfo
+> Task :app:optimizeReleaseResources
+> Task :app:mergeReleaseNativeDebugMetadata
 > Task :app:collectReleaseDependencies
 > Task :app:sdkReleaseDependencyData
 > Task :app:validateSigningRelease
 > Task :app:writeReleaseAppMetadata
 > Task :app:writeReleaseSigningConfigVersions
-> Task :app:optimizeReleaseResources
-> Task :app:compileReleaseKotlin
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/components/MediaViewerDialogs.kt:92:37 Unresolved reference: LocalView
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/components/MediaViewerDialogs.kt:459:17 Cannot find a parameter with this name: userInputEnabled
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/components/MediaViewerDialogs.kt:547:86 'fun drawContent(): Unit' can't be called in this context by implicit receiver. Use the explicit one if necessary
-e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/ui/history/HistoryScreen.kt:648:41 Unresolved reference: recoverAuthorNow
+> Task :app:compressReleaseAssets
+> Task :app:kspReleaseKotlin
 
 > Task :app:compileReleaseKotlin FAILED
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:24:40 Conflicting import, imported name 'Icons' is ambiguous
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:29:35 Conflicting import, imported name 'MaterialTheme' is ambiguous
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:65:40 Conflicting import, imported name 'Icons' is ambiguous
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/MainActivity.kt:71:35 Conflicting import, imported name 'MaterialTheme' is ambiguous
+e: file:///home/runner/work/instagram-downloader/instagram-downloader/app/src/main/java/com/socialgrab/app/core/AnrWatchdog.kt:38:86 'return' is not allowed here
 
 FAILURE: Build failed with an exception.
 
@@ -291,5 +291,5 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 3m 18s
+BUILD FAILED in 3m 40s
 42 actionable tasks: 42 executed
