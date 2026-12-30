@@ -251,7 +251,7 @@ object UpdateBus {
     // dialog dell'aggiornamento esce anche se sei gia' andato su Home
     private val checkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun checkNow(currentVersion: String, onResult: (UpdateChecker.CheckResult) -> Unit = {}) {
+    fun checkNow(currentVersion: String, onResult: suspend (UpdateChecker.CheckResult) -> Unit = {}) {
         checkScope.launch {
             val result = UpdateChecker.check(currentVersion)
             if (result is UpdateChecker.CheckResult.Available) {
