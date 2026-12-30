@@ -34,8 +34,10 @@ object AnrWatchdog {
         mainHandler.post(battito)
         Thread {
             var segnalato = false
-            while (true) {
-                try { Thread.sleep(HEARTBEAT_MS) } catch (e: InterruptedException) { return }
+            var vivo = true
+            while (vivo) {
+                try { Thread.sleep(HEARTBEAT_MS) } catch (e: InterruptedException) { vivo = false }
+                if (!vivo) break
                 val bloccatoDa = SystemClock.uptimeMillis() - ultimoBattito
                 if (bloccatoDa > SOGLIA_MS) {
                     if (!segnalato) {

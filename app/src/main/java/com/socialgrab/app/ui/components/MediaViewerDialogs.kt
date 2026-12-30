@@ -159,15 +159,10 @@ fun MediaViewerDialog(
         }
         val upScope = rememberCoroutineScope()
         val upView = LocalView.current
-        // shader AGSL dell'onda (API 33+); sui telefoni vecchi resta il
-        // fallback a pulsazione di scala
-        val waveShader = remember {
-            if (Build.VERSION.SDK_INT >= 33) {
-                runCatching { android.graphics.RuntimeShader(WAVE_AGSL) }.getOrNull()
-            } else {
-                null
-            }
-        }
+        // v1.2.3 (richiesta di Ale, diagnosi ANR): ONDE SPENTE per ora. Il
+        // RuntimeShader non viene neanche compilato: prima escludiamo che
+        // sia l'effetto visivo a bloccare l'app
+        val waveShader: android.graphics.RuntimeShader? = remember { null }
         // FIX v1.2.2: il RenderEffect dell'onda si crea UNA volta sola (prima
         // ne nasceva uno nuovo a OGNI frame: allocazioni a raffica mentre
         // l'onda girava)
@@ -586,17 +581,8 @@ fun MediaViewerDialog(
                             }
                             .graphicsLayer {
                                 alpha = if (upBusy) 1f else revealT
-                                if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
-                                    val amp = if (upBusy) 16f else 16f * (1f - revealT)
-                                    waveShader.setFloatUniform("time", waveTime)
-                                    waveShader.setFloatUniform("amp", amp)
-                                    renderEffect = if (amp > 0.5f) waveRenderEffect else null
-                                } else {
-                                    // fallback (API < 33): pulsazione di scala
-                                    val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
-                                    scaleX = pulse
-                                    scaleY = pulse
-                                }
+                                // v1.2.3 (richiesta di Ale, diagnosi ANR):
+                                // niente shader AGSL, niente pulsazioni di scala
                             }
                     )
                     // stato durante l'elaborazione
