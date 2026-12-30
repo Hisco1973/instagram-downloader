@@ -24,7 +24,10 @@ object UpscaleEngine {
     private const val BIN_FILE = "ultrasharp-4x.bin"
     private const val TILE = 128
     private const val PREPAD = 10
-    private const val MAX_MP = 12_000_000L
+    // FIX v1.2.2: 4 MP perche' l'uscita e' 16x i pixel: una foto da 12 MP
+    // diventerebbe 192 MP = 768 MB di bitmap = OutOfMemory sicuro. Le foto
+    // IG/Threads sono tutte sotto 4 MP, quindi non si perde niente
+    private const val MAX_MP = 4_000_000L
 
     /** Esito del controllo compatibilita' del telefono (per il pulsante e per le Impostazioni). */
     data class CompatReport(
@@ -41,29 +44,44 @@ object UpscaleEngine {
      * Regole: CPU arm64-v8a, almeno 5 GB di RAM, GPU con Vulkan usabile da
      * ncnn. Chi non passa NON vede il pulsante "Rendi 4K" nel viewer.
      */
+    // FIX v1.2.2 (crash di Ale, ANR alle 21:59): il check tocca il codice
+    // nativo (libreria ~30 MB + enumerazione GPU Vulkan): fatto sul thread
+    // dell'interfaccia a OGNI apertura del viewer congelava la UI. Ora il
+    // risultato resta CACHATO nel processo: calcolato UNA volta sola, mai
+    // due thread insieme, e mai piu' sul thread dell'interfaccia.
+    @Volatile
+    private var cachedCompat: CompatReport? = null
+
     fun compat(context: Context): CompatReport {
-        val arm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val mem = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(mem)
-        val ramGb = if (mem.totalMem > 0) mem.totalMem / 1024f / 1024f / 1024f else 0f
-        val vulkanFeature = runCatching {
-            context.packageManager.hasSystemFeature("android.hardware.vulkan.version") ||
-                context.packageManager.hasSystemFeature("android.hardware.vulkan.compute")
-        }.getOrDefault(false)
-        val vulkan = vulkanFeature && UpscaleNative.available
-        val soc = if (Build.VERSION.SDK_INT >= 31) {
-            Build.SOC_MODEL ?: ""
-        } else {
-            Build.HARDWARE ?: ""
+        cachedCompat?.let { return it }
+        return synchronized(this) {
+            cachedCompat?.let { return it }
+            val app = context.applicationContext
+            val arm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mem = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mem)
+            val ramGb = if (mem.totalMem > 0) mem.totalMem / 1024f / 1024f / 1024f else 0f
+            val vulkanFeature = runCatching {
+                app.packageManager.hasSystemFeature("android.hardware.vulkan.version") ||
+                    app.packageManager.hasSystemFeature("android.hardware.vulkan.compute")
+            }.getOrDefault(false)
+            val vulkan = vulkanFeature && UpscaleNative.available
+            val soc = if (Build.VERSION.SDK_INT >= 31) {
+                Build.SOC_MODEL ?: ""
+            } else {
+                Build.HARDWARE ?: ""
+            }
+            val reasons = mutableListOf<String>()
+            if (!arm64) reasons.add("CPU ARM 64 bit necessaria (trovata: ${Build.SUPPORTED_ABIS.joinToString()})")
+            if (ramGb in 0f..5f) reasons.add("servono almeno 5 GB di RAM (trovati: ${"%.1f".format(ramGb)} GB)")
+            if (!vulkan) reasons.add("GPU senza Vulkan utilizzabile dal motore 4K")
+            val model = Build.MODEL ?: "?"
+            val report = CompatReport(reasons.isEmpty(), model, soc, ramGb, vulkan, arm64, reasons)
+            AppLogger.log(TAG, "compat: model=$model soc=$soc ram=${"%.1f".format(ramGb)}GB vulkan=$vulkan arm64=$arm64 ok=${reasons.isEmpty()} (cachato: non lo ricalcolo piu')")
+            cachedCompat = report
+            report
         }
-        val reasons = mutableListOf<String>()
-        if (!arm64) reasons.add("CPU ARM 64 bit necessaria (trovata: ${Build.SUPPORTED_ABIS.joinToString()})")
-        if (ramGb in 0f..5f) reasons.add("servono almeno 5 GB di RAM (trovati: ${"%.1f".format(ramGb)} GB)")
-        if (!vulkan) reasons.add("GPU senza Vulkan utilizzabile dal motore 4K")
-        val model = Build.MODEL ?: "?"
-        AppLogger.log(TAG, "compat: model=$model soc=$soc ram=${"%.1f".format(ramGb)}GB vulkan=$vulkan arm64=$arm64 ok=${reasons.isEmpty()}")
-        return CompatReport(reasons.isEmpty(), model, soc, ramGb, vulkan, arm64, reasons)
     }
 
     /** Avanzamento 0..1 dell'upscale in corso (letto dal nativo). */
@@ -138,7 +156,9 @@ object UpscaleEngine {
             return@withContext null
         }
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        val src = BitmapFactory.decodeFile(photoPath, opts)
+        // FIX v1.2.2: lettura blindata (runCatching prende anche gli Error,
+        // quindi un OutOfMemory qui non ammazza piu' l'app)
+        val src = runCatching { BitmapFactory.decodeFile(photoPath, opts) }.getOrNull()
         if (src == null) {
             onStatus("Non riesco a leggere la foto")
             return@withContext null
@@ -146,12 +166,21 @@ object UpscaleEngine {
         val mp = src.width.toLong() * src.height.toLong()
         if (mp > MAX_MP) {
             src.recycle()
-            onStatus("Foto troppo grande per il 4K (${mp / 1_000_000} MP, max 12)")
+            onStatus("Foto troppo grande per il 4K (${mp / 1_000_000} MP, max 4)")
             return@withContext null
         }
         AppLogger.log(TAG, "rendi4k: ${src.width}x${src.height} -> ${src.width * 4}x${src.height * 4}")
         onStatus("Elaboro in 4K (${src.width}x${src.height})...")
-        val out = Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
+        // FIX v1.2.2: la bitmap di uscita e' 16x i pixel della sorgente: se
+        // la memoria non basta, messaggio chiaro invece di un crash secco
+        val out = runCatching {
+            Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+        if (out == null) {
+            src.recycle()
+            onStatus("Memoria insufficiente per il 4K di questa foto")
+            return@withContext null
+        }
         val ok = runCatching { UpscaleNative.upscaleBitmap(src, out, TILE, PREPAD) }.getOrDefault(false)
         src.recycle()
         if (!ok) {

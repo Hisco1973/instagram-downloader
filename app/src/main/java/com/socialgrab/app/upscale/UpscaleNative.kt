@@ -10,8 +10,14 @@ import android.graphics.Bitmap
 object UpscaleNative {
     private var loaded = false
 
+    // FIX v1.2.2 (crash di Ale): il check GPU viene fatto UNA volta sola e
+    // sotto lock: interrogare il driver Vulkan a raffica (o da piu' thread
+    // insieme) congelava il thread che lo chiamava
+    @Volatile
+    private var gpuOk: Boolean? = null
+
     val available: Boolean
-        get() = runCatching { load(); vulkanOk() }.getOrDefault(false)
+        get() = runCatching { load(); checkGpu() }.getOrDefault(false)
 
     @Synchronized
     private fun load() {
@@ -19,6 +25,15 @@ object UpscaleNative {
             System.loadLibrary("sg_upscale")
             loaded = true
         }
+    }
+
+    @Synchronized
+    private fun checkGpu(): Boolean {
+        val cached = gpuOk
+        if (cached != null) return cached
+        val ok = vulkanOk()
+        gpuOk = ok
+        return ok
     }
 
     /** true se la GPU ha una coda Vulkan utilizzabile da ncnn. */

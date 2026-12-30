@@ -188,30 +188,36 @@ fun SettingsScreen(
             // v1.2.0 (richiesta di Ale): quadratino della compatibilita' 4K
             SettingsCard("Funzionalità 4K (Rendi 4K)") {
                 val ctx4k = LocalContext.current
-                val rep4k = remember { UpscaleEngine.compat(ctx4k) }
+                // FIX v1.2.2: check su thread in background (mai sulla UI)
+                var rep4k by remember { mutableStateOf<UpscaleEngine.CompatReport?>(null) }
+                LaunchedEffect(Unit) {
+                    rep4k = withContext(Dispatchers.Default) { UpscaleEngine.compat(ctx4k) }
+                }
                 Text(
                     "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) è già DENTRO l'app: il 4K funziona subito, anche senza internet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    "Telefono: ${rep4k.model}" + (if (rep4k.soc.isNotBlank()) " (chip: ${rep4k.soc})" else ""),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    "RAM: ${"%.1f".format(rep4k.ramGb)} GB · Vulkan: ${if (rep4k.vulkan) "sì" else "no"} · CPU 64 bit: ${if (rep4k.arm64) "sì" else "no"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    if (rep4k.compatible) {
-                        "Il tuo telefono È compatibile: il pulsante \"Rendi 4K\" compare nel viewer delle foto."
-                    } else {
-                        "Il tuo telefono NON è compatibile: ${rep4k.reasons.joinToString("; ")}"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (rep4k.compatible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
+                rep4k?.let { rep ->
+                    Text(
+                        "Telefono: ${rep.model}" + (if (rep.soc.isNotBlank()) " (chip: ${rep.soc})" else ""),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        "RAM: ${"%.1f".format(rep.ramGb)} GB · Vulkan: ${if (rep.vulkan) "sì" else "no"} · CPU 64 bit: ${if (rep.arm64) "sì" else "no"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        if (rep.compatible) {
+                            "Il tuo telefono È compatibile: il pulsante \"Rendi 4K\" compare nel viewer delle foto."
+                        } else {
+                            "Il tuo telefono NON è compatibile: ${rep.reasons.joinToString("; ")}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (rep.compatible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
             SettingsCard("Cartelle di destinazione") {
@@ -280,6 +286,8 @@ fun SettingsScreen(
                 // v1.1.25: Ale vuole scegliere se esportare solo la sessione
                 // corrente (log corto) o il log completo (richiesta di Ale)
                 var showLogDialog by remember { mutableStateOf(false) }
+                // v1.2.2 (richiesta di Ale): conferma prima di svuotare il log
+                var showClearLogDialog by remember { mutableStateOf(false) }
                 val exportLog: (Boolean) -> Unit = { sessionOnly ->
                     scope2.launch {
                         val ok = withContext(Dispatchers.IO) {
@@ -295,12 +303,7 @@ fun SettingsScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { showLogDialog = true }) { Text("Esporta log (.txt)") }
-                    TextButton(onClick = {
-                        scope2.launch {
-                            withContext(Dispatchers.IO) { AppLogger.clear(SocialGrabApp.get()) }
-                            snackbar.showSnackbar("Log svuotato")
-                        }
-                    }) { Text("Svuota log") }
+                    TextButton(onClick = { showClearLogDialog = true }) { Text("Svuota log") }
                 }
                 if (showLogDialog) {
                     AlertDialog(
@@ -322,6 +325,27 @@ fun SettingsScreen(
                                 showLogDialog = false
                                 exportLog(false)
                             }) { Text("Completo") }
+                        }
+                    )
+                }
+                if (showClearLogDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showClearLogDialog = false },
+                        title = { Text("Svuotare il log?") },
+                        text = {
+                            Text("Il log diagnostico viene cancellato per sempre. Se ti serve un log da inviare, esportalo prima con il pulsante qui sopra.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showClearLogDialog = false
+                                scope2.launch {
+                                    withContext(Dispatchers.IO) { AppLogger.clear(SocialGrabApp.get()) }
+                                    snackbar.showSnackbar("Log svuotato")
+                                }
+                            }) { Text("Svuota") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearLogDialog = false }) { Text("Annulla") }
                         }
                     )
                 }

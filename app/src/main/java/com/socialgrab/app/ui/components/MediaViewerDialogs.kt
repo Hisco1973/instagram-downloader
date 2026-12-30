@@ -148,7 +148,15 @@ fun MediaViewerDialog(
         var compareFraction by remember { mutableFloatStateOf(0.5f) }
         var revealT by remember { mutableFloatStateOf(0f) }
         var waveTime by remember { mutableFloatStateOf(0f) }
-        val upCompat = remember { UpscaleEngine.compat(context) }
+        // FIX v1.2.2 (ANR delle 21:59): il check di compatibilita' carica la
+        // libreria nativa (~30 MB) e interroga il driver Vulkan: farlo sul
+        // thread dell'interfaccia a OGNI apertura del viewer congelava la UI.
+        // Ora parte UNA volta su un thread in background e il risultato
+        // resta cachato nel processo.
+        var upCompat by remember { mutableStateOf<UpscaleEngine.CompatReport?>(null) }
+        LaunchedEffect(Unit) {
+            upCompat = withContext(Dispatchers.Default) { UpscaleEngine.compat(context) }
+        }
         val upScope = rememberCoroutineScope()
         val upView = LocalView.current
         // shader AGSL dell'onda (API 33+); sui telefoni vecchi resta il
@@ -156,6 +164,20 @@ fun MediaViewerDialog(
         val waveShader = remember {
             if (Build.VERSION.SDK_INT >= 33) {
                 runCatching { android.graphics.RuntimeShader(WAVE_AGSL) }.getOrNull()
+            } else {
+                null
+            }
+        }
+        // FIX v1.2.2: il RenderEffect dell'onda si crea UNA volta sola (prima
+        // ne nasceva uno nuovo a OGNI frame: allocazioni a raffica mentre
+        // l'onda girava)
+        val waveRenderEffect = remember(waveShader) {
+            if (waveShader != null) {
+                runCatching {
+                    android.graphics.RenderEffect
+                        .createRuntimeShaderEffect(waveShader, "content")
+                        .asComposeRenderEffect()
+                }.getOrNull()
             } else {
                 null
             }
@@ -289,7 +311,7 @@ fun MediaViewerDialog(
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
-        val is4kCandidate = !currentIsVideo && upCompat.compatible
+        val is4kCandidate = !currentIsVideo && upCompat?.compatible == true
         val onRendi4k: () -> Unit = {
             if (!upBusy && !currentIsVideo) {
                 upBusy = true
@@ -564,17 +586,11 @@ fun MediaViewerDialog(
                             }
                             .graphicsLayer {
                                 alpha = if (upBusy) 1f else revealT
-                                if (Build.VERSION.SDK_INT >= 33 && waveShader != null) {
+                                if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
                                     val amp = if (upBusy) 16f else 16f * (1f - revealT)
                                     waveShader.setFloatUniform("time", waveTime)
                                     waveShader.setFloatUniform("amp", amp)
-                                    renderEffect = if (amp > 0.5f) {
-                                        android.graphics.RenderEffect
-                                            .createRuntimeShaderEffect(waveShader, "content")
-                                            .asComposeRenderEffect()
-                                    } else {
-                                        null
-                                    }
+                                    renderEffect = if (amp > 0.5f) waveRenderEffect else null
                                 } else {
                                     // fallback (API < 33): pulsazione di scala
                                     val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
