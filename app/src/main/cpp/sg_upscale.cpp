@@ -45,11 +45,11 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     const char* p = env->GetStringUTFChars(jParam, nullptr);
     const char* b = env->GetStringUTFChars(jBin, nullptr);
     g_net.opt.use_vulkan_compute = true;
-    g_net.opt.fp16_packed = true;
-    g_net.opt.fp16_storage = true;
-    g_net.opt.fp16_arithmetic = false;
-    g_net.opt.int8_storage = true;
-    g_net.opt.int8_arithmetic = false;
+    g_net.opt.use_fp16_packed = true;
+    g_net.opt.use_fp16_storage = true;
+    g_net.opt.use_fp16_arithmetic = false;
+    g_net.opt.use_int8_storage = true;
+    g_net.opt.use_int8_arithmetic = false;
     bool ok = g_net.load_param(p) == 0 && g_net.load_model(b) == 0;
     env->ReleaseStringUTFChars(jParam, p);
     env->ReleaseStringUTFChars(jBin, b);
@@ -129,7 +129,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
         for (int tx = 0; tx < w && okAll; tx += tilesize) {
             const int tw = (tx + tilesize <= w) ? tilesize : (w - tx);
             ncnn::Mat in = ncnn::Mat::from_pixels_roi(
-                pad.data(), ncnn::PIXEL_RGB, PW, PH, tx + p, ty + p, tw + 2 * p, th + 2 * p);
+                pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx + p, ty + p, tw + 2 * p, th + 2 * p);
             ncnn::Mat outm;
             {
                 std::lock_guard<std::mutex> netLk(g_netMutex);
@@ -158,7 +158,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
             }
             // converte in RGBA e scrive le righe nel bitmap di uscita
             std::vector<uint8_t> rgba((size_t) ow * oh * 4);
-            center.to_pixels(rgba.data(), ncnn::PIXEL_RGB2RGBA);
+            center.to_pixels(rgba.data(), ncnn::Mat::PIXEL_RGB2RGBA);
             const uint32_t outStride = outInfo.stride;
             for (int y = 0; y < oh; y++) {
                 memcpy(outPix + (size_t) (ty * 4 + y) * outStride + (size_t) tx * 16,
