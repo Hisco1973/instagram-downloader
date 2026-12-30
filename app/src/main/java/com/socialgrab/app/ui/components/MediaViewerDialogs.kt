@@ -74,6 +74,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalView.current
+import com.socialgrab.app.upscale.UpscaleEngine
+import com.socialgrab.app.upscale.UpscaleNative
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -113,13 +132,64 @@ fun MediaViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        BackHandler { onDismiss() }
+        // v1.2.0 (richiesta di Ale): durante il Rendi 4K la foto resta
+        // BLOCCATA a schermo: il tasto indietro non fa niente finche' non finisce
+        var upBusy by remember { mutableStateOf(false) }
+        BackHandler { if (!upBusy) onDismiss() }
 
         // FIX v1.1.26 (richiesta di Ale): solo col viewer aperto la rotazione
         // e' libera (FULL_SENSOR), cosi' le foto orizzontali e i video si
         // vedono a tutto schermo girando il telefono. Alla chiusura si torna
         // all'orientamento originale (portrait).
         val context = LocalContext.current
+        // ===== v1.2.0 (richiesta di Ale): RENDI 4K =====
+        var upStatus by remember { mutableStateOf("") }
+        var upResult by remember { mutableStateOf<String?>(null) }
+        var upFraction by remember { mutableFloatStateOf(0f) }
+        var compareFraction by remember { mutableFloatStateOf(0.5f) }
+        var revealT by remember { mutableFloatStateOf(0f) }
+        var waveTime by remember { mutableFloatStateOf(0f) }
+        val upCompat = remember { UpscaleEngine.compat(context) }
+        val upScope = rememberCoroutineScope()
+        val upView = LocalView.current
+        // shader AGSL dell'onda (API 33+); sui telefoni vecchi resta il
+        // fallback a pulsazione di scala
+        val waveShader = remember {
+            if (Build.VERSION.SDK_INT >= 33) {
+                runCatching { android.graphics.RuntimeShader(WAVE_AGSL) }.getOrNull()
+            } else {
+                null
+            }
+        }
+        // schermo sempre acceso mentre elabora
+        DisposableEffect(upBusy) {
+            if (upBusy) upView.keepScreenOn = true
+            onDispose { upView.keepScreenOn = false }
+        }
+        // percentuale letta dal motore nativo
+        LaunchedEffect(upBusy) {
+            while (upBusy) {
+                upFraction = runCatching { UpscaleNative.progress() }.getOrDefault(0f)
+                delay(200)
+            }
+        }
+        // l'onda pulsa finche' serve (elaborazione + reveal)
+        LaunchedEffect(upBusy, upResult) {
+            while (upBusy || (upResult != null && revealT < 0.999f)) {
+                withFrameNanos { }
+                waveTime += 0.03f
+            }
+        }
+        // a fine elaborazione: la foto NITIDA compare sopra l'originale con
+        // un'onda che si spegne (reveal in fade), poi resta il confronto
+        LaunchedEffect(upResult) {
+            if (upResult != null) {
+                revealT = 0f
+                animate(initialValue = 0f, targetValue = 1f, animationSpec = tween(1200)) { v, _ ->
+                    revealT = v
+                }
+            }
+        }
         DisposableEffect(Unit) {
             // FIX v1.1.42 (richiesta di Ale: la rotazione non partiva MAI):
             // dentro un Dialog LocalContext e' un ContextThemeWrapper, NON
@@ -218,6 +288,31 @@ fun MediaViewerDialog(
         val currentPath = paths[pagerState.currentPage]
         val currentIsVideo = currentPath.endsWith(".mp4", true) || currentPath.endsWith(".webm", true) ||
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
+        // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
+        // telefono passa il controllo (arm64 + RAM + Vulkan)
+        val is4kCandidate = !currentIsVideo && upCompat.compatible
+        val onRendi4k: () -> Unit = {
+            if (!upBusy && !currentIsVideo) {
+                upBusy = true
+                upStatus = "Preparo..."
+                upFraction = 0f
+                upResult = null
+                compareFraction = 0.5f
+                upScope.launch {
+                    val res = UpscaleEngine.rendi4k(context, currentPath) { s -> upStatus = s }
+                    upBusy = false
+                    if (res != null) {
+                        upResult = res.absolutePath
+                    } else {
+                        Toast.makeText(
+                            context,
+                            upStatus.ifBlank { "Rendi 4K non riuscito" },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
         // nuova pagina = barra visibile di nuovo
         LaunchedEffect(pagerState.currentPage) { controlsVisible = true }
         // timer: la barra si nasconde da sola dopo 3 secondi, MA ogni
@@ -235,6 +330,11 @@ fun MediaViewerDialog(
             offsetX = 0f
             offsetY = 0f
             contentSize = IntSize.Zero
+            // v1.2.0: cambio pagina = niente piu' risultato/confronto 4K
+            if (!upBusy) {
+                upResult = null
+                revealT = 0f
+            }
         }
 
         // Lambda di gesto: catturano gli stati STABILI sopra, quindi vedono
@@ -302,6 +402,8 @@ fun MediaViewerDialog(
                 }
                 .pointerInput(paths) {
                     awaitEachGesture {
+                        // v1.2.0: niente swipe-down per chiudere durante il 4K
+                        if (upBusy) return@awaitEachGesture
                         awaitFirstDown(requireUnconsumed = false)
                         var dragY = 0f
                         var dragX = 0f
@@ -353,6 +455,8 @@ fun MediaViewerDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
+                // v1.2.0: pagina BLOCCATA mentre fa il 4K
+                userInputEnabled = !upBusy,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 ViewerPage(
@@ -407,8 +511,134 @@ fun MediaViewerDialog(
                         .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
                     onDismiss,
                     onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
-                    bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp
+                    bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp,
+                    onRendi4k = if (is4kCandidate) onRendi4k else null,
+                    busy4k = upBusy
                 )
+            }
+
+            // ===== v1.2.0 (richiesta di Ale): overlay RENDI 4K =====
+            // Durante l'elaborazione: la foto resta a schermo con l'onda che
+            // pulsa (stile ChatGPT) e lo stato al centro. A fine: la foto
+            // nitida compare SOPRA l'originale con l'onda che si spegne in
+            // fade, poi resta la linea verticale di confronto prima/dopo.
+            if (upBusy || upResult != null) {
+                Box(Modifier.fillMaxSize()) {
+                    // nel confronto l'ORIGINALE sta sotto: si vede a destra
+                    // della linea verticale
+                    if (!upBusy && upResult != null) {
+                        AsyncImage(
+                            model = File(currentPath),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    // SOPRA: durante l'elaborazione l'originale con l'onda,
+                    // dopo la foto NITIDA (clippata dalla linea di confronto)
+                    AsyncImage(
+                        model = File(upResult ?: currentPath),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                if (!upBusy && upResult != null && revealT >= 0.999f) {
+                                    clipRect(right = size.width * compareFraction) { drawContent() }
+                                } else {
+                                    drawContent()
+                                }
+                            }
+                            .graphicsLayer {
+                                alpha = if (upBusy) 1f else revealT
+                                if (Build.VERSION.SDK_INT >= 33 && waveShader != null) {
+                                    val amp = if (upBusy) 16f else 16f * (1f - revealT)
+                                    waveShader.setFloatUniform("time", waveTime)
+                                    waveShader.setFloatUniform("amp", amp)
+                                    renderEffect = if (amp > 0.5f) {
+                                        android.graphics.RenderEffect
+                                            .createRuntimeShaderEffect(waveShader, "content")
+                                            .asComposeRenderEffect()
+                                    } else {
+                                        null
+                                    }
+                                } else {
+                                    // fallback (API < 33): pulsazione di scala
+                                    val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
+                                    scaleX = pulse
+                                    scaleY = pulse
+                                }
+                            }
+                    )
+                    // stato durante l'elaborazione
+                    if (upBusy) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xAA000000))
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                upStatus.ifBlank { "Elaboro in 4K..." },
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (upFraction > 0f) {
+                                Text(
+                                    "${(upFraction * 100).toInt()}%",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                    // confronto prima/dopo: linea verticale trascinabile
+                    if (!upBusy && upResult != null && revealT >= 0.999f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectHorizontalDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        compareFraction = (compareFraction + dragAmount / size.width.toFloat())
+                                            .coerceIn(0.03f, 0.97f)
+                                    }
+                                }
+                                .pointerInput(Unit) {
+                                    detectTapGestures { offset ->
+                                        compareFraction = (offset.x / size.width.toFloat())
+                                            .coerceIn(0.03f, 0.97f)
+                                    }
+                                }
+                        ) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val x = size.width * compareFraction
+                                drawLine(
+                                    Color.White,
+                                    Offset(x, 0f),
+                                    Offset(x, size.height),
+                                    strokeWidth = 3.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(
+                                    Color.White,
+                                    radius = 22.dp.toPx() / 2f,
+                                    center = Offset(x, size.height / 2f)
+                                )
+                            }
+                            TextButton(
+                                onClick = { upResult = null },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 40.dp, end = 12.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x88000000))
+                            ) { Text("Fine confronto", color = Color.White) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -859,7 +1089,9 @@ private fun ViewerButtons(
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
     onDownload: (() -> Unit)?,
-    bottomExtra: androidx.compose.ui.unit.Dp = 0.dp
+    bottomExtra: androidx.compose.ui.unit.Dp = 0.dp,
+    onRendi4k: (() -> Unit)? = null,
+    busy4k: Boolean = false
 ) {
     Row(
         modifier = modifier
@@ -877,6 +1109,19 @@ private fun ViewerButtons(
                     tint = Color.White
                 )
                 Text("Scarica", color = Color.White)
+            }
+        }
+        // v1.2.0 (richiesta di Ale): Rendi 4K accanto a Scarica/Chiudi,
+        // solo se il telefono e' compatibile
+        if (onRendi4k != null) {
+            TextButton(onClick = onRendi4k, enabled = !busy4k) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = Color.White
+                )
+                Text(if (busy4k) "4K..." else "Rendi 4K", color = Color.White)
             }
         }
         TextButton(onClick = onDismiss) {
@@ -983,3 +1228,22 @@ private fun formatMs(ms: Int): String {
     val s = totSec % 60
     return m.toString() + ":" + s.toString().padStart(2, '0')
 }
+
+/**
+ * v1.2.0: shader AGSL dell'onda del Rendi 4K (API 33+). Sposta i pixel con
+ * due sinusoidi incrociate che pulsano nel tempo, con una leggera pulsazione
+ * di luminosita': l'effetto "ondulato" delle app che ritoccano le foto.
+ */
+private const val WAVE_AGSL = """
+uniform shader content;
+uniform float time;
+uniform float amp;
+half4 main(float2 coord) {
+    float dx = sin(coord.y * 0.035 + time * 2.2) * amp;
+    float dy = sin(coord.x * 0.028 + time * 1.7) * amp * 0.7;
+    half4 c = content.eval(coord + float2(dx, dy));
+    float glow = 0.5 + 0.5 * sin(time * 3.0);
+    c.rgb = c.rgb * half3(1.0 + glow * 0.12);
+    return c;
+}
+"""

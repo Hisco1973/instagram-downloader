@@ -52,6 +52,7 @@ import com.socialgrab.app.SocialGrabApp
 import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.update.UpdateBus
 import com.socialgrab.app.update.UpdateChecker
+import com.socialgrab.app.upscale.UpscaleEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,6 +182,35 @@ fun SettingsScreen(
                     "I media vengono sempre scaricati in qualità originale: massima risoluzione, codec invariato, nessuna ricompressione.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // v1.2.0 (richiesta di Ale): quadratino della compatibilita' 4K
+            SettingsCard("Funzionalità 4K (Rendi 4K)") {
+                val ctx4k = LocalContext.current
+                val rep4k = remember { UpscaleEngine.compat(ctx4k) }
+                Text(
+                    "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) si scarica da internet solo al primo uso.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Telefono: ${rep4k.model}" + (if (rep4k.soc.isNotBlank()) " (chip: ${rep4k.soc})" else ""),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "RAM: ${"%.1f".format(rep4k.ramGb)} GB · Vulkan: ${if (rep4k.vulkan) "sì" else "no"} · CPU 64 bit: ${if (rep4k.arm64) "sì" else "no"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    if (rep4k.compatible) {
+                        "Il tuo telefono È compatibile: il pulsante \"Rendi 4K\" compare nel viewer delle foto."
+                    } else {
+                        "Il tuo telefono NON è compatibile: ${rep4k.reasons.joinToString("; ")}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (rep4k.compatible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                 )
             }
 

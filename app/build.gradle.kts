@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "com.socialgrab.app"
     compileSdk = 34
+    // v1.2.0: toolchain NDK per il motore 4K nativo (ncnn)
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.socialgrab.app"
@@ -14,6 +16,10 @@ android {
         targetSdk = 34
         versionCode = 78
         versionName = "1.2.0"
+        // v1.2.0: il motore 4K nativo esiste solo per arm64-v8a
+        ndk {
+            abiFilters.add("arm64-v8a")
+        }
     }
 
     val pinnedKeystore = file("signing.p12")
@@ -53,6 +59,13 @@ android {
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
+    }
+    // v1.2.0: compilazione della libreria nativa sg_upscale (ncnn 4K)
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     packaging {
         resources {
