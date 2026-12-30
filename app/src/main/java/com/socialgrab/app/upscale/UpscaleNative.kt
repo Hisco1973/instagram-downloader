@@ -56,4 +56,19 @@ object UpscaleNative {
 
     /** Avanzamento 0..1 dell'upscale in corso. */
     external fun progress(): Float
+
+    /**
+     * v1.2.5: dice alla libreria nativa dove scrivere il rapporto se il
+     * motore C++ cresta (SIGSEGV ecc.): i crash nativi non passano dal
+     * CrashHandler Java e senza questo restano invisibili (l'app muore e
+     * nel log non resta niente). Carica la libreria se serve.
+     */
+    fun setCrashReportPath(path: String) {
+        runCatching {
+            load()
+            nativeSetCrashReportPath(path)
+        }
+    }
+
+    private external fun nativeSetCrashReportPath(path: String)
 }

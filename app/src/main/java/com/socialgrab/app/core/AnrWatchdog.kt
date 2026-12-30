@@ -39,7 +39,13 @@ object AnrWatchdog {
                 try { Thread.sleep(HEARTBEAT_MS) } catch (e: InterruptedException) { vivo = false }
                 if (!vivo) break
                 val bloccatoDa = SystemClock.uptimeMillis() - ultimoBattito
-                if (bloccatoDa > SOGLIA_MS) {
+                if (bloccatoDa > 60000L) {
+                    // FIX v1.2.5, falso positivo delle 00:19: "bloccato" 18
+                    // MINUTI col thread in pausa. Un delta enorme non e' un
+                    // ANR: e' Android che ha CONGELATO il processo in
+                    // background (freezer). Al ritorno in primo piano il
+                    // battito riparte da solo: non scrivo nulla.
+                } else if (bloccatoDa > SOGLIA_MS) {
                     if (!segnalato) {
                         segnalato = true
                         val stack = runCatching {

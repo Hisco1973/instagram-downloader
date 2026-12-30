@@ -31,6 +31,22 @@ class SocialGrabApp : Application() {
         // piu' di 3 secondi scrive nel log lo STACK del thread principale:
         // il colpevole esce con nome e cognome, niente piu' freeze misteriosi
         com.socialgrab.app.core.AnrWatchdog.install(this)
+        // FIX v1.2.5 (crash nativo del 4K, "chiusa a causa di un bug" del
+        // 31/12): i crash dentro la libreria C++ (SIGSEGV ecc.) NON passano
+        // dal CrashHandler Java. Ora la libreria li scrive in
+        // filesDir/native_crash.txt prima di morire: qui all'avvio butto il
+        // rapporto nel log, se c'e', e registro il path per il prossimo.
+        runCatching {
+            val report = java.io.File(filesDir, "native_crash.txt")
+            if (report.exists()) {
+                com.socialgrab.app.core.AppLogger.log(
+                    "RENDI4K",
+                    "CRASH NATIVO catturato (crash precedente):\n" + report.readText()
+                )
+                report.delete()
+            }
+            com.socialgrab.app.upscale.UpscaleNative.setCrashReportPath(report.absolutePath)
+        }
         createNotificationChannels()
     }
 
