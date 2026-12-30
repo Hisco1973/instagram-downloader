@@ -86,6 +86,25 @@ class HistoryViewModel : ViewModel() {
      */
     private var lastLoadAt = 0L
 
+    /**
+     * v1.2.0: pulsante "Recupera nome account" nel dettaglio del post in
+     * Cronologia: rilancia AuthorRecovery su quel post e aggiorna il DB.
+     * La lista osserva il DB: il nome aggiornato appare da solo.
+     */
+    fun recoverAuthorNow(content: ContentEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val author = runCatching {
+                com.socialgrab.app.extract.AuthorRecovery.recoverAuthor(
+                    SocialGrabApp.get(),
+                    content.originalUrl
+                )
+            }.getOrNull()
+            if (!author.isNullOrBlank()) {
+                runCatching { repo.updateAuthor(content.id, author) }
+            }
+        }
+    }
+
     fun loadMore() {
         val now = System.currentTimeMillis()
         if (now - lastLoadAt < 300) return

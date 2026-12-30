@@ -89,7 +89,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalView.current
 import com.socialgrab.app.upscale.UpscaleEngine
 import com.socialgrab.app.upscale.UpscaleNative
 import kotlinx.coroutines.launch
@@ -455,8 +454,6 @@ fun MediaViewerDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
-                // v1.2.0: pagina BLOCCATA mentre fa il 4K
-                userInputEnabled = !upBusy,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 ViewerPage(
@@ -523,7 +520,22 @@ fun MediaViewerDialog(
             // nitida compare SOPRA l'originale con l'onda che si spegne in
             // fade, poi resta la linea verticale di confronto prima/dopo.
             if (upBusy || upResult != null) {
-                Box(Modifier.fillMaxSize()) {
+                // v1.2.0: mentre elabora questo box mangia TUTTI i gesti
+                // (swipe del pager, pizzico, tap): la pagina resta bloccata
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(upBusy) {
+                            if (!upBusy) return@pointerInput
+                            awaitEachGesture {
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    e.changes.forEach { it.consume() }
+                                    if (e.changes.all { !it.pressed }) break
+                                }
+                            }
+                        }
+                ) {
                     // nel confronto l'ORIGINALE sta sotto: si vede a destra
                     // della linea verticale
                     if (!upBusy && upResult != null) {
@@ -543,8 +555,9 @@ fun MediaViewerDialog(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
+                                val scope = this
                                 if (!upBusy && upResult != null && revealT >= 0.999f) {
-                                    clipRect(right = size.width * compareFraction) { drawContent() }
+                                    clipRect(right = size.width * compareFraction) { scope.drawContent() }
                                 } else {
                                     drawContent()
                                 }
