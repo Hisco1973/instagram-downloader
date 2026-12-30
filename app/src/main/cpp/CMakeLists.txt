@@ -10,14 +10,22 @@ set(NCNN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ncnn)
 if(NOT EXISTS ${NCNN_DIR}/include/ncnn/net.h)
   message(FATAL_ERROR "ncnn non trovata in app/src/main/cpp/ncnn (la CI la scarica prima della build)")
 endif()
-if(NOT EXISTS ${NCNN_DIR}/lib/arm64-v8a/libncnn.a)
-  message(FATAL_ERROR "libncnn.a arm64-v8a non trovata")
+
+# la build vulkan di ncnn porta con se' glslang, SPIRV e SPIRV-Tools:
+# si linkano TUTTE le .a installate dentro un gruppo, cosi' l'ordine
+# non conta (si referenziano tra loro)
+file(GLOB NCNN_STATIC_LIBS ${NCNN_DIR}/lib/arm64-v8a/*.a)
+if(NOT NCNN_STATIC_LIBS)
+  message(FATAL_ERROR "nessuna libreria .a in ${NCNN_DIR}/lib/arm64-v8a")
 endif()
 
-add_library(ncnn STATIC IMPORTED)
-set_target_properties(ncnn PROPERTIES
-    IMPORTED_LOCATION ${NCNN_DIR}/lib/arm64-v8a/libncnn.a
-    INTERFACE_INCLUDE_DIRECTORIES ${NCNN_DIR}/include)
-
 add_library(sg_upscale SHARED sg_upscale.cpp)
-target_link_libraries(sg_upscale ncnn vulkan android jnigraphics log)
+target_include_directories(sg_upscale PRIVATE ${NCNN_DIR}/include)
+target_link_libraries(sg_upscale PRIVATE -Wl,--start-group)
+foreach(NCNN_LIB ${NCNN_STATIC_LIBS})
+  target_link_libraries(sg_upscale PRIVATE ${NCNN_LIB})
+endforeach()
+target_link_libraries(sg_upscale PRIVATE -Wl,--end-group)
+target_link_libraries(sg_upscale PRIVATE vulkan android jnigraphics log)
+# ncnn e' compilata con OpenMP: runtime OpenMP statica del NDK
+target_link_options(sg_upscale PRIVATE -fopenmp -static-openmp)

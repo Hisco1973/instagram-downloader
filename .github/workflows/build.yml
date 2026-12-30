@@ -40,9 +40,10 @@ jobs:
           ABI_DIR=$(find /tmp/ncnnzip -type d -name arm64-v8a | head -1)
           echo "ncnn arm64-v8a trovata in: $ABI_DIR"
           cp -r "$ABI_DIR/include/ncnn" app/src/main/cpp/ncnn/include/
-          cp "$ABI_DIR/lib/libncnn.a" app/src/main/cpp/ncnn/lib/arm64-v8a/
+          cp "$ABI_DIR"/lib/*.a app/src/main/cpp/ncnn/lib/arm64-v8a/
           test -f app/src/main/cpp/ncnn/include/ncnn/net.h || { echo "header ncnn mancanti"; exit 1; }
           test -f app/src/main/cpp/ncnn/lib/arm64-v8a/libncnn.a || { echo "libncnn.a mancante"; exit 1; }
+          ls -la app/src/main/cpp/ncnn/lib/arm64-v8a/
 
       - name: Compila APK release (firma pinned)
         run: |
