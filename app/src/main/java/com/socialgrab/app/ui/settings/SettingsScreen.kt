@@ -190,7 +190,7 @@ fun SettingsScreen(
                 val ctx4k = LocalContext.current
                 val rep4k = remember { UpscaleEngine.compat(ctx4k) }
                 Text(
-                    "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) si scarica da internet solo al primo uso.",
+                    "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) è già DENTRO l'app: il 4K funziona subito, anche senza internet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

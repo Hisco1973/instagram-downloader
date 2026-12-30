@@ -45,6 +45,16 @@ jobs:
           test -f app/src/main/cpp/ncnn/lib/arm64-v8a/libncnn.a || { echo "libncnn.a mancante"; exit 1; }
           ls -la app/src/main/cpp/ncnn/lib/arm64-v8a/
 
+      - name: Metti il modello 4K DENTRO l'app (assets, v1.2.1)
+        run: |
+          set -e
+          mkdir -p app/src/main/assets/models/4k
+          curl -sSL -o app/src/main/assets/models/4k/ultrasharp-4x.param https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/ultrasharp-4x.param
+          curl -sSL -o app/src/main/assets/models/4k/ultrasharp-4x.bin https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/ultrasharp-4x.bin
+          test $(stat -c%s app/src/main/assets/models/4k/ultrasharp-4x.param) -gt 100000 || { echo "param troppo piccolo"; exit 1; }
+          test $(stat -c%s app/src/main/assets/models/4k/ultrasharp-4x.bin) -gt 30000000 || { echo "bin troppo piccolo"; exit 1; }
+          echo "modello impacchettato: $(du -h app/src/main/assets/models/4k/ultrasharp-4x.bin)"
+
       - name: Compila APK release (firma pinned)
         run: |
           chmod +x gradlew

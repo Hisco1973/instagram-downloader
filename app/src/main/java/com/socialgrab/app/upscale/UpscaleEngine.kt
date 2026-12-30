@@ -8,35 +8,23 @@ import android.os.Build
 import com.socialgrab.app.core.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * v1.2.0 (richiesta di Ale): motore "Rendi 4K".
  * Upscale 4x ON-DEVICE con la rete 4x-UltraSharp (la stessa "Nitidezza" di
- * Upscayl, NON quantizzata) via ncnn + Vulkan. Il modello si scarica da
- * internet solo al primo uso (33 MB), poi resta in filesDir e funziona
- * offline. La foto nitida viene salvata ACCANTO all'originale come
- * nome_4k.png.
+ * Upscayl, NON quantizzata) via ncnn + Vulkan. v1.2.1 (richiesta di Ale): il
+ * modello (33 MB) e' gia' DENTRO l'app (assets): nessun download, il 4K
+ * funziona subito anche senza internet. La foto nitida viene salvata ACCANTO
+ * all'originale come nome_4k.png.
  */
 object UpscaleEngine {
     private const val TAG = "RENDI4K"
-    private const val MODEL_BASE =
-        "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/"
     private const val PARAM_FILE = "ultrasharp-4x.param"
     private const val BIN_FILE = "ultrasharp-4x.bin"
     private const val TILE = 128
     private const val PREPAD = 10
     private const val MAX_MP = 12_000_000L
-
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(180, TimeUnit.SECONDS)
-            .build()
-    }
 
     /** Esito del controllo compatibilita' del telefono (per il pulsante e per le Impostazioni). */
     data class CompatReport(
@@ -82,8 +70,10 @@ object UpscaleEngine {
     fun progress(): Float = runCatching { UpscaleNative.progress() }.getOrDefault(0f)
 
     /**
-     * Scarica il modello 4x-UltraSharp se manca (una volta sola) e torna il
-     * file .param; null se non e' riuscito.
+     * v1.2.1 (richiesta di Ale): il modello e' gia' DENTRO l'APK (assets
+     * models/4k): la prima volta lo copia nella memoria interna dell'app
+     * (33 MB, un secondo), ZERO download da internet. Torna il file .param
+     * pronto per ncnn; null se non e' riuscito.
      */
     fun ensureModel(context: Context): File? {
         val dir = File(context.filesDir, "models/4k")
@@ -92,10 +82,10 @@ object UpscaleEngine {
         val bin = File(dir, BIN_FILE)
         return try {
             if (!param.exists() || param.length() < 100_000L) {
-                download(MODEL_BASE + PARAM_FILE, param)
+                copyAsset(context, "models/4k/$PARAM_FILE", param)
             }
             if (!bin.exists() || bin.length() < 1_000_000L) {
-                download(MODEL_BASE + BIN_FILE, bin)
+                copyAsset(context, "models/4k/$BIN_FILE", bin)
             }
             if (param.exists() && bin.exists()) param else null
         } catch (e: Exception) {
@@ -104,16 +94,14 @@ object UpscaleEngine {
         }
     }
 
-    private fun download(url: String, dest: File) {
-        AppLogger.log(TAG, "scarico modello: $url")
+    private fun copyAsset(context: Context, assetPath: String, dest: File) {
+        AppLogger.log(TAG, "copio il modello dal pacchetto app: $assetPath")
         dest.parentFile?.mkdirs()
         val tmp = File(dest.absolutePath + ".part")
-        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val input = resp.body?.byteStream() ?: throw IllegalStateException("body vuoto")
+        context.assets.open(assetPath).use { input ->
             tmp.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
         }
-        if (tmp.length() < 1000L) throw IllegalStateException("file troppo piccolo")
+        if (tmp.length() < 1000L) throw IllegalStateException("asset vuoto")
         if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) throw IllegalStateException("rinomina fallita")
     }
@@ -141,7 +129,7 @@ object UpscaleEngine {
         onStatus("Preparo il modello 4K...")
         val param = withContext(Dispatchers.IO) { ensureModel(context) }
         if (param == null) {
-            onStatus("Modello 4K non scaricato (serve internet la prima volta)")
+            onStatus("Modello 4K non pronto (vedi log)")
             return@withContext null
         }
         val bin = File(param.parentFile, BIN_FILE)
