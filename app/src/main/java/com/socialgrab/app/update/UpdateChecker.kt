@@ -139,15 +139,16 @@ object UpdateChecker {
     }
 
     /**
-     * Scarica l'APK nella cache e lancia il package installer di sistema.
-     * Restituisce false se il download fallisce. Richiede che l'utente abbia
-     * abilitato "Installa app sconosciute" per SocialGrab (richiesto una volta sola).
+     * v1.2.3 (richiesta di Ale): scarica SOLO l'APK nella cache e torna il
+     * File (null se il download fallisce). L'installazione la lancia il
+     * UpdateService: il download sopravvive al background e la notifica
+     * mostra la percentuale, mentre nell'app resta solo la barra in alto.
      */
-    suspend fun downloadAndInstall(
+    suspend fun downloadApkToCache(
         context: Context,
         url: String,
         onProgress: (Int) -> Unit = {}
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): File? = withContext(Dispatchers.IO) {
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, "socialgrab_update.apk")
@@ -157,8 +158,8 @@ object UpdateChecker {
                 .header("User-Agent", "SocialGrab-Android")
                 .build()
             StealthHttpClient.client().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext false
-                val body = response.body ?: return@withContext false
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body ?: return@withContext null
                 val total = body.contentLength()
                 file.outputStream().use { out ->
                     val input = body.byteStream()
@@ -173,14 +174,13 @@ object UpdateChecker {
                     }
                 }
             }
-            withContext(Dispatchers.Main) { launchInstaller(context, file) }
-            true
+            file
         } catch (e: Exception) {
-            false
+            null
         }
     }
 
-    private fun launchInstaller(context: Context, file: File) {
+    fun launchInstaller(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -241,4 +241,9 @@ object UpdateChecker {
 object UpdateBus {
     /** Nuova versione trovata, in attesa di conferma utente. */
     val available = MutableStateFlow<UpdateChecker.Update?>(null)
+
+    /** v1.2.3: download dell'aggiornamento in corso nel UpdateService. */
+    data class DownloadState(val progress: Int)
+
+    val download = MutableStateFlow<DownloadState?>(null)
 }

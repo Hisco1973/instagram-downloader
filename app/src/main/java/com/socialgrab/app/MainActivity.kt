@@ -55,6 +55,21 @@ import com.socialgrab.app.ui.settings.InstagramLoginActivity
 import com.socialgrab.app.ui.settings.SettingsScreen
 import com.socialgrab.app.ui.theme.SocialGrabTheme
 import com.socialgrab.app.ui.theme.ThemeMode
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
 
@@ -130,8 +145,9 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
     val updateAvailable by UpdateBus.available.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var updateDownloading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var updateProgress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    // v1.2.3 (richiesta di Ale): il download dell'aggiornamento vive nel
+    // UpdateService: qui si legge solo lo stato per la barra in alto
+    val updateDownload by UpdateBus.download.collectAsState()
     // FIX v1.1.15: il login Instagram ora vive in una Activity dedicata
     // (InstagramLoginActivity). Prima era un overlay Compose con la WebView
     // in AndroidView + layer software: la pagina si vedeva ma i tocchi non
@@ -318,58 +334,97 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         )
     }
 
-    if (showHistory) {
-        // v1.1.50: la Cronologia a schermo intero; il tasto indietro la chiude
-        // v1.1.74 (richiesta di Ale): da qualunque schermata il tasto indietro
-        // riporta SEMPRE alla Home, anche chiudendo la Cronologia
-        androidx.activity.compose.BackHandler {
-            showHistory = false
-            scope.launch { pagerState.scrollToPage(0) }
-        }
-        HistoryScreen(
-            categoryFilter = categoryFilter.value,
-            onClearCategoryFilter = { categoryFilter.value = null },
-            // v1.1.60: swipe da sinistra a destra = chiude la Cronologia
-            onClose = { showHistory = false }
-        )
-    } else {
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = pagerState.currentPage == index,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+    // v1.2.3 (richiesta di Ale): la barra del download dell'aggiornamento sta
+    // SOPRA A TUTTO (Box esterno): mentre scarica l'app resta usabile
+    Box(Modifier.fillMaxSize()) {
+        if (showHistory) {
+            // v1.1.50: la Cronologia a schermo intero; il tasto indietro la chiude
+            // v1.1.74 (richiesta di Ale): da qualunque schermata il tasto indietro
+            // riporta SEMPRE alla Home, anche chiudendo la Cronologia
+            androidx.activity.compose.BackHandler {
+                showHistory = false
+                scope.launch { pagerState.scrollToPage(0) }
+            }
+            HistoryScreen(
+                categoryFilter = categoryFilter.value,
+                onClearCategoryFilter = { categoryFilter.value = null },
+                // v1.1.60: swipe da sinistra a destra = chiude la Cronologia
+                onClose = { showHistory = false }
+            )
+        } else {
+            Scaffold(
+                bottomBar = {
+                    NavigationBar {
+                        tabs.forEachIndexed { index, tab ->
+                            NavigationBarItem(
+                                selected = pagerState.currentPage == index,
+                                onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+            ) { padding ->
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.padding(padding)
+                ) { page ->
+                    when (page) {
+                        0 -> HomeScreen(onOpenHistory = { showHistory = true })
+                        1 -> CategoriesScreen(
+                            onOpenCategory = { cat ->
+                                categoryFilter.value = cat
+                                showHistory = true
+                            }
+                        )
+                        else -> SettingsScreen(
+                            onThemeChanged = onThemeChanged,
+                            onOpenLogin = {
+                                context.startActivity(
+                                    android.content.Intent(context, InstagramLoginActivity::class.java)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
-    ) { padding ->
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.padding(padding)
-        ) { page ->
-            when (page) {
-                0 -> HomeScreen(onOpenHistory = { showHistory = true })
-                1 -> CategoriesScreen(
-                    onOpenCategory = { cat ->
-                        categoryFilter.value = cat
-                        showHistory = true
-                    }
-                )
-                else -> SettingsScreen(
-                    onThemeChanged = onThemeChanged,
-                    onOpenLogin = {
-                        context.startActivity(
-                            android.content.Intent(context, InstagramLoginActivity::class.java)
+        // v1.2.3: barra NON bloccante del download aggiornamento (il download
+        // vero gira nel UpdateService: sopravvive anche in background)
+        updateDownload?.let { download ->
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Aggiornamento in download... ${download.progress}%",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        LinearProgressIndicator(
+                            progress = { download.progress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
                         )
                     }
-                )
+                    IconButton(onClick = {
+                        com.socialgrab.app.update.UpdateService.stop(context)
+                    }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Annulla aggiornamento")
+                    }
+                }
             }
         }
-    }
     }
 
     // v1.1.71 (richiesta di Ale): a ogni apertura, PRIMA del controllo
@@ -447,46 +502,26 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
 
     updateAvailable?.takeIf { reloginQueue.isEmpty() }?.let { update ->
         AlertDialog(
-            onDismissRequest = { if (!updateDownloading) UpdateBus.available.value = null },
+            onDismissRequest = { UpdateBus.available.value = null },
             title = { Text("Nuova versione ${update.version}") },
             text = {
-                if (updateDownloading) {
-                    Text("Download dell'aggiornamento in corso... $updateProgress%")
-                } else {
-                    Text(
-                        // v1.1.70 (richiesta di Ale): sopra il pulsante Aggiorna
-                        // si vedono ENTRAMBE le versioni, nome e versionCode
-                        "E' disponibile la versione ${update.version}" +
-                            (if (update.remoteCode != null) " (versionCode ${update.remoteCode})" else "") +
-                            " (hai la ${update.current}, versionCode ${BuildConfig.VERSION_CODE}).\n" +
-                            "Vuoi scaricare e installare l'aggiornamento? I tuoi dati e le sessioni restano intatti."
-                    )
-                }
+                Text(
+                    // v1.1.70 (richiesta di Ale): sopra il pulsante Aggiorna
+                    // si vedono ENTRAMBE le versioni, nome e versionCode
+                    "E' disponibile la versione ${update.version}" +
+                        (if (update.remoteCode != null) " (versionCode ${update.remoteCode})" else "") +
+                        " (hai la ${update.current}, versionCode ${BuildConfig.VERSION_CODE}).\n" +
+                        "Il download va avanti anche in background: mentre scarica puoi continuare a usare l'app, compare solo una barra in alto."
+                )
             },
             confirmButton = {
-                if (!updateDownloading) {
-                    TextButton(onClick = {
-                        updateDownloading = true
-                        scope.launch {
-                            val ok = UpdateChecker.downloadAndInstall(context, update.apkUrl) { pct ->
-                                updateProgress = pct
-                            }
-                            updateDownloading = false
-                            if (!ok) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "Download dell'aggiornamento non riuscito, riprova",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }) { Text("Aggiorna") }
-                }
+                TextButton(onClick = {
+                    UpdateBus.available.value = null
+                    com.socialgrab.app.update.UpdateService.start(context, update.apkUrl)
+                }) { Text("Aggiorna") }
             },
             dismissButton = {
-                if (!updateDownloading) {
-                    TextButton(onClick = { UpdateBus.available.value = null }) { Text("Più tardi") }
-                }
+                TextButton(onClick = { UpdateBus.available.value = null }) { Text("Più tardi") }
             }
         )
     }

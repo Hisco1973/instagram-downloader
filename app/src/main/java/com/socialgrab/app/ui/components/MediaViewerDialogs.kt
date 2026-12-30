@@ -983,10 +983,20 @@ private fun ViewerPage(
             )
             // FIX v1.1.26: quando la pagina esce dallo schermo (swipe o
             // chiusura) il video si FERMA, non continua a girare in sottofondo
+            // FIX v1.2.3 (ANR delle 23:09 e 23:11): stop() e release() sono
+            // chiamate native BLOCCANTI (smontano il decoder video): sul
+            // thread dell'interfaccia congelavano l'app appena swipavi via
+            // da un video. Ora il teardown gira su un thread in background.
             DisposableEffect(path) {
                 onDispose {
-                    runCatching { playerRef?.stop() }
-                    runCatching { playerRef?.release() }
+                    val mp = playerRef
+                    if (mp != null) {
+                        playerRef = null
+                        Thread {
+                            runCatching { mp.stop() }
+                            runCatching { mp.release() }
+                        }.start()
+                    }
                 }
             }
         } else {

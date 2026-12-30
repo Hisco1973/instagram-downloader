@@ -26,6 +26,11 @@ class SocialGrabApp : Application() {
         // con il file manager anche se l'app non resta aperta. Serve per
         // diagnosticare i crash a ogni tocco comparsi con v1.1.21.
         com.socialgrab.app.core.CrashHandler.install(this)
+        // FIX v1.2.3 (richiesta di Ale, "impegnati e fai le cose per bene"):
+        // cane da guardia ANR: se il thread dell'interfaccia resta bloccato
+        // piu' di 3 secondi scrive nel log lo STACK del thread principale:
+        // il colpevole esce con nome e cognome, niente piu' freeze misteriosi
+        com.socialgrab.app.core.AnrWatchdog.install(this)
         createNotificationChannels()
     }
 

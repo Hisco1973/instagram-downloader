@@ -88,6 +88,14 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- v1.2.3 (richiesta di Ale): il download dell'AGGIORNAMENTO gira in
+             un foreground service: sopravvive al background e la percentuale
+             si vede nella notifica, mentre nell'app resta solo la barra in alto -->
+        <service
+            android:name=".update.UpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
