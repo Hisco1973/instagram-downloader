@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
+        handleIntent(intent, savedInstanceState)
         val themePref = getSharedPreferences("settings", MODE_PRIVATE)
             .getString("theme", ThemeMode.SCURO.name)
         val startTheme = runCatching { ThemeMode.valueOf(themePref ?: "") }.getOrDefault(ThemeMode.SCURO)
@@ -76,16 +76,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIntent(intent)
+        handleIntent(intent, null)
     }
 
-    private fun handleIntent(intent: Intent?) {
+    private fun handleIntent(intent: Intent?, savedInstanceState: Bundle?) {
         intent ?: return
         // v1.1.62 (richiesta di Ale): tap su una notifica di download =
         // app aperta in Home col focus sul post di quella notifica
         val focusId = intent.getLongExtra("focus_record_id", -1L)
         if (focusId > 0) {
             com.socialgrab.app.ui.home.ContentFocusBus.requestRecordFocus(focusId)
+        }
+        // v1.2.0 FIX "dialog zombie" (report .74 di Ale): se Android uccide il
+        // processo in background e l app viene riaperta, il sistema RILANCIA
+        // l activity con l intent ORIGINALE: il link condiviso tempo prima
+        // veniva ri-processato e il dialog risorgeva ogni volta. Due barriere:
+        // (1) rilancio con stato salvato = NON e una condivisione fresca;
+        // (2) impronta del link gia gestito negli ultimi 3 giorni (prefs).
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_VIEW) {
+            if (savedInstanceState != null) {
+                return
+            }
+            val prefs = getSharedPreferences("share_dedup", MODE_PRIVATE)
+            val testo = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.dataString ?: ""
+            val impronta = (intent.action ?: "") + "|" + testo
+            val adesso = System.currentTimeMillis()
+            if (prefs.getString("fp", "") == impronta &&
+                adesso - prefs.getLong("ts", 0L) < 3L * 24 * 3600 * 1000
+            ) {
+                return
+            }
+            prefs.edit().putString("fp", impronta).putLong("ts", adesso).apply()
         }
         when (intent.action) {
             Intent.ACTION_SEND -> {

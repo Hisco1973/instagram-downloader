@@ -111,6 +111,28 @@ class HomeViewModel : ViewModel() {
 
     fun onLinkChange(value: String) { link.value = value }
 
+    /**
+     * v1.2.0 (richiesta di Ale): pulsante "Recupera nome" nel dettaglio del
+     * post quando il nome dell account non e arrivato ne con l estrazione
+     * ne col recupero automatico a fine download: retry manuale che rilancia
+     * AuthorRecovery SU QUEL post e aggiorna la scheda (la lista osserva il
+     * DB, il nome aggiornato appare da solo in Home e in Cronologia).
+     */
+    fun recoverAuthorNow(content: ContentEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _events.emit(HomeEvent.Message("Recupero il nome dell account..."))
+            val author = runCatching {
+                com.socialgrab.app.extract.AuthorRecovery.recoverAuthor(app, content.originalUrl)
+            }.getOrNull()
+            if (author.isNullOrBlank()) {
+                _events.emit(HomeEvent.Message("Nome non recuperato: il server non lo serve per questo post"))
+            } else {
+                runCatching { repo.updateAuthor(content.id, author) }
+                _events.emit(HomeEvent.Message("Nome recuperato: $author"))
+            }
+        }
+    }
+
     fun linkInfo() = link.value.trim().let { LinkParser.infoFor(it) }
 
     fun startDownload() {

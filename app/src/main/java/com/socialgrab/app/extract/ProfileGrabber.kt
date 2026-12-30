@@ -294,28 +294,69 @@ object ProfileGrabber {
      * (zero cookie di Ale). La scansione legge il primo batch + il cursore;
      * il download pagina col cursore finche' Threads lo serve.
      */
+    /**
+     * v1.2.0 (report .74 di Ale: "mi dice 22 post ma ne sono di piu'"): FIX
+     * userID. Threads nasconde i JSON nella pagina HTML-escaped
+     * (&quot;userID&quot;), le regex a virgolette nude non matchavano NIENTE
+     * e la scansione finiva ai soli ~22 post precaricati nella pagina del
+     * Googlebot, senza cursore e senza paginazione. Ora il userID (e il
+     * post_count dichiarato) si cercano nel testo grezzo E in quello
+     * unescaped, e se non basta anche nella pagina Googlebot (che porta il
+     * profilo intero precaricato): con lo userID in mano la GraphQL paga
+     * TUTTI i post del profilo.
+     */
+    private fun unescapeHtml(s: String): String {
+        if (!s.contains("&")) return s
+        return s
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
+
+    private fun findThreadsUserId(s: String): String? = listOf(
+        Regex(""""userID":"(\d+)""""),
+        Regex(""""user_id":"(\d+)""""),
+        Regex(""""pk_id":"(\d+)""""),
+        Regex(""""pk":"(\d+)"""")
+    ).firstNotNullOfOrNull { it.find(s)?.groupValues?.get(1) }
+
     private fun scanThreads(username: String): ProfileScan {
         val client = StealthHttpClient.newBuilder().build()
         val notes = mutableListOf<String>()
-        // 1) pagina del profilo: userID + token LSD + foto profilo
+        // 1) pagina del profilo (browser): userID + token LSD + foto profilo
         val html = fetchThreadsPage(client, "https://www.threads.com/@$username")
         val profilePicUrl = Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""")
             .find(html)?.groupValues?.get(1)
         val lsd = Regex("""LSD",\[\],\{"token":"([^"]+)"""")
             .find(html)?.groupValues?.get(1)
-        val userId = listOf(
-            Regex(""""userID":"(\d+)""""),
-            Regex(""""user_id":"(\d+)""""),
-            Regex(""""pk_id":"(\d+)""""),
-            Regex(""""pk":"(\d+)"""")
-        ).firstNotNullOfOrNull { it.find(html)?.groupValues?.get(1) }
+        // FIX v1.2.0: il userID si cerca anche nel testo UNESCAPED (i JSON di
+        // Threads arrivano con &quot; al posto delle virgolette)
+        val unesc = unescapeHtml(html)
+        var userId = findThreadsUserId(html) ?: findThreadsUserId(unesc)
+        var totalDeclared = Regex(""""post_count":(\d+)"""").find(unesc)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        var daDove = "pagina browser"
+        // 2) se il userID non c'e' nella pagina del browser, si prova la pagina
+        // Googlebot: porta il profilo intero precaricato (~979KB di JSON)
+        var htmlBot: String? = null
+        if (userId == null) {
+            htmlBot = fetchThreadsPage(client, "https://www.threads.com/@$username", googlebot = true)
+            val unescBot = unescapeHtml(htmlBot)
+            userId = findThreadsUserId(htmlBot) ?: findThreadsUserId(unescBot)
+            if (totalDeclared <= 0) {
+                totalDeclared = Regex(""""post_count":(\d+)"""").find(unescBot)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            }
+            daDove = "pagina googlebot"
+        }
         log(
-            "Threads @$username: pagina ${html.length} byte, userID=" + (userId ?: "NON TROVATO") +
+            "Threads @$username: userID=" + (userId ?: "NON TROVATO") + " ($daDove)" +
                 ", LSD=" + (if (lsd.isNullOrBlank()) "non trovato" else "ok") +
-                ", og:image=" + (if (profilePicUrl.isNullOrBlank()) "no" else "si")
+                ", og:image=" + (if (profilePicUrl.isNullOrBlank()) "no" else "si'") +
+                (if (totalDeclared > 0) ", post dichiarati=$totalDeclared" else "")
         )
-        val totalDeclared = Regex(""""post_count":(\d+)"""").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: -1
-        // 2) GraphQL del profilo (batch dei post + cursore)
+        // 3) GraphQL del profilo (batch dei post + cursore): serve lo userID
         if (userId != null) {
             val batch = threadsGraphqlPage(client, userId, lsd, null, username)
             if (batch != null && batch.first.isNotEmpty()) {
@@ -340,29 +381,22 @@ object ProfileGrabber {
             }
             notes.add("GraphQL del profilo non riuscito: leggo i post incorporati nella pagina")
         } else {
-            notes.add("userID non trovato nella pagina: leggo i post incorporati nella pagina")
+            notes.add("userID non trovato nemmeno col Googlebot: leggo i post incorporati nella pagina")
         }
-        // 3) fallback: i blocchi JSON incorporati nella pagina (una pagina sola)
+        // 4) fallback: i blocchi JSON incorporati nelle pagine che abbiamo
         val postUrls = mutableListOf<String>()
-        Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-            .findAll(html)
-            .forEach { m ->
-                runCatching { JSONObject(JsonUtil.unescape(m.groupValues[1])) }.getOrNull()
-                    ?.let { collectThreadCodes(it, username, postUrls) }
-            }
-        // se la pagina del browser non porta blocchi utili, un giro anche col
-        // Googlebot (nel log di Ale il crawler riceveva il profilo intero
-        // precaricato: ~978KB di pagina con i codici dei post)
-        if (postUrls.isEmpty()) {
-            val htmlBot = fetchThreadsPage(client, "https://www.threads.com/@$username", googlebot = true)
+        for (pagina in listOfNotNull(html, htmlBot)) {
             Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-                .findAll(htmlBot)
+                .findAll(pagina)
                 .forEach { m ->
                     runCatching { JSONObject(JsonUtil.unescape(m.groupValues[1])) }.getOrNull()
                         ?.let { collectThreadCodes(it, username, postUrls) }
                 }
         }
         val distinct = postUrls.distinct()
+        if (totalDeclared > distinct.size) {
+            notes.add("ATTENZIONE: vedo solo ${distinct.size} post nella pagina ma il profilo ne dichiara ${totalDeclared}: senza userID non riesco a paginarli, mandami il log")
+        }
         notes.add("Threads non ha storie ne' evidenze: qui si scaricano i post e la foto del profilo")
         return ProfileScan(
             Platform.THREADS, username, profilePicUrl, distinct,
