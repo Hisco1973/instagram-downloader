@@ -5,8 +5,11 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.net.StealthHttpClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
@@ -241,6 +244,22 @@ object UpdateChecker {
 object UpdateBus {
     /** Nuova versione trovata, in attesa di conferma utente. */
     val available = MutableStateFlow<UpdateChecker.Update?>(null)
+
+    // FIX v1.2.4 (bug di Ale): il check non parte piu' nello scope della
+    // pagina Impostazioni, che viene smontata appena cambi tab (la coroutine
+    // moriva a meta' e il dialog non usciva piu'): lo scope vive qui e il
+    // dialog dell'aggiornamento esce anche se sei gia' andato su Home
+    private val checkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun checkNow(currentVersion: String, onResult: (UpdateChecker.CheckResult) -> Unit = {}) {
+        checkScope.launch {
+            val result = UpdateChecker.check(currentVersion)
+            if (result is UpdateChecker.CheckResult.Available) {
+                available.value = result.update
+            }
+            withContext(Dispatchers.Main) { onResult(result) }
+        }
+    }
 
     /** v1.2.3: download dell'aggiornamento in corso nel UpdateService. */
     data class DownloadState(val progress: Int)

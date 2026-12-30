@@ -357,18 +357,18 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val scope = rememberCoroutineScope()
+                // FIX v1.2.4 (bug di Ale): il check non puo' partire nello
+                // scope di questa pagina, che viene smontata appena cambi tab:
+                // la coroutine moriva a meta' e il dialog non usciva piu'.
+                // Ora il check vive in UpdateBus e sopravvive al cambio tab
                 TextButton(onClick = {
-                    scope.launch {
-                        when (val result = withContext(Dispatchers.IO) {
-                            UpdateChecker.check(BuildConfig.VERSION_NAME)
-                        }) {
-                            is UpdateChecker.CheckResult.Available ->
-                                UpdateBus.available.value = result.update
+                    UpdateBus.checkNow(BuildConfig.VERSION_NAME) { result ->
+                        when (result) {
                             is UpdateChecker.CheckResult.UpToDate ->
                                 snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})")
                             is UpdateChecker.CheckResult.Failed ->
                                 snackbar.showSnackbar("Controllo non riuscito: ${result.reason}")
+                            else -> {}
                         }
                     }
                 }) { Text("Controlla aggiornamenti") }

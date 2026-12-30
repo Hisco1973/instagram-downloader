@@ -419,7 +419,17 @@ fun MediaViewerDialog(
                 .pointerInput(paths) {
                     awaitEachGesture {
                         // v1.2.0: niente swipe-down per chiudere durante il 4K
-                        if (upBusy) return@awaitEachGesture
+                        // FIX v1.2.4 (ANR delle 23:59, beccato dal watchdog con
+                        // lo stack): uscire dal blocco SENZA aver atteso nessun
+                        // evento fa girare il loop interno di awaitEachGesture
+                        // a vuoto: spin al 100% sul thread dell'interfaccia =
+                        // app congelata per sempre (e il 4K lanciato sullo
+                        // stesso thread non partiva mai: per questo nel log non
+                        // c'erano righe 4K). Ora aspetto il tocco e lo ignoro.
+                        if (upBusy) {
+                            awaitFirstDown(requireUnconsumed = false)
+                            return@awaitEachGesture
+                        }
                         awaitFirstDown(requireUnconsumed = false)
                         var dragY = 0f
                         var dragX = 0f
