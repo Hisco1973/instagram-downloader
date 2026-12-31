@@ -1,11 +1,11 @@
-[main 6968bbe] ci: progress start
+[main da390f7] ci: progress start
  1 file changed, 3 insertions(+), 30 deletions(-)
 == [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) ==
-[main fb95588] ci: progress 1/5 pip ok
+[main 098c239] ci: progress 1/5 pip ok
  1 file changed, 3 insertions(+)
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 15:50 /tmp/nafnet.onnx
-[main 891cecd] ci: progress 2/5 modello scaricato
+-rw-r--r-- 1 runner runner 91736251 Dec 31 15:56 /tmp/nafnet.onnx
+[main 607514a] ci: progress 2/5 modello scaricato
  1 file changed, 3 insertions(+)
 == [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito ==
 operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
@@ -14,9 +14,9 @@ dequantizzati con ORT: 447 tensori
 operatori dopo: {'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 salvato /tmp/nafnet_fp32.onnx: 273129800 byte
 TILE SIZE SCELTO: 384
-verifica numerica: diff media = 0.000283 (valori in [0,1])
+verifica numerica: diff media = 0.000285 (valori in [0,1])
 verifica OK: il modello fp32 replica l'originale
-[main 4a26823] ci: progress 3/5 dequant ok
+[main 28d855e] ci: progress 3/5 dequant ok
  1 file changed, 3 insertions(+)
 == [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) ==
 chirurgia A: CumSum trovati: 72
@@ -24,11 +24,11 @@ chirurgia A: meta di 72 CumSum in cs_meta.json
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum axis 3 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum_1 axis 2 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.1/encoders.1.0/sca/sca.0/CumSum axis 3 dims [1, 128, 192, 192]
-[main bd6aa56] ci: progress 3f-A probe+assi ok
+[main cb6d6ad] ci: progress 3f-A probe+assi ok
  1 file changed, 3 insertions(+)
 == [3f] fase B (riferimento fp32 su file) ==
 chirurgia B: riferimento fp32 pronto (1, 3, 384, 384)
-[main ac9c2e7] ci: progress 3f-B riferimento ok
+[main 407afa9] ci: progress 3f-B riferimento ok
  1 file changed, 3 insertions(+)
 == [3f] fase C (costruzione conv-ones: Conv kernel ones con pad interno) ==
 chirurgia C: CumSum 0 axis 3 dims [1, 64, 384, 384] -> Conv ones [64, 1, 1, 384] pads [0, 383, 0, 0]
@@ -36,12 +36,12 @@ chirurgia C: CumSum 1 axis 2 dims [1, 64, 384, 384] -> Conv ones [64, 1, 384, 1]
 chirurgia C: CumSum 2 axis 3 dims [1, 128, 192, 192] -> Conv ones [128, 1, 1, 192] pads [0, 191, 0, 0]
 chirurgia C: CumSum 71 axis 2 dims [1, 64, 384, 384] -> Conv ones [64, 1, 384, 1] pads [383, 0, 0, 0]
 chirurgia C: sostituiti 72 CumSum con Conv ones a pad interno
-[main 13985d4] ci: progress 3f-C conv-ones ok
+[main 362accc] ci: progress 3f-C conv-ones ok
  1 file changed, 3 insertions(+)
 == [3f] fase D (verifica numerica, processo separato) ==
 chirurgia D: diff media vs fp32 = 0.00000000
 chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx
-[main f4ea984] ci: progress 3f-D verifica ok
+[main df2f00a] ci: progress 3f-D verifica ok
  1 file changed, 3 insertions(+)
 == [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) ==
 tile size scelto dal modello: 384
@@ -62,15 +62,15 @@ inputshape2 =
 customop = 
 moduleop = 
 ############# pass_level0 onnx 
-inline_containers ...                 0.02ms
-eliminate_noop ...                   13.01ms
-fold_constants ...                13494.28ms
-canonicalize ...                      4.33ms
-shape_inference ...               14841.87ms
-fold_constants_dynamic_shape ...      7.36ms
-inline_if_graph ...                   0.48ms
-fuse_constant_as_attribute ...        3.95ms
-eliminate_noop_with_shape ...         1.21ms
+inline_containers ...                 0.01ms
+eliminate_noop ...                   12.13ms
+fold_constants ...                10305.59ms
+canonicalize ...                      3.98ms
+shape_inference ...               11429.32ms
+fold_constants_dynamic_shape ...      5.17ms
+inline_if_graph ...                   0.52ms
+fuse_constant_as_attribute ...        3.38ms
+eliminate_noop_with_shape ...         1.07ms
 ┌──────────────────┬──────────┬──────────┐
 │                  │ orig     │ opt      │
 ├──────────────────┼──────────┼──────────┤
@@ -115,17 +115,17 @@ open failed
 ############# pass_ncnn
 pnnx tentativo 1/3 ok
 pnnx diretto su ONNX: ok
-[main f7805cc] ci: progress 4/5 pnnx ok
+[main d00716f] ci: progress 4/5 pnnx ok
  1 file changed, 3 insertions(+)
 == controllo layer pnnx non convertiti nel param ==
 -- nafnet_fp32.ncnn.param --
 nessun layer pnnx: conversione pulita
 == [5/5] impacchettamento negli assets dell'app ==
 uso: nafnet_fp32.ncnn.param / nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner 139824820 Dec 31 15:51 nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner    195224 Dec 31 15:51 nafnet_fp32.ncnn.param
+-rw-r--r-- 1 runner runner 139824820 Dec 31 15:57 nafnet_fp32.ncnn.bin
+-rw-r--r-- 1 runner runner    195224 Dec 31 15:57 nafnet_fp32.ncnn.param
 == deblur pronto: 134M ==
-[main 6f9baaf] ci: progress 5/5 assets ok
+[main b6e8579] ci: progress 5/5 assets ok
  1 file changed, 3 insertions(+)
 == [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK ==
 load_param ok: 2293 layer, 2802 blob
@@ -133,6 +133,9 @@ load_model ok
 candidato blob input: in0
 candidato blob output: out0
 blob grafo: input in0, output out0
-.github/scripts/convert_deblur.sh: line 590:  3013 Segmentation fault         (core dumped) timeout 1800 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"
+forward progressivo: blob 0 di 2802
+CRASH NATIVO durante il forward del blob 9 (layer Split splitncnn_2)
+ultimo blob ok: 8 0x0x0
+riga param del layer: Split                    splitncnn_2              1 2 8 9 10
 ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)
 == contatori pnnx: todo=0 ignore_pnnx=0 ==
