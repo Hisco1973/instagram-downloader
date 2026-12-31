@@ -1,12 +1,9 @@
 == [1/5] installazione strumenti (torch CPU, onnx2torch, pnnx) ==
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 01:39 /tmp/nafnet.onnx
-== [3/5] ONNX -> TorchScript ==
+-rw-r--r-- 1 runner runner 91736251 Dec 31 01:51 /tmp/nafnet.onnx
+== [3/5] ONNX: folding della quantizzazione (QDQ) -> TorchScript ==
+operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 Traceback (most recent call last):
-  File "<stdin>", line 6, in <module>
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/onnx2torch/converter.py", line 104, in convert
-    converter = get_converter(
-                ^^^^^^^^^^^^^^
-  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/onnx2torch/node_converters/registry.py", line 69, in get_converter
-    raise NotImplementedError(f'Converter is not implemented ({description})')
-NotImplementedError: Converter is not implemented (OperationDescription(domain='', operation_type='DequantizeLinear', version=21))
+  File "<stdin>", line 32, in <module>
+  File "<stdin>", line 28, in fold_dq
+ValueError: operands could not be broadcast together with shapes (3,576) (1,108) 
