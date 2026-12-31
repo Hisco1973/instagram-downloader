@@ -1,11 +1,11 @@
-[main 6b6fea7] ci: progress start
- 1 file changed, 3 insertions(+), 24 deletions(-)
+[main 078bcb3] ci: progress start
+ 1 file changed, 3 insertions(+), 30 deletions(-)
 == [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) ==
-[main cf7bf04] ci: progress 1/5 pip ok
+[main a9add28] ci: progress 1/5 pip ok
  1 file changed, 3 insertions(+)
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 15:22 /tmp/nafnet.onnx
-[main 003d860] ci: progress 2/5 modello scaricato
+-rw-r--r-- 1 runner runner 91736251 Dec 31 15:28 /tmp/nafnet.onnx
+[main d56cb42] ci: progress 2/5 modello scaricato
  1 file changed, 3 insertions(+)
 == [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito ==
 operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
@@ -16,7 +16,7 @@ salvato /tmp/nafnet_fp32.onnx: 273129800 byte
 TILE SIZE SCELTO: 384
 verifica numerica: diff media = 0.000283 (valori in [0,1])
 verifica OK: il modello fp32 replica l'originale
-[main d81eb44] ci: progress 3/5 dequant ok
+[main 13a83c2] ci: progress 3/5 dequant ok
  1 file changed, 3 insertions(+)
 == [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) ==
 chirurgia A: CumSum trovati: 72
@@ -24,11 +24,11 @@ chirurgia A: meta di 72 CumSum in cs_meta.json
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum axis 3 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum_1 axis 2 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.1/encoders.1.0/sca/sca.0/CumSum axis 3 dims [1, 128, 192, 192]
-[main f173271] ci: progress 3f-A probe+assi ok
+[main f560e3a] ci: progress 3f-A probe+assi ok
  1 file changed, 3 insertions(+)
 == [3f] fase B (riferimento fp32 su file) ==
 chirurgia B: riferimento fp32 pronto (1, 3, 384, 384)
-[main c84794f] ci: progress 3f-B riferimento ok
+[main d3a0646] ci: progress 3f-B riferimento ok
  1 file changed, 3 insertions(+)
 == [3f] fase C (costruzione conv-ones: Pad + Conv kernel ones) ==
 chirurgia C: CumSum 0 axis 3 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 1, 384]
@@ -36,12 +36,12 @@ chirurgia C: CumSum 1 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 3
 chirurgia C: CumSum 2 axis 3 dims [1, 128, 192, 192] -> Pad + Conv ones [128, 1, 1, 192]
 chirurgia C: CumSum 71 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 384, 1]
 chirurgia C: sostituiti 72 CumSum con Pad + Conv ones
-[main 4f690e5] ci: progress 3f-C conv-ones ok
+[main de454d6] ci: progress 3f-C conv-ones ok
  1 file changed, 3 insertions(+)
 == [3f] fase D (verifica numerica, processo separato) ==
 chirurgia D: diff media vs fp32 = 0.00000000
 chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx
-[main 303f3c0] ci: progress 3f-D verifica ok
+[main 23ac59e] ci: progress 3f-D verifica ok
  1 file changed, 3 insertions(+)
 == [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) ==
 tile size scelto dal modello: 384
@@ -62,15 +62,15 @@ inputshape2 =
 customop = 
 moduleop = 
 ############# pass_level0 onnx 
-inline_containers ...                 0.03ms
-eliminate_noop ...                   12.93ms
-fold_constants ...                12080.58ms
-canonicalize ...                      4.26ms
-shape_inference ...               13833.48ms
-fold_constants_dynamic_shape ...      8.71ms
-inline_if_graph ...                   0.81ms
-fuse_constant_as_attribute ...        4.69ms
-eliminate_noop_with_shape ...         1.25ms
+inline_containers ...                 0.02ms
+eliminate_noop ...                   14.09ms
+fold_constants ...                11770.26ms
+canonicalize ...                      4.85ms
+shape_inference ...               13327.49ms
+fold_constants_dynamic_shape ...      7.87ms
+inline_if_graph ...                   0.62ms
+fuse_constant_as_attribute ...        4.21ms
+eliminate_noop_with_shape ...         1.21ms
 ┌──────────────────┬──────────┬──────────┐
 │                  │ orig     │ opt      │
 ├──────────────────┼──────────┼──────────┤
@@ -187,34 +187,13 @@ fallback batch axis 233 for operand 1570
 fallback batch axis 233 for operand 1573
 pnnx tentativo 1/3 ok
 pnnx diretto su ONNX: ok
-[main d756a5c] ci: progress 4/5 pnnx ok
+[main 24506a0] ci: progress 4/5 pnnx ok
  1 file changed, 3 insertions(+)
 == controllo layer pnnx non convertiti nel param ==
 -- nafnet_fp32.ncnn.param --
 nessun layer pnnx: conversione pulita
-== [5/5] impacchettamento negli assets dell'app ==
-uso: nafnet_fp32.ncnn.param / nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner 143363476 Dec 31 15:23 nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner    207141 Dec 31 15:23 nafnet_fp32.ncnn.param
-== deblur pronto: 137M ==
-[main fb0fc43] ci: progress 5/5 assets ok
- 1 file changed, 3 insertions(+)
-== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK ==
-load_param ok: 2437 layer, 2946 blob
-load_model ok
-extract(out0) rifiutato
-find_blob_index_by_name output failed
-Try
-    ex.extract("out0", out0);
-extract(output) rifiutato
-find_blob_index_by_name data failed
-Try
-    ex.input("in0", in0);
-input(data) rifiutato
-find_blob_index_by_name input failed
-Try
-    ex.input("in0", in0);
-input(input) rifiutato
-VERIFICA FALLITA: nessuna coppia input/output accettata (in0/data/input -> out0/output)
-ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)
+== rinomina blob input/output del param a in0/out0 (i nomi che cerca l'app) ==
+Traceback (most recent call last):
+  File "<stdin>", line 19, in <module>
+ValueError: invalid literal for int() with base 10: 'in0'
 == contatori pnnx: todo=0 ignore_pnnx=0 ==
