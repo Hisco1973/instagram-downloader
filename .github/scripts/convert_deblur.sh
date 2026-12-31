@@ -34,7 +34,7 @@ ls -la /tmp/nafnet.onnx
 test -s /tmp/nafnet.onnx
 
 echo "== [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito =="
-python3 - <<'PYEOF'
+timeout 600 python3 - <<'PYEOF'
 import copy
 import os
 import onnx
@@ -254,7 +254,7 @@ except Exception as ex:
 PYEOF
 
 echo "== [3f] chirurgia CumSum -> scan Slice+Pad+Add (ncnn non ha CumSum: causa del crash v1.2.9) =="
-python3 - <<'PYEOF'
+timeout 600 python3 - <<'PYEOF'
 import copy
 import shutil
 import onnx
@@ -409,13 +409,34 @@ echo "pnnx: $PNNX_BIN"
 # accetta l'opzione si riprova senza: il runtime ncnn dell'app legge entrambi.
 # STRADA A: pnnx mangia l'ONNX direttamente (niente torch/onnx2torch:
 # l'opset 21 del modello opencv non e' supportato da onnx2torch)
-if "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 \
-   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] \
-   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=1; then
+# v1.2.10: TIMEOUT attorno a OGNI tentativo: la run #210 restava appesa
+# (50+ minuti senza log ne' release): un pnnx impallato non puo' tenere
+# la build in ostaggio per 6 ore, deve fallire e lasciare il log.
+PNNX_OK=0
+echo "pnnx tentativo 1/3: fp16 (timeout 25 min)"
+if timeout 1500 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1; then
+  PNNX_OK=1
+  echo "pnnx tentativo 1/3 ok"
+fi
+if [ "$PNNX_OK" = "0" ]; then
+  echo "pnnx tentativo 2/3: fp32 (timeout 15 min)"
+  if timeout 900 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS]; then
+    PNNX_OK=1
+    echo "pnnx tentativo 2/3 ok"
+  fi
+fi
+if [ "$PNNX_OK" = "0" ]; then
+  echo "pnnx tentativo 3/3: fp16 optlevel=1 (timeout 15 min)"
+  if timeout 900 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=1; then
+    PNNX_OK=1
+    echo "pnnx tentativo 3/3 ok"
+  fi
+fi
+if [ "$PNNX_OK" = "1" ]; then
   echo "pnnx diretto su ONNX: ok"
 else
   echo "pnnx diretto fallito: STRADA B (opset 17 + onnx2torch + trace)"
-  python3 - <<'PYEOF'
+  timeout 600 python3 - <<'PYEOF'
 import onnx
 from onnx import version_converter
 m = onnx.load("/tmp/nafnet_fp32.onnx")
@@ -423,7 +444,7 @@ m17 = version_converter.convert_version(m, 17)
 onnx.save(m17, "/tmp/nafnet_fp32_o17.onnx")
 print("convertito a opset 17")
 PYEOF
-  python3 - <<'PYEOF'
+  timeout 900 python3 - <<'PYEOF'
 import onnx
 import torch
 from onnx2torch import convert
@@ -437,8 +458,8 @@ with torch.no_grad():
 ts.save("/tmp/nafnet_traced.pt")
 print("trace ok")
 PYEOF
-  "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
-    || "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
+  timeout 1200 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
+    || timeout 900 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
 fi
 
 echo "== controllo layer pnnx non convertiti nel param =="
