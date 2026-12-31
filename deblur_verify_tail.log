@@ -1,6 +1,6 @@
 == [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) ==
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 10:27 /tmp/nafnet.onnx
+-rw-r--r-- 1 runner runner 91736251 Dec 31 10:52 /tmp/nafnet.onnx
 == [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito ==
 operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 DequantizeLinear su initializer: 447
@@ -8,86 +8,9 @@ dequantizzati con ORT: 447 tensori
 operatori dopo: {'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 salvato /tmp/nafnet_fp32.onnx: 273129800 byte
 TILE SIZE SCELTO: 384
-verifica numerica: diff media = 0.000285 (valori in [0,1])
+verifica numerica: diff media = 0.000283 (valori in [0,1])
 verifica OK: il modello fp32 replica l'originale
-== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) ==
-tile size scelto dal modello: 384
-pnnx: /opt/hostedtoolcache/Python/3.12.16/x64/bin/pnnx
-pnnxparam = nafnet_fp32.pnnx.param
-pnnxbin = nafnet_fp32.pnnx.bin
-pnnxpy = nafnet_fp32_pnnx.py
-pnnxonnx = nafnet_fp32.pnnx.onnx
-ncnnparam = nafnet_fp32.ncnn.param
-ncnnbin = nafnet_fp32.ncnn.bin
-ncnnpy = nafnet_fp32_ncnn.py
-fp16 = 1
-optlevel = 2
-device = cpu
-inputshape = [1,3,384,384]f32
-inputshape2 = 
-customop = 
-moduleop = 
-############# pass_level0 onnx 
-inline_containers ...                 0.02ms
-eliminate_noop ...                    5.24ms
-fold_constants ...                 5373.55ms
-canonicalize ...                      2.76ms
-shape_inference ...                6467.87ms
-fold_constants_dynamic_shape ...      5.28ms
-inline_if_graph ...                   0.46ms
-fuse_constant_as_attribute ...        3.44ms
-eliminate_noop_with_shape ...         1.00ms
-┌──────────────────┬──────────┬──────────┐
-│                  │ orig     │ opt      │
-├──────────────────┼──────────┼──────────┤
-│ node             │ 8589     │ 1858     │
-│ initializer      │ 890      │ 916      │
-│ functions        │ 0        │ 0        │
-├──────────────────┼──────────┼──────────┤
-│ nn module op     │ 0        │ 0        │
-│ custom module op │ 0        │ 0        │
-│ aten op          │ 0        │ 0        │
-│ prims op         │ 0        │ 0        │
-│ onnx native op   │ 8589     │ 1858     │
-├──────────────────┼──────────┼──────────┤
-│ Add              │ 401      │ 257      │
-│ Cast             │ 398      │ 0        │
-│ Concat           │ 291      │ 0        │
-│ Constant         │ 3596     │ 0        │
-│ ConstantOfShape  │ 73       │ 0        │
-│ Conv             │ 226      │ 226      │
-│ CumSum           │ 72       │ 72       │
-│ DepthToSpace     │ 4        │ 4        │
-│ Div              │ 324      │ 108      │
-│ Gather           │ 327      │ 0        │
-│ Mod              │ 4        │ 0        │
-│ Mul              │ 396      │ 252      │
-│ Pad              │ 73       │ 73       │
-│ Pow              │ 72       │ 72       │
-│ ReduceMean       │ 144      │ 144      │
-│ Reshape          │ 516      │ 0        │
-│ Shape            │ 327      │ 0        │
-│ Slice            │ 435      │ 362      │
-│ Sqrt             │ 72       │ 72       │
-│ Sub              │ 327      │ 216      │
-│ Transpose        │ 73       │ 0        │
-│ Unsqueeze        │ 438      │ 0        │
-└──────────────────┴──────────┴──────────┘
-############# pass_level1 onnx
-############# pass_level2
-############# pass_level3
-open failed
-############# pass_level4
-############# pass_level5
-############# pass_ncnn
-pnnx diretto su ONNX: ok
-== [5/5] impacchettamento negli assets dell'app ==
-uso: nafnet_fp32.ncnn.param / nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner 136285588 Dec 31 10:27 nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner    191346 Dec 31 10:27 nafnet_fp32.ncnn.param
-== deblur pronto: 130M ==
-== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK ==
-layer pnnx.Expression not exists or registered
-.github/scripts/convert_deblur.sh: line 341:  2753 Segmentation fault         (core dumped) timeout 900 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"
-ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)
-== contatori pnnx: todo=72 ignore_pnnx=2 ==
+== [3f] chirurgia CumSum -> scan Slice+Pad+Add (ncnn non ha CumSum: causa del crash v1.2.9) ==
+chirurgia: CumSum trovati: 72
+chirurgia: axis -1 non spaziale (shape [1, 64, 384, 384]) in /encoders.0/encoders.0.0/sca/sca.0/CumSum
+== contatori pnnx: todo=0 ignore_pnnx=0 ==
