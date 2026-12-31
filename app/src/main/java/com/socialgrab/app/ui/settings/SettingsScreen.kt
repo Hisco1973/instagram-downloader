@@ -365,9 +365,9 @@ fun SettingsScreen(
                     UpdateBus.checkNow(BuildConfig.VERSION_NAME) { result ->
                         when (result) {
                             is UpdateChecker.CheckResult.UpToDate ->
-                                snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})")
+                                scope2.launch { snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})") }
                             is UpdateChecker.CheckResult.Failed ->
-                                snackbar.showSnackbar("Controllo non riuscito: ${result.reason}")
+                                scope2.launch { snackbar.showSnackbar("Controllo non riuscito: ${result.reason}") }
                             else -> {}
                         }
                     }
