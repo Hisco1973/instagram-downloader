@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -137,13 +139,18 @@ fun MediaViewerDialog(
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    // FIX v1.2.12 (bug di Ale: "arriva al 100% ma dov'è la foto?"): upBusy
+    // va HOISTATO prima della Dialog: onDismissRequest (tap fuori) non
+    // puo' chiudere il viewer mentre la catena 4K gira, altrimenti la
+    // coroutine MUORE con la dialog, il JNI resta zombia col mutex in
+    // mano e la foto non si salva MAI
+    var upBusy by remember { mutableStateOf(false) }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!upBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         // v1.2.0 (richiesta di Ale): durante il Rendi 4K la foto resta
         // BLOCCATA a schermo: il tasto indietro non fa niente finche' non finisce
-        var upBusy by remember { mutableStateOf(false) }
         var upResult by remember { mutableStateOf<String?>(null) }
         // v1.2.6 (richiesta di Ale): durante il confronto NON si chiude col
         // tasto indietro: SOLO "Fine confronto"
@@ -165,6 +172,10 @@ fun MediaViewerDialog(
         var cmpOffY by remember { mutableFloatStateOf(0f) }
         var revealT by remember { mutableFloatStateOf(0f) }
         var waveTime by remember { mutableFloatStateOf(0f) }
+        // FIX v1.2.12 (richiesta di Ale, URLATA: "prende tutto lo schermo"):
+        // rapporto w/h della FOTO caricata: l'onda, la banda e la barra di
+        // confronto vivono SOLO nel riquadro della foto, mai sullo schermo
+        var photoRatio by remember { mutableFloatStateOf(0f) }
         // v1.2.10 (richiesta di Ale): se il deblur e' morto l'app SI FERMA e
         // chiede: continuare senza deblur o annullare. Mai avanti in silenzio.
         var deblurAskMsg by remember { mutableStateOf<String?>(null) }
@@ -260,11 +271,24 @@ fun MediaViewerDialog(
                 delay(200)
             }
         }
-        // l'onda pulsa finche' serve (elaborazione + reveal)
+        // FIX v1.2.12 (richiesta di Ale: "va tutto a scatti"): il tempo
+        // dell'onda ora è quello VERO del frame clock (prima +0.03 a ogni
+        // frame: a 120 Hz del S23 girava il doppio e costava il doppio), e
+        // l'onda si aggiorna MAX 30 volte al secondo: metà carico per la
+        // GPU mentre il Vulkan del 4K se la mangia quasi tutta
         LaunchedEffect(upBusy, upResult) {
+            var last = -1L
+            var acc = 0f
             while (upBusy || (upResult != null && revealT < 0.999f)) {
-                withFrameNanos { }
-                waveTime += 0.03f
+                val t = withFrameNanos { it }
+                if (last >= 0) {
+                    acc += (t - last) / 1_000_000_000f
+                    if (acc >= 1f / 30f) {
+                        waveTime += acc
+                        acc = 0f
+                    }
+                }
+                last = t
             }
         }
         // a fine elaborazione: la foto NITIDA compare sopra l'originale con
@@ -277,7 +301,13 @@ fun MediaViewerDialog(
                 }
             }
         }
-        DisposableEffect(Unit) {
+        // FIX v1.2.12 (bug di Ale: "arriva al 100% ma dov'è la foto?"): la
+        // chiave è upBusy. Durante il 4K l'orientamento si BLOCCA sulla
+        // posizione attuale: una rotazione (anche solo l'auto-rotate che
+        // scatta da solo) RICREAVA l'activity, la dialog moriva con tutta
+        // la sua memoria e la catena 4K moriva con lei. Finito il 4K si
+        // torna a FULL_SENSOR come prima.
+        DisposableEffect(upBusy) {
             // FIX v1.1.42 (richiesta di Ale: la rotazione non partiva MAI):
             // dentro un Dialog LocalContext e' un ContextThemeWrapper, NON
             // l'Activity: il cast diretto tornava null e la rotazione non
@@ -302,7 +332,18 @@ fun MediaViewerDialog(
             }.getOrDefault(false)
             if (autoRotate) {
                 activity?.requestedOrientation =
-                    ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    if (upBusy) {
+                        // v1.2.12: durante il 4K niente rotazioni
+                        if (context.resources.configuration.orientation ==
+                            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                        ) {
+                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    }
             }
             onDispose {
                 activity?.requestedOrientation =
@@ -380,9 +421,12 @@ fun MediaViewerDialog(
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
-        // v1.2.6: su una foto gia' 4K il bottone non ricompare
-        val is4kCandidate = !currentIsVideo && upCompat?.compatible == true &&
-            !currentPath.contains("_4k")
+        // v1.2.12 (richiesta di Ale): su una foto gia' 4K il bottone
+        // RICOMPARE: il motore la riconosce dal "_4k" nel nome e fa il
+        // RIPASSO (deblur + microcontrast alla stessa grandezza, salva
+        // come nome_d.png). Prima il bottone spariva e non si poteva
+        // rifare il 4K su una foto gia' processata.
+        val is4kCandidate = !currentIsVideo && upCompat?.compatible == true
         val onRendi4k: () -> Unit = {
             if (!upBusy && !currentIsVideo) {
                 upBusy = true
@@ -622,7 +666,9 @@ fun MediaViewerDialog(
                 ViewerButtons(
                     Modifier
                         .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
-                    onDismiss,
+                    // v1.2.12: durante il 4K il bottone Chiudi non chiude
+                    // (la catena deve arrivare viva alla fine)
+                    { if (!upBusy) onDismiss() },
                     onDownload?.let { cb -> { cb(pagePaths[pagerState.currentPage]) } },
                     bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp,
                     onRendi4k = if (is4kCandidate) onRendi4k else null,
@@ -660,7 +706,14 @@ fun MediaViewerDialog(
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .fillMaxSize()
+                                // v1.2.12 (Ale: "prende tutto lo schermo e
+                                // non va bene"): l'overlay vive nel RIQUADRO
+                                // DELLA FOTO, non su tutto lo schermo
+                                .then(
+                                    if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
+                                    else Modifier.fillMaxSize()
+                                )
+                                .align(Alignment.Center)
                                 .graphicsLayer {
                                     scaleX = cmpScale
                                     scaleY = cmpScale
@@ -675,19 +728,33 @@ fun MediaViewerDialog(
                         model = File(upResult ?: currentPath),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
+                        // v1.2.12: catturo le dimensioni REALI della foto
+                        // per dare all'overlay la forma della foto
+                        onState = { st ->
+                            if (st is AsyncImagePainter.State.Success) {
+                                val d = st.result.drawable
+                                if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                                    photoRatio = d.intrinsicWidth.toFloat() /
+                                        d.intrinsicHeight.toFloat()
+                                }
+                            }
+                        },
                         modifier = Modifier
-                            .fillMaxSize()
+                            .then(
+                                if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
+                                else Modifier.fillMaxSize()
+                            )
+                            .align(Alignment.Center)
                             .drawWithContent {
                                 val scope = this
                                 if (!upBusy && upResult != null && revealT >= 0.999f) {
-                                    // v1.2.12 (fix foto spostate nello zoom): il
-                                    // taglio vive nello spazio della FOTO (prima
-                                    // di zoom/pan), la barra bianca nello spazio
-                                    // dello SCHERMO: con lo zoom attivo si
-                                    // separavano e le foto sembravano spostate.
-                                    // Converto la posizione della barra nello
-                                    // spazio della foto: il taglio resta
-                                    // esattamente sotto la barra SEMPRE
+                                    // v1.2.12 (fix foto spostate nello zoom):
+                                    // il taglio vive nello spazio della FOTO
+                                    // (prima di zoom/pan) e ANCHE la barra
+                                    // bianca ora vive nel riquadro della foto
+                                    // (il Box del confronto e' photo-sized):
+                                    // stessa frazione, stesso spazio, il taglio
+                                    // resta esattamente sotto la barra SEMPRE
                                     val w = size.width
                                     val clipRight = (w * compareFraction - w / 2f - cmpOffX) / cmpScale + w / 2f
                                     clipRect(right = clipRight) { scope.drawContent() }
@@ -702,9 +769,17 @@ fun MediaViewerDialog(
                                 translationY = cmpOffY
                                 alpha = if (upBusy) 1f else revealT
                                 if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
-                                    val amp = if (upBusy) 20f else 20f * (1f - revealT)
+                                    // v1.2.12 (Ale: "si deve vedere MOLTO piu'
+                                    // marcato"): ampiezza proporzionata alla
+                                    // FOTO (5% della sua larghezza) invece di
+                                    // 20px fissi, e la shader riceve w/h per
+                                    // la banda luminosa che la attraversa
+                                    val ampBase = size.width * 0.05f
+                                    val amp = if (upBusy) ampBase else ampBase * (1f - revealT)
                                     waveShader.setFloatUniform("time", waveTime)
                                     waveShader.setFloatUniform("amp", amp)
+                                    waveShader.setFloatUniform("w", size.width.toFloat())
+                                    waveShader.setFloatUniform("h", size.height.toFloat())
                                     renderEffect = if (amp > 0.5f) waveRenderEffect else null
                                 } else {
                                     // fallback (API < 33): pulsazione di scala
@@ -719,8 +794,18 @@ fun MediaViewerDialog(
                     // Va su QUALSIASI telefono senza shader: se l'AGSL parte
                     // si somma all'onda, se non parte la foto non resta mai
                     // ferma comunque
-                    if (upBusy) {
-                        Canvas(Modifier.fillMaxSize()) {
+                    // v1.2.12 (Ale: "prende tutto lo schermo e non va bene"):
+                    // lo shimmer resta SOLO come fallback (API < 33 o shader
+                    // che non compila), grande come la FOTO e piu' marcato
+                    if (upBusy && (Build.VERSION.SDK_INT < 33 || waveShader == null)) {
+                        Canvas(
+                            Modifier
+                                .then(
+                                    if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
+                                    else Modifier.fillMaxSize()
+                                )
+                                .align(Alignment.Center)
+                        ) {
                             val w = size.width
                             val h = size.height
                             val t = (waveTime * 0.30f) % 1.8f
@@ -728,8 +813,8 @@ fun MediaViewerDialog(
                             val band = Brush.linearGradient(
                                 colorStops = arrayOf(
                                     0f to Color.Transparent,
-                                    0.45f to Color.White.copy(alpha = 0.13f),
-                                    0.55f to Color.White.copy(alpha = 0.13f),
+                                    0.45f to Color.White.copy(alpha = 0.25f),
+                                    0.55f to Color.White.copy(alpha = 0.25f),
                                     1f to Color.Transparent
                                 ),
                                 start = Offset(cx - w * 0.35f, 0f),
@@ -764,9 +849,18 @@ fun MediaViewerDialog(
                     }
                     // confronto prima/dopo: linea verticale trascinabile
                     if (!upBusy && upResult != null && revealT >= 0.999f) {
+                        // v1.2.12 (Ale: "prende tutto lo schermo e non va
+                        // bene"): la barra di confronto vive nel RIQUADRO
+                        // DELLA FOTO: linea, drag e tap restano dentro la
+                        // foto, cosi' la frazione vale nello spazio foto
+                        // (lo stesso del clip: niente piu' tagli spostati)
                         Box(
                             Modifier
-                                .fillMaxSize()
+                                .then(
+                                    if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
+                                    else Modifier.fillMaxSize()
+                                )
+                                .align(Alignment.Center)
                                 .pointerInput(Unit) {
                                     // v1.2.12 (richiesta di Ale, URLATA):
                                     // UN dito muove la barra di confronto
@@ -1509,17 +1603,32 @@ private fun formatMs(ms: Int): String {
  * v1.2.0: shader AGSL dell'onda del Rendi 4K (API 33+). Sposta i pixel con
  * due sinusoidi incrociate che pulsano nel tempo, con una leggera pulsazione
  * di luminosita': l'effetto "ondulato" delle app che ritoccano le foto.
+ * v1.2.12 (richiesta di Ale URLATA: "si deve vedere MOLTO piu' marcato"):
+ * onda potenziata: banda luminosa che attraversa la foto (come le app
+ * di ritocco), tre strati di sinusoidi, ampiezza che sale quando la
+ * banda passa, sheen di luminosita'. Molto piu' visibile di prima.
  */
 private const val WAVE_AGSL = """
 uniform shader content;
 uniform float time;
 uniform float amp;
+uniform float w;
+uniform float h;
 half4 main(float2 coord) {
-    float dx = sin(coord.y * 0.035 + time * 2.2) * amp;
-    float dy = sin(coord.x * 0.028 + time * 1.7) * amp * 0.7;
+    float bw = w * 0.35;
+    float travel = w + bw * 2.0;
+    float bandX = mod(time * w * 0.35, travel) - bw;
+    float d = (coord.x - bandX) / bw;
+    float band = exp(-d * d * 3.0);
+    float dx = sin(coord.y * 0.045 + time * 3.2) * amp * (0.45 + band * 2.4);
+    float dy = sin(coord.x * 0.038 - time * 2.6) * amp * (0.35 + band * 1.9);
+    dx += sin(coord.y * 0.013 + time * 1.1) * amp * 0.55;
+    dy += cos(coord.x * 0.011 - time * 0.9) * amp * 0.45;
+    dx += sin(coord.y * 0.09 + time * 5.0) * amp * band * 0.9;
+    dy += cos(coord.x * 0.08 - time * 4.2) * amp * band * 0.7;
     half4 c = content.eval(coord + float2(dx, dy));
-    float glow = 0.5 + 0.5 * sin(time * 3.0);
-    c.rgb = c.rgb * half3(1.0 + glow * 0.12);
+    float sheen = band * (0.55 + 0.45 * sin(coord.y * 0.02 + time * 3.5));
+    c.rgb = c.rgb * (1.0 + sheen * 0.55) + half3(sheen * 0.20);
     return c;
 }
 """

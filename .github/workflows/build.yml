@@ -16,18 +16,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # v1.2.11 (ordine di Ale, URLATO: MAI saltare i numeri): la v1.2.12
-      # non autorizzata si cancella SUBITO, appena parte la build, senza
-      # aspettare la fine
-      - name: Cancella SUBITO la v1.2.12 non autorizzata (ordine di Ale)
-        run: |
-          gh release delete "v1.2.12" --yes 2>/dev/null || true
-          if git ls-remote --exit-code --tags origin "v1.2.12" >/dev/null 2>&1; then
-            git push origin --delete "v1.2.12" || true
-          fi
-          echo "v1.2.12 cancellata subito (ordine di Ale)"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # v1.2.12: QUESTA build È la v1.2.12 legittima (il numero "maledetto"
+      # dell'incidente si RIUSA, ordine di Ale: mai saltare i numeri). Lo
+      # step che cancellava la v1.2.12 non autorizzata non serve piu' e NON
+      # va rimesso: cancellerebbe la release GIUSTA.
 
       - name: Imposta JDK 17
         uses: actions/setup-java@v4

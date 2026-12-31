@@ -221,21 +221,29 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, j
     }
     const char* p = env->GetStringUTFChars(jParam, nullptr);
     const char* b = env->GetStringUTFChars(jBin, nullptr);
-    struct Cfg { bool vulkan; bool fp16s; const char* name; };
-    const Cfg cfgs[3] = {
-        { true,  true,  "vulkan+fp16" },
-        { true,  false, "vulkan+fp32" },
-        { false, false, "cpu" },
+    // v1.2.12 (fix del log di Capodanno): il deblur caricato in
+    // vulkan+fp16 AVVELENAVA il contesto Vulkan per l'upscale fp32: il
+    // deblur finiva (47 s), l'upscale moriva 4 secondi dopo e da li' in
+    // poi TUTTO il nativo falliva all'istante fino al riavvio (device
+    // perso). Stessa famiglia del bug int8 della v1.2.7: MAI mischiare
+    // precisioni diverse sullo stesso contesto Vulkan. Ora il deblur gira
+    // con gli STESSI flag dell'upscale (vulkan, TUTTO fp32, anche il
+    // packed), e il cpu e' l'ultima spiaggia. Niente piu' fp16 da nessuna
+    // parte, nemmeno nel packed (prima era legato a vulkan).
+    struct Cfg { bool vulkan; const char* name; };
+    const Cfg cfgs[2] = {
+        { true,  "vulkan+fp32" },
+        { false, "cpu" },
     };
     bool ok = false;
-    for (int i = 0; i < 3 && !ok; i++) {
+    for (int i = 0; i < 2 && !ok; i++) {
         g_phase = "load deblur";
         LOGI("deblur: provo il caricamento %s", cfgs[i].name);
         snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", cfgs[i].name);
         ncnn::Net* net = new ncnn::Net();
         net->opt.use_vulkan_compute = cfgs[i].vulkan;
-        net->opt.use_fp16_packed = cfgs[i].vulkan;
-        net->opt.use_fp16_storage = cfgs[i].fp16s;
+        net->opt.use_fp16_packed = false;   // v1.2.12: mai fp16, nemmeno packed
+        net->opt.use_fp16_storage = false;
         net->opt.use_fp16_arithmetic = false;
         net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
         net->opt.use_int8_arithmetic = false;
@@ -282,9 +290,42 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeDeblurFailReason(JNIEnv* env
     return env->NewStringUTF(g_debFail[0] != '\0' ? g_debFail : "motivo sconosciuto");
 }
 
+// v1.2.12 (fix del log di Capodanno: "dalla seconda volta dice pronto ma
+// poi si blocca"): dopo un fallimento del deblur il nativo continuava a
+// dire "gia' caricato" (g_debLoaded=true) e il dialog "Deblur pronto"
+// era una BUGIA: il motore era morto dentro. Ora il Kotlin, quando cancella
+// i file del modello, chiama ANCHE questa: la prossima richiesta ricarica
+// DAVVERO. La Net vecchia resta leakata DI PROPOSITO come dopo un crash
+// (toccarla e' rischioso). Il flag "avvelenato" da crash NON si tocca:
+// dopo un crash vero non si riprova finche' l'app non riparte.
+extern "C" JNIEXPORT void JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateDeblur(JNIEnv*, jobject) {
+    g_debLoaded = false;
+    g_debNet = nullptr;   // leak deliberato: la Net morta non si tocca
+    LOGI("deblur: stato in memoria invalidato, alla prossima si ricarica davvero");
+}
+
+// v1.2.12: stesso trattamento per il modello 4x dopo un fallimento
+// dell'upscale: alla prossima richiesta si ricarica invece di fallire
+// all'istante per sempre (nel log di Capodanno tutto il nativo moriva in
+// 20 ms dopo il primo fallimento)
+extern "C" JNIEXPORT void JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateModel(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(g_netMutex);
+    g_loaded = false;   // la prossima loadModel ricarica dentro la stessa Net
+    LOGI("4k: stato in memoria invalidato, alla prossima si ricarica davvero");
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
+    // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito: se
+    // c'e' un 4K zombia nel processo si esce subito (vedi deblurBitmap)
+    if (!g_runMutex.try_lock()) {
+        LOGE("upscale: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        return JNI_FALSE;
+    }
+    g_runMutex.unlock();
     std::lock_guard<std::mutex> runLk(g_runMutex);
     g_phase = "upscale";
     if (!g_loaded) {
@@ -429,11 +470,30 @@ static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, ji
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
-    g_runMutex.lock();
+    // v1.2.12 (fix freeze di Ale: "dice pronto ma poi si blocca e non fa
+    // un cazzo"): se il mutex e' gia' preso c'e' un 4K ZOMBIA nel processo
+    // (una catena cancellata a meta' col viewer chiuso: il JNI non muore
+    // con la coroutine e continua a tenere il mutex). Prima qui si
+    // aspettava IN ETERNO. Ora si esce subito col motivo chiaro.
+    // NOTA: il try_lock qui sotto PRENDE il mutex: le vie d'uscita del
+    // wrapper lo rilasciano a mano come prima.
+    if (!g_runMutex.try_lock()) {
+        snprintf(g_debFail, sizeof(g_debFail),
+                 "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
+        LOGE("deblur: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        return JNI_FALSE;
+    }
     if (sigsetjmp(g_debRunJmp, 1) == 0) {
         g_guardTid = (int) syscall(SYS_gettid);
         g_debRunGuard = 1;
         jboolean r = deblurBitmapInner(env, bmpIn, bmpOut, tilesize, prepad);
+        // v1.2.12 (fix "motivo sconosciuto" del log di Capodanno): anche
+        // un fallimento PULITO (inferenza negata, tile morto) ora dice il
+        // suo motivo nel dialog di Ale, non piu' "sconosciuto"
+        if (r == JNI_FALSE && g_debFail[0] == '\0') {
+            snprintf(g_debFail, sizeof(g_debFail),
+                     "l'inferenza non e' riuscita (vedi logcat: contesto Vulkan?)");
+        }
         g_debRunGuard = 0;
         g_runMutex.unlock();
         return r;
@@ -649,6 +709,14 @@ static void sg_blur_v(const uint8_t* src, uint8_t* dst, int w, int h, int r) {
 // compensa cosi'). Lavora in-place sul bitmap 4X gia' pronto.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_microcontrastBitmap(JNIEnv* env, jobject, jobject bmp) {
+    // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito
+    // (vedi deblurBitmap): un 4K zombia nel processo non deve congelare
+    // anche questa fase
+    if (!g_runMutex.try_lock()) {
+        LOGE("micro-contrasto: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        return JNI_FALSE;
+    }
+    g_runMutex.unlock();
     std::lock_guard<std::mutex> runLk(g_runMutex);
     g_phase = "micro-contrasto";
     AndroidBitmapInfo info;

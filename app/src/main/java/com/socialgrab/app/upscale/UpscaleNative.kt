@@ -81,6 +81,35 @@ object UpscaleNative {
     /** v1.2.6: micro-contrasto finale (unsharp + saturazione leggera), in-place. */
     external fun microcontrastBitmap(bitmap: Bitmap): Boolean
 
+    /**
+     * v1.2.12 (fix del log di Capodanno): butta lo stato del deblur IN
+     * MEMORIA (non i file): dopo un fallimento il dialog "Deblur pronto"
+     * era una bugia (il nativo diceva "gia' caricato" mentre il motore era
+     * morto e falliva in 20 ms). La prossima richiesta ricarica DAVVERO.
+     */
+    fun invalidateDeblur() {
+        runCatching {
+            load()
+            nativeInvalidateDeblur()
+        }
+    }
+
+    private external fun nativeInvalidateDeblur()
+
+    /**
+     * v1.2.12: dopo un fallimento dell'upscale anche il modello 4x si
+     * ricarica alla prossima richiesta, invece di fallire all'istante per
+     * sempre fino al riavvio.
+     */
+    fun invalidateModel() {
+        runCatching {
+            load()
+            nativeInvalidateModel()
+        }
+    }
+
+    private external fun nativeInvalidateModel()
+
     /** Avanzamento 0..1 dell'upscale in corso. */
     external fun progress(): Float
 

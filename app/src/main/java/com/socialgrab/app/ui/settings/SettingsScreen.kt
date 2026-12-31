@@ -186,7 +186,7 @@ fun SettingsScreen(
             }
 
             // v1.2.0 (richiesta di Ale): quadratino della compatibilita' 4K
-            SettingsCard("Funzionalità 4K (Rendi 4K)") {
+            SettingsCard("Rendi 4K e deblur (catena completa)") {
                 val ctx4k = LocalContext.current
                 // FIX v1.2.2: check su thread in background (mai sulla UI)
                 var rep4k by remember { mutableStateOf<UpscaleEngine.CompatReport?>(null) }
@@ -198,6 +198,51 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(8.dp))
+                Text("La catena in 3 fasi", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "1. Deblur: il modello NAFNet (~120 MB, dentro l'app) toglie la sfocatura dalla foto. La prima volta i modelli vengono copiati dal pacchetto dell'app: richiede circa 1 minuto.\n" +
+                        "2. Upscale 4x: la foto sale a 4 volte la risoluzione (es. 1080x1440 diventa 4320x5760).\n" +
+                        "3. Microcontrasto: rifinisce i dettagli. Poi la foto viene salvata.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Il dialog del deblur", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Al primo \"Rendi 4K\" esce il dialog \"Deblur pronto\" con due scelte: \"Tutto compreso\" (deblur + 4K + microcontrasto) o \"Solo 4K\" (niente deblur). Se il deblur non parte, il dialog dice il perché.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Dove finisce la foto 4K", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "La foto 4K finisce nell'archivio PRIVATO dell'app e compare come SECONDA foto nel post, subito dopo l'originale (sia in Home che in Cronologia). In Galleria arriva solo se premi \"Scarica\". Durante l'elaborazione il viewer non si chiude (né col tasto indietro né trascinando): la catena dura qualche minuto e va lasciata arrivare in fondo, altrimenti la foto non viene salvata.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Rifare il 4K su una foto già 4K", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Su una foto già 4K il pulsante \"Rendi 4K\" ricompare: il motore la riconosce e fa il RIPASSO (deblur + microcontrasto alla STESSA grandezza, niente altro 4x). La nuova foto si salva come nome_d.png accanto alla _4k.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Confronto e onda", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "A fine catena parte il confronto prima/dopo: la barra verticale si trascina con UN dito anche con lo zoom attivo; con DUE dita zoomi e sposti la foto; doppio tap = zoom 2,5x. \"Fine confronto\" salta alla foto 4K nel post. Durante l'elaborazione la foto ondeggia (effetto onda marcato, con banda luminosa che attraversa la foto).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Limiti", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Foto fino a 4 MP per il 4K (oltre non parte), ripasso fino a 24 MP. Termoguardia: se la CPU supera i 43 gradi il 4K si ferma da solo per non cuocere il telefono.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
                 rep4k?.let { rep ->
                     Text(
                         "Telefono: ${rep.model}" + (if (rep.soc.isNotBlank()) " (chip: ${rep.soc})" else ""),
