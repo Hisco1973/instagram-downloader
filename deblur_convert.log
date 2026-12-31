@@ -1,235 +1,235 @@
-[main 16d56f1] ci: progress start
- 1 file changed, 3 insertions(+), 27 deletions(-)
+[main 6968bbe] ci: progress start
+ 1 file changed, 3 insertions(+), 30 deletions(-)
 == [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) ==
-[main aac743d] ci: progress 1/5 pip ok
+[main fb95588] ci: progress 1/5 pip ok
  1 file changed, 3 insertions(+)
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 15:42 /tmp/nafnet.onnx
-[main 1249c4c] ci: progress 2/5 modello scaricato
+-rw-r--r-- 1 runner runner 91736251 Dec 31 15:50 /tmp/nafnet.onnx
+[main 891cecd] ci: progress 2/5 modello scaricato
  1 file changed, 3 insertions(+)
 == [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito ==
-[0;93m2026-12-31 15:42:17.467496324 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
-[0;93m2026-12-31 15:42:23.128861285 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.128990887 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129025141 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129029980 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129035341 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129050178 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129054697 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129058814 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129075556 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129092798 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129098108 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129104820 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129109860 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129119628 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129124407 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129131350 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129136009 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129143022 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129156256 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129162889 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129174861 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129182235 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129191172 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129200859 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129205969 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129213884 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129218142 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129223612 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129239512 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129245944 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129251594 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129259830 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129266372 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129272283 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129277252 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129281520 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129287151 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129293813 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129300666 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129304693 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129310374 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129317908 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129326825 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129331674 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129337895 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129345089 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129350619 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129356160 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129364024 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129372079 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129377710 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129387338 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129398519 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129403949 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129408598 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129415230 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129428775 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129436540 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129449283 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129454263 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129458691 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129462799 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129478148 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129482135 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129486022 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129492163 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129497433 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129502383 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129506460 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129515186 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129523452 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129529303 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129534743 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129547226 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129557205 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129564699 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129568957 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129573475 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129577313 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129588203 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129597671 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129607469 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129620583 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129626164 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129632416 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.0.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129637705 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129642675 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129650379 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129655559 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129660758 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129664886 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129668773 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129684733 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129690083 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129696535 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129701454 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129708628 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129718426 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129723816 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129729076 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129741389 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129768971 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129776695 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129783297 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129791603 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129797063 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129803104 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129810177 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129815297 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129821939 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129826959 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129832579 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129843219 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129847387 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129854580 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129868136 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129877002 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129884887 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129906117 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129910785 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129920153 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129925824 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129931945 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129935782 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129941002 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129945540 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129960318 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129966700 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129973533 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129981217 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129986216 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129990194 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.129997237 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130009570 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'intro.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130019869 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130023897 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130029006 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130033254 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130038203 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130050056 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130055506 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130062499 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130075623 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130085321 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130090862 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130097504 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130102574 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130108154 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130112282 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130117121 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130124484 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130130927 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130135515 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130147908 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130152647 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130156604 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130163788 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130168707 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130173606 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130182513 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130187693 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130192983 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130197441 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130206768 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130215234 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130221536 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130229480 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130234911 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130239179 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130244779 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130251552 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130258735 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130267251 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130273583 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130281027 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130289583 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130298439 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130302357 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130309390 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130313517 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130324217 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130332162 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130338584 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130343063 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130367248 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130379892 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130393477 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130402223 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130417963 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130423092 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130430526 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130445294 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130465822 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130499655 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130519332 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130523560 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130538488 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130561661 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130602176 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130616323 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130626181 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130641871 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130648743 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130665946 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130672698 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130682978 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130721129 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130730166 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130736487 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130744102 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130779137 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130783635 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130803382 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130827237 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130844539 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130861401 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130912687 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130918567 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130926803 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130934307 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:23.130942843 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:22.379577890 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+[0;93m2026-12-31 15:50:28.151432351 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151496840 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151538678 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151545040 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151552013 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151572390 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151577279 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151581557 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151603809 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151626310 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151633163 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151642210 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151647920 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151655645 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151660694 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151668208 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151673347 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151682064 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151699767 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151707922 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151723541 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151732287 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151744129 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151757263 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151762773 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151773453 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151778763 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151785065 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151808639 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151816213 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151823246 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151833314 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151843173 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151851518 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151857609 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151862418 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151869962 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151878668 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151887264 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151891552 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151898495 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151908023 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151917420 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151923211 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151930655 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151939872 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151946565 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151954810 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151965810 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.151977913 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152005374 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152054004 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152087356 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152097184 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152103255 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152110919 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152127049 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152137960 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152155723 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152161784 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152166733 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152171121 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152193372 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152197841 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152202199 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152209242 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152215914 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152221625 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152225903 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152235891 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152246541 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152254857 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152261188 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152273571 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152284802 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152316271 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152321801 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152327000 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152331749 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152348600 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152361164 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152374619 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152392702 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152399024 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.17.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152406287 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.0.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152412469 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152418510 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152427286 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152433468 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152440802 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152445611 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152449848 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152470126 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.18.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152476838 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152485244 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152490714 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152499961 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152512464 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152518676 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152524397 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152540997 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152575552 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152584999 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152592904 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152603453 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152609875 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152617660 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152629251 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152635212 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152643267 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152647826 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152654568 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152668534 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152673083 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152682480 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152701656 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152713397 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152723396 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152730319 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152734897 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152747300 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152754364 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152761547 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152765674 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152772166 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152779520 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152787415 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152795259 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152802583 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152812712 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152818593 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152822840 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152831487 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152847286 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'intro.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152861302 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152865540 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152871791 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152876590 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152882010 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152899803 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.3.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152906586 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.1.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152914671 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152933276 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152949135 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152955707 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152964062 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152968601 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.27.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152976045 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152980804 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152986684 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.152995471 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153002865 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153007994 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.21.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153024655 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153029775 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153034503 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153038992 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153045113 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153051234 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153061173 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153067655 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153075499 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153080589 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.13.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153087972 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153094685 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153101978 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153112849 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153119060 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153124210 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.12.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153130982 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153139318 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153148094 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153158804 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153165677 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.10.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153175154 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153185944 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153196985 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153201824 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153211171 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153217403 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.0.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153231148 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153241998 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153248541 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153253590 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.14.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153304404 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.24.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153322648 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153342004 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153353676 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.0.0.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153372551 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153379023 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153389151 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153409760 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.4.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153435958 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.19.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153464631 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153484418 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153487374 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153503313 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'middle_blks.0.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153528370 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.7.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153569737 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.5.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153580186 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.20.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153587610 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.9.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153602297 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153608899 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.0.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153626041 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.11.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153631171 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.2.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153640488 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.25.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153679240 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153688767 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.16.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153694358 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.1.0.conv3.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153701361 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.22.conv1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153741445 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.26.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153744491 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'downs.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153764848 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.23.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153787641 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153806686 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.3.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153825561 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.2.0.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153867078 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.15.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153870915 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.8.conv2.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153877247 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.2.conv4.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153883719 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'decoders.1.0.conv5.bias_shape'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:28.153891073 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer 'encoders.3.6.sca.1.bias_shape'. It is not used by any node and should be removed from the model.[m
 operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 DequantizeLinear su initializer: 447
 dequantizzati con ORT: 447 tensori
@@ -238,107 +238,107 @@ salvato /tmp/nafnet_fp32.onnx: 273129800 byte
 TILE SIZE SCELTO: 384
 verifica numerica: diff media = 0.000283 (valori in [0,1])
 verifica OK: il modello fp32 replica l'originale
-[main a196fce] ci: progress 3/5 dequant ok
+[main 4a26823] ci: progress 3/5 dequant ok
  1 file changed, 3 insertions(+)
 == [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) ==
-[0;93m2026-12-31 15:42:31.067413438 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+[0;93m2026-12-31 15:50:36.370830530 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
 chirurgia A: CumSum trovati: 72
 chirurgia A: meta di 72 CumSum in cs_meta.json
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum axis 3 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum_1 axis 2 dims [1, 64, 384, 384]
 chirurgia A: esempio: /encoders.1/encoders.1.0/sca/sca.0/CumSum axis 3 dims [1, 128, 192, 192]
-[main f608b10] ci: progress 3f-A probe+assi ok
+[main bd6aa56] ci: progress 3f-A probe+assi ok
  1 file changed, 3 insertions(+)
 == [3f] fase B (riferimento fp32 su file) ==
-[0;93m2026-12-31 15:42:37.644592755 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+[0;93m2026-12-31 15:50:43.136676748 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
 chirurgia B: riferimento fp32 pronto (1, 3, 384, 384)
-[main 5fdfa9c] ci: progress 3f-B riferimento ok
+[main ac9c2e7] ci: progress 3f-B riferimento ok
  1 file changed, 3 insertions(+)
-== [3f] fase C (costruzione conv-ones: Pad + Conv kernel ones) ==
-chirurgia C: CumSum 0 axis 3 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 1, 384]
-chirurgia C: CumSum 1 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 384, 1]
-chirurgia C: CumSum 2 axis 3 dims [1, 128, 192, 192] -> Pad + Conv ones [128, 1, 1, 192]
-chirurgia C: CumSum 71 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 384, 1]
-chirurgia C: sostituiti 72 CumSum con Pad + Conv ones
-[main 63f7bf4] ci: progress 3f-C conv-ones ok
+== [3f] fase C (costruzione conv-ones: Conv kernel ones con pad interno) ==
+chirurgia C: CumSum 0 axis 3 dims [1, 64, 384, 384] -> Conv ones [64, 1, 1, 384] pads [0, 383, 0, 0]
+chirurgia C: CumSum 1 axis 2 dims [1, 64, 384, 384] -> Conv ones [64, 1, 384, 1] pads [383, 0, 0, 0]
+chirurgia C: CumSum 2 axis 3 dims [1, 128, 192, 192] -> Conv ones [128, 1, 1, 192] pads [0, 191, 0, 0]
+chirurgia C: CumSum 71 axis 2 dims [1, 64, 384, 384] -> Conv ones [64, 1, 384, 1] pads [383, 0, 0, 0]
+chirurgia C: sostituiti 72 CumSum con Conv ones a pad interno
+[main 13985d4] ci: progress 3f-C conv-ones ok
  1 file changed, 3 insertions(+)
 == [3f] fase D (verifica numerica, processo separato) ==
-[0;93m2026-12-31 15:42:45.812563298 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
-[0;93m2026-12-31 15:42:46.128371145 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.3/decoders.3.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128404537 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.2/decoders.2.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128412783 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.1/decoders.1.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128421659 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.0/decoders.0.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128424435 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.0/decoders.0.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128433712 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/middle_blks/middle_blks.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128462355 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.25/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128478866 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.24/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128509363 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.22/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128532326 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.21/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128538908 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.21/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128555469 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.20/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128564296 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.20/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128597518 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.18/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128643083 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.27/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128684510 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.17/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128712533 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.25/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128739453 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.16/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128770160 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.15/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128779838 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.15/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128799615 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.14/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128821386 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.13/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128852855 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.12/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128860378 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.12/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128881127 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.11/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128904481 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.11/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128915261 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.16/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128930309 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.10/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128936491 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.10/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128948543 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.0/encoders.0.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.128986644 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.3/decoders.3.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129007533 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.2/decoders.2.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129037479 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.23/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129076001 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.17/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129088244 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.7/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129100938 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.22/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129136634 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.1/encoders.1.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129174245 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.14/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129191477 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/middle_blks/middle_blks.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129198790 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.2/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129230129 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.4/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129247421 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129266236 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.26/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129276786 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.19/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129319526 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.1/decoders.1.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129351015 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.2/encoders.2.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129373727 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.2/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129428770 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.27/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129514199 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.24/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129534758 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.13/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129545177 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.2/encoders.2.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129554725 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.5/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129576796 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.4/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129588598 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.19/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129607694 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129629745 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.0/encoders.0.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129651165 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.1/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129658279 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.1/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129704034 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.3/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129716608 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.3/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129742265 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.26/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129764397 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.5/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129801867 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.6/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129815693 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.6/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129833255 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.7/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129856709 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.8/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129874112 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.8/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129883830 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.1/encoders.1.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129904458 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.18/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129911521 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.23/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129925427 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.9/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
-[0;93m2026-12-31 15:42:46.129933482 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.9/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:50.805130050 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+[0;93m2026-12-31 15:50:51.119382229 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.3/decoders.3.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119422074 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.2/decoders.2.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119434156 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.1/decoders.1.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119460755 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.0/decoders.0.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119472748 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.0/decoders.0.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119491713 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/middle_blks/middle_blks.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119546194 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.25/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119594764 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.24/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119647562 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.22/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119679181 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.21/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119690292 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.21/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119706211 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.20/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119709036 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.20/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119737319 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.18/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119742759 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.27/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119753710 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.17/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119763848 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.25/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119774108 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.16/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119791450 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.15/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119794385 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.15/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119808902 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.14/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119826124 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.13/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119842595 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.12/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119845229 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.12/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119860989 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.11/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119863904 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.11/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119870837 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.16/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119880625 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.2/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119888480 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.0/encoders.0.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119915971 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.23/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119945957 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.17/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119948592 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.7/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119956827 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.22/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119983867 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.1/encoders.1.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.119990349 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.4/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120012280 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.14/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120017700 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/middle_blks/middle_blks.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120050381 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120064737 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.26/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120070147 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.19/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120107517 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.1/decoders.1.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120129598 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.2/encoders.2.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120147581 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.2/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120178499 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.2/decoders.2.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120194578 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.27/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120251665 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.24/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120262485 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.13/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120267634 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.2/encoders.2.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120272082 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.5/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120282822 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/decoders.3/decoders.3.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120315353 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.4/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120328307 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.19/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120341782 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.0/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120367370 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.0/encoders.0.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120382207 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.1/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120396233 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.1/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120452197 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.3/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120465412 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.3/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120494436 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.26/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120511578 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.5/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120522247 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.10/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120563123 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.10/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120578392 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.6/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120585324 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.6/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120606604 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.7/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120634947 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.8/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120649243 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.8/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120659873 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.1/encoders.1.0/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120665053 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.18/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120672416 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.23/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120689458 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.9/sca/sca.0/Constant_output_0'. It is not used by any node and should be removed from the model.[m
+[0;93m2026-12-31 15:50:51.120696381 [W:onnxruntime:, graph.cc:5809 CleanUnusedInitializersAndNodeArgs] Removing initializer '/encoders.3/encoders.3.9/sca/sca.0/Constant_1_output_0'. It is not used by any node and should be removed from the model.[m
 chirurgia D: diff media vs fp32 = 0.00000000
 chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx
-[main 0dd58ce] ci: progress 3f-D verifica ok
+[main f4ea984] ci: progress 3f-D verifica ok
  1 file changed, 3 insertions(+)
 == [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) ==
 tile size scelto dal modello: 384
@@ -359,27 +359,27 @@ inputshape2 =
 customop = 
 moduleop = 
 ############# pass_level0 onnx 
-inline_containers ...                 0.03ms
-eliminate_noop ...                   12.96ms
-fold_constants ...                11894.56ms
-canonicalize ...                      3.43ms
-shape_inference ...               13155.78ms
-fold_constants_dynamic_shape ...      7.32ms
-inline_if_graph ...                   0.45ms
-fuse_constant_as_attribute ...        4.02ms
-eliminate_noop_with_shape ...         1.42ms
+inline_containers ...                 0.02ms
+eliminate_noop ...                   13.01ms
+fold_constants ...                13494.28ms
+canonicalize ...                      4.33ms
+shape_inference ...               14841.87ms
+fold_constants_dynamic_shape ...      7.36ms
+inline_if_graph ...                   0.48ms
+fuse_constant_as_attribute ...        3.95ms
+eliminate_noop_with_shape ...         1.21ms
 ┌──────────────────┬──────────┬──────────┐
 │                  │ orig     │ opt      │
 ├──────────────────┼──────────┼──────────┤
-│ node             │ 8661     │ [32m1930    [0m │
-│ initializer      │ 1034     │ 916      │
+│ node             │ 8589     │ [32m1858    [0m │
+│ initializer      │ 962      │ 916      │
 │ functions        │ 0        │ 0        │
 ├──────────────────┼──────────┼──────────┤
 │ nn module op     │ 0        │ 0        │
 │ custom module op │ 0        │ 0        │
 │ aten op          │ 0        │ 0        │
 │ prims op         │ 0        │ 0        │
-│ onnx native op   │ 8661     │ [32m1930    [0m │
+│ onnx native op   │ 8589     │ [32m1858    [0m │
 ├──────────────────┼──────────┼──────────┤
 │ Add              │ 401      │ [32m257     [0m │
 │ Cast             │ 398      │ [32m0       [0m │
@@ -392,7 +392,7 @@ eliminate_noop_with_shape ...         1.42ms
 │ Gather           │ 327      │ [32m0       [0m │
 │ Mod              │ 4        │ [32m0       [0m │
 │ Mul              │ 396      │ [32m252     [0m │
-│ Pad              │ 145      │ 145      │
+│ Pad              │ 73       │ 73       │
 │ Pow              │ 72       │ 72       │
 │ ReduceMean       │ 144      │ 144      │
 │ Reshape          │ 516      │ [32m0       [0m │
@@ -410,97 +410,25 @@ open failed
 ############# pass_level4
 ############# pass_level5
 ############# pass_ncnn
-fallback batch axis 233 for operand 14
-fallback batch axis 233 for operand 17
-fallback batch axis 233 for operand 59
-fallback batch axis 233 for operand 62
-fallback batch axis 233 for operand 104
-fallback batch axis 233 for operand 107
-fallback batch axis 233 for operand 149
-fallback batch axis 233 for operand 152
-fallback batch axis 233 for operand 193
-fallback batch axis 233 for operand 196
-fallback batch axis 233 for operand 237
-fallback batch axis 233 for operand 240
-fallback batch axis 233 for operand 281
-fallback batch axis 233 for operand 284
-fallback batch axis 233 for operand 325
-fallback batch axis 233 for operand 328
-fallback batch axis 233 for operand 369
-fallback batch axis 233 for operand 372
-fallback batch axis 233 for operand 413
-fallback batch axis 233 for operand 416
-fallback batch axis 233 for operand 457
-fallback batch axis 233 for operand 460
-fallback batch axis 233 for operand 501
-fallback batch axis 233 for operand 504
-fallback batch axis 233 for operand 545
-fallback batch axis 233 for operand 548
-fallback batch axis 233 for operand 589
-fallback batch axis 233 for operand 592
-fallback batch axis 233 for operand 633
-fallback batch axis 233 for operand 636
-fallback batch axis 233 for operand 677
-fallback batch axis 233 for operand 680
-fallback batch axis 233 for operand 721
-fallback batch axis 233 for operand 724
-fallback batch axis 233 for operand 765
-fallback batch axis 233 for operand 768
-fallback batch axis 233 for operand 809
-fallback batch axis 233 for operand 812
-fallback batch axis 233 for operand 853
-fallback batch axis 233 for operand 856
-fallback batch axis 233 for operand 897
-fallback batch axis 233 for operand 900
-fallback batch axis 233 for operand 941
-fallback batch axis 233 for operand 944
-fallback batch axis 233 for operand 985
-fallback batch axis 233 for operand 988
-fallback batch axis 233 for operand 1029
-fallback batch axis 233 for operand 1032
-fallback batch axis 233 for operand 1073
-fallback batch axis 233 for operand 1076
-fallback batch axis 233 for operand 1117
-fallback batch axis 233 for operand 1120
-fallback batch axis 233 for operand 1161
-fallback batch axis 233 for operand 1164
-fallback batch axis 233 for operand 1205
-fallback batch axis 233 for operand 1208
-fallback batch axis 233 for operand 1249
-fallback batch axis 233 for operand 1252
-fallback batch axis 233 for operand 1293
-fallback batch axis 233 for operand 1296
-fallback batch axis 233 for operand 1337
-fallback batch axis 233 for operand 1340
-fallback batch axis 233 for operand 1382
-fallback batch axis 233 for operand 1385
-fallback batch axis 233 for operand 1429
-fallback batch axis 233 for operand 1432
-fallback batch axis 233 for operand 1476
-fallback batch axis 233 for operand 1479
-fallback batch axis 233 for operand 1523
-fallback batch axis 233 for operand 1526
-fallback batch axis 233 for operand 1570
-fallback batch axis 233 for operand 1573
 pnnx tentativo 1/3 ok
 pnnx diretto su ONNX: ok
-[main 3f03436] ci: progress 4/5 pnnx ok
+[main f7805cc] ci: progress 4/5 pnnx ok
  1 file changed, 3 insertions(+)
 == controllo layer pnnx non convertiti nel param ==
 -- nafnet_fp32.ncnn.param --
 nessun layer pnnx: conversione pulita
 == [5/5] impacchettamento negli assets dell'app ==
 uso: nafnet_fp32.ncnn.param / nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner 143363476 Dec 31 15:43 nafnet_fp32.ncnn.bin
--rw-r--r-- 1 runner runner    207141 Dec 31 15:43 nafnet_fp32.ncnn.param
-== deblur pronto: 137M ==
-[main 6071266] ci: progress 5/5 assets ok
+-rw-r--r-- 1 runner runner 139824820 Dec 31 15:51 nafnet_fp32.ncnn.bin
+-rw-r--r-- 1 runner runner    195224 Dec 31 15:51 nafnet_fp32.ncnn.param
+== deblur pronto: 134M ==
+[main 6f9baaf] ci: progress 5/5 assets ok
  1 file changed, 3 insertions(+)
 == [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK ==
-load_param ok: 2437 layer, 2946 blob
+load_param ok: 2293 layer, 2802 blob
 load_model ok
 candidato blob input: in0
 candidato blob output: out0
 blob grafo: input in0, output out0
-VERIFICA FALLITA: extract(out0) rifiutato
+.github/scripts/convert_deblur.sh: line 590:  3013 Segmentation fault         (core dumped) timeout 1800 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"
 ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)
