@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
             float mn = 1e9f, mx = -1e9f;
             for (int c = 0; c < out.c; c++) {
                 ncnn::Mat ch = out.channel(c);
-                const float* d = ch.data;
+                const float* d = (const float*) ch.data;
                 for (int k = 0; k < out.w * out.h; k++) {
                     const float v = d[k];
                     if (std::isnan(v) || std::isinf(v)) {
