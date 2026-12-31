@@ -119,6 +119,16 @@ jobs:
           echo "$CODE" > version_code.txt
           echo "versionCode della release: $CODE"
 
+      - name: Cancella la v1.2.11 non autorizzata (ordine di Ale)
+        run: |
+          gh release delete "v1.2.11" --yes 2>/dev/null || true
+          if git ls-remote --exit-code --tags origin "v1.2.11" >/dev/null 2>&1; then
+            git push origin --delete "v1.2.11" || true
+          fi
+          echo "pulizia v1.2.11 fatta (se esisteva)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Cancella tag e release precedenti di questa versione
         run: |
           VER="${{ steps.ver.outputs.version }}"
