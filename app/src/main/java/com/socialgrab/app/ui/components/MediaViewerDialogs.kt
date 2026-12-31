@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -121,7 +122,10 @@ fun MediaViewerDialog(
     paths: List<String>,
     initialIndex: Int = 0,
     onDismiss: () -> Unit,
-    onDownload: ((String) -> Unit)? = null
+    onDownload: ((String) -> Unit)? = null,
+    // v1.2.6: chiamata quando il Rendi 4K produce la foto (la UI la aggiunge
+    // al post SUBITO, senza chiudere e riaprire l'app)
+    onUpscaled: ((String) -> Unit)? = null
 ) {
     if (paths.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -134,7 +138,10 @@ fun MediaViewerDialog(
         // v1.2.0 (richiesta di Ale): durante il Rendi 4K la foto resta
         // BLOCCATA a schermo: il tasto indietro non fa niente finche' non finisce
         var upBusy by remember { mutableStateOf(false) }
-        BackHandler { if (!upBusy) onDismiss() }
+        var upResult by remember { mutableStateOf<String?>(null) }
+        // v1.2.6 (richiesta di Ale): durante il confronto NON si chiude col
+        // tasto indietro: SOLO "Fine confronto"
+        BackHandler { if (!upBusy && upResult == null) onDismiss() }
 
         // FIX v1.1.26 (richiesta di Ale): solo col viewer aperto la rotazione
         // e' libera (FULL_SENSOR), cosi' le foto orizzontali e i video si
@@ -143,9 +150,13 @@ fun MediaViewerDialog(
         val context = LocalContext.current
         // ===== v1.2.0 (richiesta di Ale): RENDI 4K =====
         var upStatus by remember { mutableStateOf("") }
-        var upResult by remember { mutableStateOf<String?>(null) }
         var upFraction by remember { mutableFloatStateOf(0f) }
         var compareFraction by remember { mutableFloatStateOf(0.5f) }
+        // v1.2.6 (richiesta di Ale): zoom DENTRO il confronto (pizzico e
+        // doppio tap), per vedere da vicino cosa ha migliorato il 4K
+        var cmpScale by remember { mutableFloatStateOf(1f) }
+        var cmpOffX by remember { mutableFloatStateOf(0f) }
+        var cmpOffY by remember { mutableFloatStateOf(0f) }
         var revealT by remember { mutableFloatStateOf(0f) }
         var waveTime by remember { mutableFloatStateOf(0f) }
         // FIX v1.2.2 (ANR delle 21:59): il check di compatibilita' carica la
@@ -253,6 +264,9 @@ fun MediaViewerDialog(
         val pagerState = rememberPagerState(
             initialPage = initialIndex.coerceIn(0, paths.size - 1)
         ) { paths.size }
+        // v1.2.6: "Fine confronto" sostituisce la pagina con la foto 4K:
+        // serve una lista LOCALE (paths e' un parametro, non si tocca)
+        var pagePaths by remember(paths) { mutableStateOf(paths) }
 
         // FIX v1.1.27: gli stati dello zoom sono STABILI (remember senza
         // chiavi) e si azzerano con un LaunchedEffect quando cambia pagina.
@@ -308,12 +322,14 @@ fun MediaViewerDialog(
                 }
             }
         }
-        val currentPath = paths[pagerState.currentPage]
+        val currentPath = pagePaths[pagerState.currentPage]
         val currentIsVideo = currentPath.endsWith(".mp4", true) || currentPath.endsWith(".webm", true) ||
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
-        val is4kCandidate = !currentIsVideo && upCompat?.compatible == true
+        // v1.2.6: su una foto gia' 4K il bottone non ricompare
+        val is4kCandidate = !currentIsVideo && upCompat?.compatible == true &&
+            !currentPath.contains("_4k")
         val onRendi4k: () -> Unit = {
             if (!upBusy && !currentIsVideo) {
                 upBusy = true
@@ -321,11 +337,15 @@ fun MediaViewerDialog(
                 upFraction = 0f
                 upResult = null
                 compareFraction = 0.5f
+                cmpScale = 1f
+                cmpOffX = 0f
+                cmpOffY = 0f
                 upScope.launch {
                     val res = UpscaleEngine.rendi4k(context, currentPath) { s -> upStatus = s }
                     upBusy = false
                     if (res != null) {
                         upResult = res.absolutePath
+                        onUpscaled?.invoke(res.absolutePath)
                     } else {
                         Toast.makeText(
                             context,
@@ -352,6 +372,9 @@ fun MediaViewerDialog(
             scale = 1f
             offsetX = 0f
             offsetY = 0f
+            cmpScale = 1f
+            cmpOffX = 0f
+            cmpOffY = 0f
             contentSize = IntSize.Zero
             // v1.2.0: cambio pagina = niente piu' risultato/confronto 4K
             if (!upBusy) {
@@ -460,7 +483,7 @@ fun MediaViewerDialog(
                             // FIX v1.1.30 (Ale: trascinare la foto SOPRA
                             // deve chiudere come verso il basso): il gesto
                             // scatta in ENTRAMBE le direzioni verticali
-                            if (!isVertical && scale <= 1f &&
+                            if (!isVertical && scale <= 1f && upResult == null && !upBusy &&
                                 abs(dragY) > 20.dp.toPx() && abs(dragY) > abs(dragX)
                             ) {
                                 isVertical = true
@@ -491,7 +514,7 @@ fun MediaViewerDialog(
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 ViewerPage(
-                    path = paths[page],
+                    path = pagePaths[page],
                     scale = scale,
                     offsetX = offsetX,
                     offsetY = offsetY,
@@ -517,9 +540,9 @@ fun MediaViewerDialog(
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
-                if (paths.size > 1) {
+                if (pagePaths.size > 1) {
                     Text(
-                        "${pagerState.currentPage + 1}/${paths.size}",
+                        "${pagerState.currentPage + 1}/${pagePaths.size}",
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(top = 40.dp)
@@ -541,7 +564,7 @@ fun MediaViewerDialog(
                     Modifier
                         .onGloballyPositioned { barTotalPx = it.size.height + barPadPx },
                     onDismiss,
-                    onDownload?.let { cb -> { cb(paths[pagerState.currentPage]) } },
+                    onDownload?.let { cb -> { cb(pagePaths[pagerState.currentPage]) } },
                     bottomExtra = if (currentIsVideo && controlsVisible) 30.dp else 0.dp,
                     onRendi4k = if (is4kCandidate) onRendi4k else null,
                     busy4k = upBusy
@@ -577,7 +600,14 @@ fun MediaViewerDialog(
                             model = File(currentPath),
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = cmpScale
+                                    scaleY = cmpScale
+                                    translationX = cmpOffX
+                                    translationY = cmpOffY
+                                }
                         )
                     }
                     // SOPRA: durante l'elaborazione l'originale con l'onda,
@@ -597,6 +627,10 @@ fun MediaViewerDialog(
                                 }
                             }
                             .graphicsLayer {
+                                scaleX = cmpScale
+                                scaleY = cmpScale
+                                translationX = cmpOffX
+                                translationY = cmpOffY
                                 alpha = if (upBusy) 1f else revealT
                                 if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
                                     val amp = if (upBusy) 16f else 16f * (1f - revealT)
@@ -641,17 +675,48 @@ fun MediaViewerDialog(
                             Modifier
                                 .fillMaxSize()
                                 .pointerInput(Unit) {
-                                    detectHorizontalDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        compareFraction = (compareFraction + dragAmount / size.width.toFloat())
-                                            .coerceIn(0.03f, 0.97f)
+                                    // v1.2.6 (richiesta di Ale): nel confronto si
+                                    // ZOOMMA: pizzico = zoom, un dito a zoom > 1
+                                    // sposta la foto, un dito a zoom 1 = linea
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        if (cmpScale > 1f || zoom != 1f) {
+                                            cmpScale = (cmpScale * zoom).coerceIn(1f, 8f)
+                                            if (cmpScale <= 1.001f) {
+                                                cmpScale = 1f
+                                                cmpOffX = 0f
+                                                cmpOffY = 0f
+                                            } else {
+                                                val maxX = size.width * (cmpScale - 1f) / 2f
+                                                val maxY = size.height * (cmpScale - 1f) / 2f
+                                                cmpOffX = (cmpOffX + pan.x).coerceIn(-maxX, maxX)
+                                                cmpOffY = (cmpOffY + pan.y).coerceIn(-maxY, maxY)
+                                            }
+                                        } else {
+                                            compareFraction = (compareFraction + pan.x / size.width.toFloat())
+                                                .coerceIn(0.03f, 0.97f)
+                                        }
                                     }
                                 }
                                 .pointerInput(Unit) {
-                                    detectTapGestures { offset ->
-                                        compareFraction = (offset.x / size.width.toFloat())
-                                            .coerceIn(0.03f, 0.97f)
-                                    }
+                                    detectTapGestures(
+                                        onTap = { offset ->
+                                            if (cmpScale <= 1f) {
+                                                compareFraction = (offset.x / size.width.toFloat())
+                                                    .coerceIn(0.03f, 0.97f)
+                                            }
+                                        },
+                                        onDoubleTap = { _ ->
+                                            if (cmpScale > 1f) {
+                                                cmpScale = 1f
+                                                cmpOffX = 0f
+                                                cmpOffY = 0f
+                                            } else {
+                                                cmpScale = 2.5f
+                                                cmpOffX = 0f
+                                                cmpOffY = 0f
+                                            }
+                                        }
+                                    )
                                 }
                         ) {
                             Canvas(Modifier.fillMaxSize()) {
@@ -670,7 +735,21 @@ fun MediaViewerDialog(
                                 )
                             }
                             TextButton(
-                                onClick = { upResult = null },
+                                onClick = {
+                                    // v1.2.6 (richiesta di Ale): "Fine
+                                    // confronto" lascia a schermo la foto
+                                    // NUOVA: la 4K sostituisce l'originale
+                                    val p = upResult
+                                    if (p != null) {
+                                        pagePaths = pagePaths.toMutableList().also {
+                                            it[pagerState.currentPage] = p
+                                        }
+                                    }
+                                    upResult = null
+                                    cmpScale = 1f
+                                    cmpOffX = 0f
+                                    cmpOffY = 0f
+                                },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(top = 40.dp, end = 12.dp)

@@ -645,7 +645,12 @@ fun HistoryScreen(
             onSetCategories = { cats ->
                 viewModel.setCategories(content, cats)
             },
-            onRecoverName = { viewModel.recoverAuthorNow(content) }
+            onRecoverName = { viewModel.recoverAuthorNow(content) },
+            onAddMediaPath = { newPath ->
+                viewModel.addMediaPath(content.id, newPath) { updated ->
+                    detail = updated
+                }
+            }
         )
     }
 }
@@ -864,7 +869,9 @@ private fun DetailDialog(
     onDeleteFiles: (paths: List<String>, deleteGallery: Boolean) -> Unit,
     onSaveToGallery: (paths: List<String>, onDone: (String) -> Unit, categoryFolder: String?) -> Unit,
     onSetCategories: (List<String>) -> Unit,
-    onRecoverName: () -> Unit
+    onRecoverName: () -> Unit,
+    // v1.2.6: registra la foto 4K nel post aperto della Cronologia
+    onAddMediaPath: (String) -> Unit
 ) {
     val context = LocalContext.current
     var viewer by remember { mutableStateOf<String?>(null) }
@@ -1288,7 +1295,9 @@ private fun DetailDialog(
             paths = files,
             initialIndex = viewerIndex,
             onDismiss = { viewer = null },
-            onDownload = { path -> onSaveToGallery(listOf(path), { }, null) }
+            onDownload = { path -> onSaveToGallery(listOf(path), { }, null) },
+            // v1.2.6: la foto 4K entra nel post anche dalla Cronologia
+            onUpscaled = { newPath -> onAddMediaPath(newPath) }
         )
     }
 

@@ -360,6 +360,10 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             ) { padding ->
                 HorizontalPager(
                     state = pagerState,
+                    // v1.2.6 (richiesta di Ale): lo swipe sulle foto della
+                    // Home, a fine corsa, NON deve piu' cambiare tab: le tab
+                    // si cambiano SOLO toccandole nella barra qui sopra
+                    userScrollEnabled = false,
                     modifier = Modifier.padding(padding)
                 ) { page ->
                     when (page) {

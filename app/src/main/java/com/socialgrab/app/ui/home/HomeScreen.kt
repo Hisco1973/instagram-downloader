@@ -575,6 +575,12 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             onDismiss = { viewerPath = null },
             onDownload = viewerContent?.let { c ->
                 { path -> viewModel.saveSingleFile(c, path) }
+            },
+            // v1.2.6 (richiesta di Ale): la foto 4K finisce SUBITO nel post
+            // (diventa 7 di 7) senza chiudere e riaprire l'app
+            onUpscaled = { newPath ->
+                viewerPaths = (viewerPaths + newPath).distinct()
+                viewerContent?.let { c -> viewModel.addMediaPath(c.id, newPath) }
             }
         )
     }
