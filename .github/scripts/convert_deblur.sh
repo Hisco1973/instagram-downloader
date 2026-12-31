@@ -252,6 +252,147 @@ except Exception as ex:
     print("ATTENZIONE: verifica contro l'originale saltata:", str(ex)[-140:])
 PYEOF
 
+echo "== [3f] chirurgia CumSum -> scan Slice+Pad+Add (ncnn non ha CumSum: causa del crash v1.2.9) =="
+python3 - <<'PYEOF'
+import copy
+import shutil
+import onnx
+import numpy as np
+import onnxruntime as ort
+from onnx import numpy_helper, helper
+
+m = onnx.load("/tmp/nafnet_fp32.onnx")
+g = m.graph
+cs = [n for n in g.node if n.op_type == "CumSum"]
+print("chirurgia: CumSum trovati:", len(cs))
+if not cs:
+    print("chirurgia: nessun CumSum, niente da fare")
+    raise SystemExit(0)
+
+init_arr = {i.name: numpy_helper.to_array(i) for i in g.initializer}
+const_arr = {}
+for n in g.node:
+    if n.op_type == "Constant":
+        for a in n.attribute:
+            if a.name == "value":
+                const_arr[n.output[0]] = numpy_helper.to_array(a.t)
+
+def value_of(name):
+    if name in init_arr:
+        return init_arr[name]
+    if name in const_arr:
+        return const_arr[name]
+    return None
+
+def attr_i(node, name):
+    for a in node.attribute:
+        if a.name == name:
+            return a.i
+    return 0
+
+S = int(open("/tmp/tilesize.txt").read())
+
+# probe: un solo run di ORT con un nodo Shape su ogni input dei CumSum
+m2 = copy.deepcopy(m)
+g2 = m2.graph
+shape_outs = []
+for idx, n in enumerate(cs):
+    so = "cs_shape_" + str(idx)
+    g2.node.append(helper.make_node("Shape", [n.input[0]], [so]))
+    shape_outs.append(so)
+del g2.output[:]
+for so in shape_outs:
+    g2.output.extend([helper.make_tensor_value_info(so, onnx.TensorProto.INT64, None)])
+onnx.save(m2, "/tmp/probe_shapes.onnx")
+sess = ort.InferenceSession("/tmp/probe_shapes.onnx", providers=["CPUExecutionProvider"])
+x = np.random.RandomState(1).rand(1, 3, S, S).astype(np.float32)
+res = sess.run(None, {sess.get_inputs()[0].name: x})
+shapes = {}
+for n, r in zip(cs, res):
+    shapes[n.input[0]] = [int(v) for v in np.asarray(r).reshape(-1)]
+
+init_cache = {}
+def add_init(arr, name):
+    if name not in init_cache:
+        init_cache[name] = numpy_helper.from_array(arr, name)
+        g.initializer.append(init_cache[name])
+
+repl = []
+for idx, n in enumerate(cs):
+    if len(n.input) < 2:
+        raise SystemExit("chirurgia: CumSum senza input axis")
+    axv = value_of(n.input[1])
+    if axv is None:
+        raise SystemExit("chirurgia: axis non costante in " + str(n.name))
+    axis = int(np.asarray(axv).reshape(-1)[0])
+    excl = attr_i(n, "exclusive")
+    rev = attr_i(n, "reverse")
+    dims = shapes.get(n.input[0])
+    if dims is None or len(dims) != 4:
+        raise SystemExit("chirurgia: input non 4D in " + str(n.name) + ": " + str(dims))
+    if excl or rev:
+        raise SystemExit("chirurgia: exclusive=" + str(excl) + " reverse=" + str(rev) + " non gestiti in " + str(n.name))
+    N, C, H, W = dims
+    if axis == 2:
+        D = H
+    elif axis == 3:
+        D = W
+    else:
+        raise SystemExit("chirurgia: axis " + str(axis) + " non spaziale (shape " + str(dims) + ") in " + str(n.name))
+    tag = "cs" + str(idx)
+    cur = n.input[0]
+    s = 1
+    step = 0
+    nodes = []
+    while s < D:
+        add_init(np.array([0], dtype=np.int64), tag + "_st")
+        add_init(np.array([D - s], dtype=np.int64), tag + "_en_s" + str(s))
+        add_init(np.array([axis], dtype=np.int64), tag + "_ax")
+        if axis == 2:
+            pads = [0, 0, s, 0, 0, 0, 0, 0]
+        else:
+            pads = [0, 0, 0, s, 0, 0, 0, 0]
+        add_init(np.array(pads, dtype=np.int64), tag + "_pd_s" + str(s))
+        sl_out = tag + "_sl" + str(step)
+        pd_out = tag + "_pdo" + str(step)
+        y_out = tag + "_y" + str(step)
+        nodes.append(helper.make_node("Slice", [cur, tag + "_st", tag + "_en_s" + str(s), tag + "_ax"], [sl_out]))
+        nodes.append(helper.make_node("Pad", [sl_out, tag + "_pd_s" + str(s)], [pd_out], mode="constant"))
+        nodes.append(helper.make_node("Add", [cur, pd_out], [y_out]))
+        cur = y_out
+        s = s * 2
+        step = step + 1
+    nodes.append(helper.make_node("Identity", [cur], list(n.output)))
+    repl.append(nodes)
+    if idx < 3 or idx == len(cs) - 1:
+        print("chirurgia: CumSum", idx, "axis", axis, "shape", dims, "-> scan a", step, "passi")
+
+final_nodes = []
+ci = 0
+for n in g.node:
+    if n.op_type == "CumSum":
+        final_nodes.extend(repl[ci])
+        ci = ci + 1
+    else:
+        final_nodes.append(n)
+del g.node[:]
+g.node.extend(final_nodes)
+onnx.save(m, "/tmp/nafnet_surgery.onnx")
+print("chirurgia: sostituiti", ci, "CumSum con scan Slice+Pad+Add")
+
+s1 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+s2 = ort.InferenceSession("/tmp/nafnet_surgery.onnx", providers=["CPUExecutionProvider"])
+x = np.random.RandomState(2).rand(1, 3, S, S).astype(np.float32)
+o1 = s1.run(None, {s1.get_inputs()[0].name: x})[0]
+o2 = s2.run(None, {s2.get_inputs()[0].name: x})[0]
+d = float(np.abs(o1 - o2).mean())
+print("chirurgia: diff media vs fp32 =", format(d, ".8f"))
+if d > 0.001:
+    raise SystemExit("chirurgia: diff troppo alta (" + format(d, ".6f") + "): scan sbagliato")
+shutil.copy("/tmp/nafnet_surgery.onnx", "/tmp/nafnet_fp32.onnx")
+print("chirurgia OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx")
+PYEOF
+
 echo "== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) =="
 cd /tmp
 TS="$(cat /tmp/tilesize.txt)"
@@ -296,6 +437,14 @@ PYEOF
   "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
     || "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
 fi
+
+echo "== controllo layer pnnx non convertiti nel param =="
+for f in nafnet_fp32.ncnn.param nafnet_traced.ncnn.param; do
+  if [ -s "$f" ]; then
+    echo "-- $f --"
+    grep -n "pnnx" "$f" | head -30 || echo "nessun layer pnnx: conversione pulita"
+  fi
+done
 
 echo "== [5/5] impacchettamento negli assets dell'app =="
 if [ -s nafnet_fp32.ncnn.param ] && [ -s nafnet_fp32.ncnn.bin ]; then
