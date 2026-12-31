@@ -305,12 +305,19 @@ del g2.output[:]
 for so in shape_outs:
     g2.output.extend([helper.make_tensor_value_info(so, onnx.TensorProto.INT64, None)])
 onnx.save(m2, "/tmp/probe_shapes.onnx")
+import gc
+del m2
+del g2
+gc.collect()
 sess = ort.InferenceSession("/tmp/probe_shapes.onnx", providers=["CPUExecutionProvider"])
 x = np.random.RandomState(1).rand(1, 3, S, S).astype(np.float32)
 res = sess.run(None, {sess.get_inputs()[0].name: x})
 shapes = {}
 for n, r in zip(cs, res):
     shapes[n.input[0]] = [int(v) for v in np.asarray(r).reshape(-1)]
+del sess
+del res
+gc.collect()
 
 init_cache = {}
 def add_init(arr, name):
@@ -318,14 +325,33 @@ def add_init(arr, name):
         init_cache[name] = numpy_helper.from_array(arr, name)
         g.initializer.append(init_cache[name])
 
-repl = []
-for idx, n in enumerate(cs):
+axes = []
+for n in cs:
     if len(n.input) < 2:
         raise SystemExit("chirurgia: CumSum senza input axis")
     axv = value_of(n.input[1])
     if axv is None:
         raise SystemExit("chirurgia: axis non costante in " + str(n.name))
     axis = int(np.asarray(axv).reshape(-1)[0])
+    if axis < 0:
+        axis = axis + 4
+    axes.append(axis)
+del init_arr
+del const_arr
+gc.collect()
+s1 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+x = np.random.RandomState(2).rand(1, 3, S, S).astype(np.float32)
+o1 = s1.run(None, {s1.get_inputs()[0].name: x})[0]
+del s1
+print("chirurgia: riferimento fp32 pronto", o1.shape)
+np.save("/tmp/o1_ref.npy", o1)
+np.save("/tmp/x_in.npy", x)
+del o1
+gc.collect()
+
+repl = []
+for idx, n in enumerate(cs):
+    axis = axes[idx]
     excl = attr_i(n, "exclusive")
     rev = attr_i(n, "reverse")
     dims = shapes.get(n.input[0])
@@ -382,12 +408,19 @@ del g.node[:]
 g.node.extend(final_nodes)
 onnx.save(m, "/tmp/nafnet_surgery.onnx")
 print("chirurgia: sostituiti", ci, "CumSum con scan Slice+Pad+Add")
+PYEOF
 
-s1 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+echo "== [3f/2] verifica numerica dello scan (processo separato: memoria pulita) =="
+timeout 600 python3 - <<'PYEOF'
+import shutil
+import numpy as np
+import onnxruntime as ort
+
+x = np.load("/tmp/x_in.npy")
+o1 = np.load("/tmp/o1_ref.npy")
 s2 = ort.InferenceSession("/tmp/nafnet_surgery.onnx", providers=["CPUExecutionProvider"])
-x = np.random.RandomState(2).rand(1, 3, S, S).astype(np.float32)
-o1 = s1.run(None, {s1.get_inputs()[0].name: x})[0]
 o2 = s2.run(None, {s2.get_inputs()[0].name: x})[0]
+del s2
 d = float(np.abs(o1 - o2).mean())
 print("chirurgia: diff media vs fp32 =", format(d, ".8f"))
 if d > 0.001:
