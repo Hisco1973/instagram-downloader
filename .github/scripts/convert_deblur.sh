@@ -37,7 +37,7 @@ progress "start"
 
 echo "== [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) =="
 pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install --quiet onnx onnx2torch onnxruntime
+pip install --quiet onnx onnx2torch onnxruntime onnxsim
 # pnnx: la 20250503 NON ESISTE su PyPI. Si usa la 20250430, l'ultima PRIMA del
 # runtime ncnn 20250503 dentro l'app (un pnnx piu' VECCHIO del runtime emette
 # solo layer che il runtime conosce SICURAMENTE)
@@ -465,6 +465,46 @@ shutil.copy("/tmp/nafnet_surgery.onnx", "/tmp/nafnet_fp32.onnx")
 print("chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx")
 PYEOF
 progress "3f-D verifica ok"
+
+echo "== [3g] simplify ONNX: input fissato a 384, shape dinamiche piegate in costanti =="
+# CAUSA RADICE del forward ncnn rotto: i ReduceMean e gli Slice del NAFNet hanno
+# assi e limiti calcolati DINAMICAMENTE (catene Shape/Gather/Sub/Concat). pnnx
+# le piega male: Reduction con assi VUOTI (-23303=0) che produce un tensore
+# 0x0x0 e fa crashare il forward. onnxsim con input FISSO a 384 piega tutte
+# le catene in costanti letterali PRIMA di pnnx. Poi verifica numerica.
+timeout 600 python3 - <<'PYEOF'
+import onnx
+import numpy as np
+import onnxruntime as ort
+from onnxsim import simplify
+
+S = int(open("/tmp/tilesize.txt").read())
+m = onnx.load("/tmp/nafnet_fp32.onnx")
+for inp in m.graph.input:
+    t = inp.type.tensor_type
+    if t.elem_type == 1 and len(t.shape.dim) == 4:
+        t.shape.dim[0].dim_value = 1
+        t.shape.dim[1].dim_value = 3
+        t.shape.dim[2].dim_value = S
+        t.shape.dim[3].dim_value = S
+print("simplify: input fissato a 1x3x" + str(S) + "x" + str(S))
+res = simplify(m)
+ms = res[0]
+ok = res[1]
+print("simplify ok:", ok, "nodi:", len(m.graph.node), "->", len(ms.graph.node))
+onnx.save(ms, "/tmp/nafnet_fp32.onnx")
+
+x = np.load("/tmp/x_in.npy")
+o1 = np.load("/tmp/o1_ref.npy")
+s2 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+o2 = s2.run(None, {s2.get_inputs()[0].name: x})[0]
+d = float(np.abs(o1 - o2).mean())
+print("simplify: diff media vs riferimento = " + format(d, ".8f"))
+if d > 0.001:
+    raise SystemExit("simplify: diff troppo alta (" + format(d, ".6f") + ")")
+print("simplify OK: modello statico, verifica numerica passa")
+PYEOF
+progress "3g simplify ok"
 
 echo "== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) =="
 cd /tmp
