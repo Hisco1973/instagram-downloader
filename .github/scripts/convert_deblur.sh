@@ -14,6 +14,8 @@ set -e
 set -o pipefail
 
 OUT="$(pwd)/app/src/main/assets/models/deblur"
+# v1.2.10: la verifica ncnn gira dopo il cd /tmp: serve il percorso del repo
+REPO_DIR="$(pwd)"
 mkdir -p "$OUT"
 
 echo "== [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) =="
@@ -311,3 +313,28 @@ cp "$SRC.ncnn.bin" "$OUT/deblur.bin"
 test -s "$OUT/deblur.param"
 test "$(stat -c%s "$OUT/deblur.bin")" -gt 1000000
 echo "== deblur pronto: $(du -h "$OUT/deblur.bin" | cut -f1) =="
+
+echo "== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK =="
+# v1.2.10: il modello della v1.2.9 faceva SIGSEGV dentro ncnn al load sul
+# telefono di Ale (fault 0x1c) e nessuno l'aveva MAI aperto: la CI verificava
+# i numeri con ONNX Runtime ma non caricava il file ncnn. Ora lo apre con la
+# STESSA versione di ncnn dell'app (20250503, build linux) e fa girare un
+# tile: se non passa, il modello NON finisce nell'APK (build senza deblur).
+sudo apt-get update -qq >/dev/null 2>&1 || true
+sudo apt-get install -y -qq libvulkan-dev >/dev/null 2>&1 || true
+curl -sSL -o /tmp/ncnnlinux.zip https://github.com/Tencent/ncnn/releases/download/20250503/ncnn-20250503-linux-vulkan.zip
+rm -rf /tmp/ncnnlinux && mkdir -p /tmp/ncnnlinux
+unzip -q -o /tmp/ncnnlinux.zip -d /tmp/ncnnlinux
+LINUX_LIB=$(find /tmp/ncnnlinux -type d -name lib | head -1)
+LINUX_INC=$(dirname "$LINUX_LIB")/include
+test -d "$LINUX_INC/ncnn" || { echo "header ncnn linux non trovati in $LINUX_INC"; exit 1; }
+g++ -O2 -std=c++17 "$REPO_DIR/tools/ncnn_check.cpp" -I"$LINUX_INC" \
+  -Wl,--start-group "$LINUX_LIB"/*.a -Wl,--end-group \
+  -lvulkan -lpthread -ldl -o /tmp/ncnn_check \
+  || { echo "compilazione di ncnn_check fallita"; exit 1; }
+if ! timeout 900 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"; then
+  echo "ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)"
+  rm -f "$OUT/deblur.param" "$OUT/deblur.bin"
+  exit 1
+fi
+echo "== verifica ncnn SUPERATA: il modello carica e gira, finisce nell'APK =="

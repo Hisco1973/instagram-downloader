@@ -94,6 +94,10 @@ import com.socialgrab.app.upscale.UpscaleEngine
 import com.socialgrab.app.upscale.UpscaleNative
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.graphics.Brush
+import com.socialgrab.app.core.AppLogger
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * v1.1.26 (richieste di Ale):
@@ -159,6 +163,24 @@ fun MediaViewerDialog(
         var cmpOffY by remember { mutableFloatStateOf(0f) }
         var revealT by remember { mutableFloatStateOf(0f) }
         var waveTime by remember { mutableFloatStateOf(0f) }
+        // v1.2.10 (richiesta di Ale): se il deblur e' morto l'app SI FERMA e
+        // chiede: continuare senza deblur o annullare. Mai avanti in silenzio.
+        var deblurAskMsg by remember { mutableStateOf<String?>(null) }
+        var deblurAskResume by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+        val chiediSenzaDeblur: suspend (String) -> Boolean = { motivo ->
+            suspendCancellableCoroutine { cont ->
+                deblurAskMsg = motivo
+                deblurAskResume = { risposta ->
+                    deblurAskMsg = null
+                    deblurAskResume = null
+                    if (cont.isActive) cont.resume(risposta) {}
+                }
+                cont.invokeOnCancellation {
+                    deblurAskMsg = null
+                    deblurAskResume = null
+                }
+            }
+        }
         // FIX v1.2.2 (ANR delle 21:59): il check di compatibilita' carica la
         // libreria nativa (~30 MB) e interroga il driver Vulkan: farlo sul
         // thread dell'interfaccia a OGNI apertura del viewer congelava la UI.
@@ -176,8 +198,16 @@ fun MediaViewerDialog(
         // fallback a pulsazione di scala
         val waveShader = remember {
             if (Build.VERSION.SDK_INT >= 33) {
-                runCatching { android.graphics.RuntimeShader(WAVE_AGSL) }.getOrNull()
+                try {
+                    val s = android.graphics.RuntimeShader(WAVE_AGSL)
+                    AppLogger.log("VIEWER", "onda AGSL: shader compilata, deformazione attiva")
+                    s
+                } catch (t: Throwable) {
+                    AppLogger.log("VIEWER", "onda AGSL: compilazione FALLITA (" + t.message + "), resta lo shimmer")
+                    null
+                }
             } else {
+                AppLogger.log("VIEWER", "onda AGSL: API < 33, resta lo shimmer")
                 null
             }
         }
@@ -190,6 +220,8 @@ fun MediaViewerDialog(
                     android.graphics.RenderEffect
                         .createRuntimeShaderEffect(waveShader, "content")
                         .asComposeRenderEffect()
+                }.onFailure {
+                    AppLogger.log("VIEWER", "onda AGSL: RenderEffect FALLITO (" + it.message + "), resta lo shimmer")
                 }.getOrNull()
             } else {
                 null
@@ -341,17 +373,23 @@ fun MediaViewerDialog(
                 cmpOffX = 0f
                 cmpOffY = 0f
                 upScope.launch {
-                    val res = UpscaleEngine.rendi4k(context, currentPath) { s -> upStatus = s }
-                    upBusy = false
-                    if (res != null) {
-                        upResult = res.absolutePath
-                        onUpscaled?.invoke(res.absolutePath)
-                    } else {
-                        Toast.makeText(
-                            context,
-                            upStatus.ifBlank { "Rendi 4K non riuscito" },
-                            Toast.LENGTH_LONG
-                        ).show()
+                    try {
+                        val res = UpscaleEngine.rendi4k(context, currentPath, { s -> upStatus = s }, chiediSenzaDeblur)
+                        if (res != null) {
+                            upResult = res.absolutePath
+                            onUpscaled?.invoke(res.absolutePath)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                upStatus.ifBlank { "Rendi 4K non riuscito" },
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } finally {
+                        // v1.2.10: anche se il 4K viene annullato o
+                        // cancellato col dialog aperto, il viewer non
+                        // resta mai bloccato
+                        upBusy = false
                     }
                 }
             }
@@ -633,7 +671,7 @@ fun MediaViewerDialog(
                                 translationY = cmpOffY
                                 alpha = if (upBusy) 1f else revealT
                                 if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
-                                    val amp = if (upBusy) 16f else 16f * (1f - revealT)
+                                    val amp = if (upBusy) 20f else 20f * (1f - revealT)
                                     waveShader.setFloatUniform("time", waveTime)
                                     waveShader.setFloatUniform("amp", amp)
                                     renderEffect = if (amp > 0.5f) waveRenderEffect else null
@@ -645,6 +683,30 @@ fun MediaViewerDialog(
                                 }
                             }
                     )
+                    // v1.2.10 (richiesta di Ale: onda E shimmer INSIEME):
+                    // banda luminosa che attraversa la foto mentre elabora.
+                    // Va su QUALSIASI telefono senza shader: se l'AGSL parte
+                    // si somma all'onda, se non parte la foto non resta mai
+                    // ferma comunque
+                    if (upBusy) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val t = (waveTime * 0.30f) % 1.8f
+                            val cx = (t - 0.4f) * 1.6f * w
+                            val band = Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0f to Color.Transparent,
+                                    0.45f to Color.White.copy(alpha = 0.13f),
+                                    0.55f to Color.White.copy(alpha = 0.13f),
+                                    1f to Color.Transparent
+                                ),
+                                start = Offset(cx - w * 0.35f, 0f),
+                                end = Offset(cx + w * 0.35f, h)
+                            )
+                            drawRect(brush = band)
+                        }
+                    }
                     // stato durante l'elaborazione
                     if (upBusy) {
                         Column(
@@ -759,6 +821,21 @@ fun MediaViewerDialog(
                         }
                     }
                 }
+            }
+            // v1.2.10: il dialog della decisione di Ale: "il deblur e'
+            // morto, continuo senza?" (mai piu' avanti in silenzio)
+            if (deblurAskMsg != null && deblurAskResume != null) {
+                AlertDialog(
+                    onDismissRequest = { deblurAskResume?.invoke(false) },
+                    title = { Text("Deblur non disponibile") },
+                    text = { Text(deblurAskMsg ?: "") },
+                    confirmButton = {
+                        TextButton(onClick = { deblurAskResume?.invoke(true) }) { Text("Sì, continua senza deblur") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deblurAskResume?.invoke(false) }) { Text("No, annulla il 4K") }
+                    }
+                )
             }
         }
     }
