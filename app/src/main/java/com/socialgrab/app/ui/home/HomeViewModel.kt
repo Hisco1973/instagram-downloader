@@ -436,6 +436,16 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /**
+     * v1.2.12 (richiesta di Ale): la foto 4K si registra SUBITO DOPO
+     * l'originale nella lista dei file del post, non in coda.
+     */
+    fun addMediaPathAfter(contentId: Long, afterPath: String, path: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.addMediaPathAfter(contentId, afterPath, path)
+        }
+    }
+
     fun clearLog(context: android.content.Context) {
         viewModelScope.launch(Dispatchers.IO) {
             com.socialgrab.app.core.AppLogger.clear(context)

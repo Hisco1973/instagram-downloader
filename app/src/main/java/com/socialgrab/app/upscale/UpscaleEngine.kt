@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import com.socialgrab.app.BuildConfig
 import com.socialgrab.app.core.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +37,10 @@ object UpscaleEngine {
     // v1.2.6: modello deblur NAFNet (assets models/deblur)
     private const val DEBLUR_PARAM = "deblur.param"
     private const val DEBLUR_BIN = "deblur.bin"
+    // v1.2.12: timbro dei modelli copiati: dentro la cartella di ogni modello
+    // c'e' copied_for.txt col versionCode che l'ha copiato. Se non e' quello
+    // di ADESSO la cartella si cancella e si ricopia (vedi refreshIfStale)
+    private const val STAMP_FILE = "copied_for.txt"
     // v1.2.9: il NAFNet di opencv lavora a finestre TLSC da 384x384: sotto
     // quella dimensione il Pad dell'attenzione esplode (tensori a shape 0).
     // Quindi tile 256 + prepad 64 = 384 (l'upscale resta tile 128 + prepad 10)
@@ -112,6 +117,9 @@ object UpscaleEngine {
      */
     fun ensureModel(context: Context): File? {
         val dir = File(context.filesDir, "models/4k")
+        // v1.2.12 (fix deblur, LA RADICE): mai riusare file copiati da una
+        // versione precedente dell'app
+        refreshIfStale(dir)
         if (!dir.exists()) dir.mkdirs()
         val param = File(dir, PARAM_FILE)
         val bin = File(dir, BIN_FILE)
@@ -122,7 +130,12 @@ object UpscaleEngine {
             if (!bin.exists() || bin.length() < 1_000_000L) {
                 copyAsset(context, "models/4k/$BIN_FILE", bin)
             }
-            if (param.exists() && bin.exists()) param else null
+            if (param.exists() && bin.exists()) {
+                File(dir, STAMP_FILE).writeText(BuildConfig.VERSION_CODE.toString())
+                param
+            } else {
+                null
+            }
         } catch (e: Exception) {
             AppLogger.log(TAG, "ensureModel errore: ${e.message}")
             null
@@ -137,6 +150,10 @@ object UpscaleEngine {
      */
     fun ensureDeblur(context: Context): File? {
         val dir = File(context.filesDir, "models/deblur")
+        // v1.2.12 (fix deblur, LA RADICE): la v1.2.10 trovava sul telefono
+        // il deblur ROTTO copiato dalla v1.2.9 e non lo ricopiava: il
+        // modello buono non e' mai arrivato. Ora non succede piu'
+        refreshIfStale(dir)
         if (!dir.exists()) dir.mkdirs()
         val param = File(dir, DEBLUR_PARAM)
         val bin = File(dir, DEBLUR_BIN)
@@ -147,7 +164,12 @@ object UpscaleEngine {
             if (!bin.exists() || bin.length() < 100_000L) {
                 copyAsset(context, "models/deblur/$DEBLUR_BIN", bin)
             }
-            if (param.exists() && bin.exists()) param else null
+            if (param.exists() && bin.exists()) {
+                File(dir, STAMP_FILE).writeText(BuildConfig.VERSION_CODE.toString())
+                param
+            } else {
+                null
+            }
         } catch (e: Exception) {
             AppLogger.log(TAG, "deblur non presente nel pacchetto: ${e.message}")
             null
@@ -167,6 +189,41 @@ object UpscaleEngine {
     }
 
     /**
+     * v1.2.12 (fix deblur, LA RADICE del crash identico alla v1.2.9): i file
+     * dei modelli copiati da una versione PRECEDENTE dell'app non si usano
+     * MAI. La v1.2.10 trovava sul telefono il deblur rotto copiato dalla
+     * v1.2.9 e se lo teneva ("se esiste non lo ricopio"): il modello buono,
+     * quello verificato in CI, non e' mai arrivato sul telefono. Il timbro
+     * copied_for.txt dice con quale versionCode sono stati copiati i file:
+     * se non e' quello di ADESSO, la cartella si cancella e tutto si
+     * ricopia dal pacchetto a ogni aggiornamento.
+     */
+    private fun refreshIfStale(dir: File) {
+        if (!dir.exists()) return
+        val stamp = File(dir, STAMP_FILE)
+        val want = BuildConfig.VERSION_CODE.toString()
+        val has = runCatching { stamp.readText().trim() }.getOrNull()
+        if (has != want) {
+            AppLogger.log(TAG, "modelli in ${dir.name} copiati da una versione vecchia ($has): li ricopio dal pacchetto")
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
+     * v1.2.12 (ordine di Ale, URLATO): a OGNI crash o fallimento del deblur
+     * i file del modello si CANCELLANO: alla prossima prova si ricaricano
+     * dal pacchetto. Mai ripresentare a ncnn un file che l'ha fatta
+     * crashare.
+     */
+    private fun wipeDeblurModel(context: Context) {
+        val dir = File(context.filesDir, "models/deblur")
+        if (dir.exists()) {
+            dir.deleteRecursively()
+            AppLogger.log(TAG, "deblur fallito: cancello i file del modello, la prossima prova lo ricopia dal pacchetto")
+        }
+    }
+
+    /**
      * RENDI 4K di una foto, v1.2.6 CATENA COMPLETA: deblur -> upscale 4x ->
      * micro-contrasto, poi salvataggio accanto all'originale (nome_4k.png).
      * Torna il file creato o null.
@@ -178,7 +235,11 @@ object UpscaleEngine {
         // v1.2.10 (richiesta di Ale, urlata a ragione): se il deblur e'
         // morto NON si va avanti in silenzio: l'app chiede e decide Ale.
         // false = annulla tutto il 4K
-        chiediSenzaDeblur: suspend (String) -> Boolean = { false }
+        chiediSenzaDeblur: suspend (String) -> Boolean = { false },
+        // v1.2.12 (richiesta di Ale): la dialog del deblur esce SEMPRE,
+        // anche quando CARICA. true = tutto compreso (deblur + upscale +
+        // micro-contrasto), false = solo 4K senza deblur
+        chiediConDeblur: suspend () -> Boolean = { true }
     ): File? = withContext(Dispatchers.Default) {
         val report = compat(context)
         if (!report.compatible) {
@@ -212,8 +273,24 @@ object UpscaleEngine {
             val dbin = File(dparam.parentFile, DEBLUR_BIN)
             deblurReady = runCatching { UpscaleNative.loadDeblur(dparam.absolutePath, dbin.absolutePath) }.getOrDefault(false)
         }
+        if (!deblurReady) {
+            // v1.2.12 (ordine di Ale): a OGNI fallimento del deblur i file
+            // del modello si CANCELLANO: la prossima prova riparte dai file
+            // del PACCHETTO, mai riusare un file che ha fatto crashare ncnn
+            withContext(Dispatchers.IO) { wipeDeblurModel(context) }
+        }
+        // v1.2.12 (richiesta di Ale): la dialog esce SEMPRE, anche quando il
+        // deblur CARICA: "Deblur pronto" con Tutto compreso o Solo 4K
+        var solo4kScelto = false
+        if (deblurReady && !chiediConDeblur()) {
+            deblurReady = false
+            solo4kScelto = true
+            AppLogger.log(TAG, "Ale ha scelto SOLO 4K: niente deblur in questa passata")
+        }
         if (deblurReady) {
             AppLogger.log(TAG, "deblur NAFNet attivo: catena completa deblur -> upscale -> micro-contrasto")
+        } else if (solo4kScelto) {
+            AppLogger.log(TAG, "catena senza deblur per scelta di Ale: upscale -> micro-contrasto")
         } else {
             val motivo = if (dparam != null) {
                 runCatching { UpscaleNative.deblurFailReason() }.getOrDefault("caricamento non riuscito")
@@ -260,6 +337,10 @@ object UpscaleEngine {
                     AppLogger.log(TAG, "deblur completato")
                 } else {
                     runCatching { d.recycle() }
+                    // v1.2.12 (ordine di Ale): deblur morto DURANTE
+                    // l'elaborazione = anche qui i file si cancellano, la
+                    // prossima prova riparte dal pacchetto
+                    withContext(Dispatchers.IO) { wipeDeblurModel(context) }
                     // v1.2.10: anche un deblur che muore QUI viene detto ad Ale
                     val motivo = runCatching { UpscaleNative.deblurFailReason() }.getOrDefault("").ifBlank { "elaborazione non riuscita" }
                     AppLogger.log(TAG, "deblur non riuscito: " + motivo)

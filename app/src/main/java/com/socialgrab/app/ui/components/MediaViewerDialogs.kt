@@ -129,7 +129,9 @@ fun MediaViewerDialog(
     onDownload: ((String) -> Unit)? = null,
     // v1.2.6: chiamata quando il Rendi 4K produce la foto (la UI la aggiunge
     // al post SUBITO, senza chiudere e riaprire l'app)
-    onUpscaled: ((String) -> Unit)? = null
+    // v1.2.12 (richiesta di Ale): riceve ANCHE l'originale: la 4K va
+    // SUBITO DOPO l'originale tra le foto del post, non in coda
+    onUpscaled: ((originale: String, nuova: String) -> Unit)? = null
 ) {
     if (paths.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -178,6 +180,25 @@ fun MediaViewerDialog(
                 cont.invokeOnCancellation {
                     deblurAskMsg = null
                     deblurAskResume = null
+                }
+            }
+        }
+        // v1.2.12 (richiesta di Ale): la dialog del deblur esce SEMPRE, a
+        // prescindere. Quando il deblur CARICA: "Deblur pronto" con Tutto
+        // compreso o Solo 4K. Quando CRASHA: la dialog di prima, uguale
+        var deblurReadyAsk by remember { mutableStateOf(false) }
+        var deblurReadyResume by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+        val chiediConDeblur: suspend () -> Boolean = {
+            suspendCancellableCoroutine { cont ->
+                deblurReadyAsk = true
+                deblurReadyResume = { risposta ->
+                    deblurReadyAsk = false
+                    deblurReadyResume = null
+                    if (cont.isActive) cont.resume(risposta) {}
+                }
+                cont.invokeOnCancellation {
+                    deblurReadyAsk = false
+                    deblurReadyResume = null
                 }
             }
         }
@@ -374,10 +395,10 @@ fun MediaViewerDialog(
                 cmpOffY = 0f
                 upScope.launch {
                     try {
-                        val res = UpscaleEngine.rendi4k(context, currentPath, { s -> upStatus = s }, chiediSenzaDeblur)
+                        val res = UpscaleEngine.rendi4k(context, currentPath, { s -> upStatus = s }, chiediSenzaDeblur, chiediConDeblur)
                         if (res != null) {
                             upResult = res.absolutePath
-                            onUpscaled?.invoke(res.absolutePath)
+                            onUpscaled?.invoke(currentPath, res.absolutePath)
                         } else {
                             Toast.makeText(
                                 context,
@@ -659,7 +680,17 @@ fun MediaViewerDialog(
                             .drawWithContent {
                                 val scope = this
                                 if (!upBusy && upResult != null && revealT >= 0.999f) {
-                                    clipRect(right = size.width * compareFraction) { scope.drawContent() }
+                                    // v1.2.12 (fix foto spostate nello zoom): il
+                                    // taglio vive nello spazio della FOTO (prima
+                                    // di zoom/pan), la barra bianca nello spazio
+                                    // dello SCHERMO: con lo zoom attivo si
+                                    // separavano e le foto sembravano spostate.
+                                    // Converto la posizione della barra nello
+                                    // spazio della foto: il taglio resta
+                                    // esattamente sotto la barra SEMPRE
+                                    val w = size.width
+                                    val clipRight = (w * compareFraction - w / 2f - cmpOffX) / cmpScale + w / 2f
+                                    clipRect(right = clipRight) { scope.drawContent() }
                                 } else {
                                     drawContent()
                                 }
@@ -737,25 +768,44 @@ fun MediaViewerDialog(
                             Modifier
                                 .fillMaxSize()
                                 .pointerInput(Unit) {
-                                    // v1.2.6 (richiesta di Ale): nel confronto si
-                                    // ZOOMMA: pizzico = zoom, un dito a zoom > 1
-                                    // sposta la foto, un dito a zoom 1 = linea
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        if (cmpScale > 1f || zoom != 1f) {
-                                            cmpScale = (cmpScale * zoom).coerceIn(1f, 8f)
-                                            if (cmpScale <= 1.001f) {
-                                                cmpScale = 1f
-                                                cmpOffX = 0f
-                                                cmpOffY = 0f
+                                    // v1.2.12 (richiesta di Ale, URLATA):
+                                    // UN dito muove la barra di confronto
+                                    // SEMPRE, anche con lo zoom attivo (se
+                                    // zoomma e' PER fare avanti e indietro
+                                    // con la barra). DUE dita = pizzico che
+                                    // zooma e sposta la foto.
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.isEmpty()) break
+                                            if (pressed.size > 1) {
+                                                val zoomChange = event.calculateZoom()
+                                                val panChange = event.calculatePan()
+                                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                    cmpScale = (cmpScale * zoomChange).coerceIn(1f, 8f)
+                                                    if (cmpScale <= 1.001f) {
+                                                        cmpScale = 1f
+                                                        cmpOffX = 0f
+                                                        cmpOffY = 0f
+                                                    } else {
+                                                        val maxX = size.width * (cmpScale - 1f) / 2f
+                                                        val maxY = size.height * (cmpScale - 1f) / 2f
+                                                        cmpOffX = (cmpOffX + panChange.x).coerceIn(-maxX, maxX)
+                                                        cmpOffY = (cmpOffY + panChange.y).coerceIn(-maxY, maxY)
+                                                    }
+                                                    event.changes.forEach { it.consume() }
+                                                }
                                             } else {
-                                                val maxX = size.width * (cmpScale - 1f) / 2f
-                                                val maxY = size.height * (cmpScale - 1f) / 2f
-                                                cmpOffX = (cmpOffX + pan.x).coerceIn(-maxX, maxX)
-                                                cmpOffY = (cmpOffY + pan.y).coerceIn(-maxY, maxY)
+                                                val change = pressed.first()
+                                                val delta = change.positionChange()
+                                                if (delta.x != 0f) {
+                                                    compareFraction = (compareFraction + delta.x / size.width)
+                                                        .coerceIn(0.03f, 0.97f)
+                                                    change.consume()
+                                                }
                                             }
-                                        } else {
-                                            compareFraction = (compareFraction + pan.x / size.width.toFloat())
-                                                .coerceIn(0.03f, 0.97f)
                                         }
                                     }
                                 }
@@ -798,13 +848,17 @@ fun MediaViewerDialog(
                             }
                             TextButton(
                                 onClick = {
-                                    // v1.2.6 (richiesta di Ale): "Fine
-                                    // confronto" lascia a schermo la foto
-                                    // NUOVA: la 4K sostituisce l'originale
+                                    // v1.2.12 (richiesta di Ale): la 4K sta
+                                    // SUBITO DOPO l'originale tra le foto del
+                                    // post: "Fine confronto" ci SALTA SOPRA,
+                                    // non sostituisce piu' l'originale
                                     val p = upResult
                                     if (p != null) {
-                                        pagePaths = pagePaths.toMutableList().also {
-                                            it[pagerState.currentPage] = p
+                                        val idx = pagePaths.indexOf(p)
+                                        if (idx >= 0) {
+                                            upScope.launch {
+                                                pagerState.scrollToPage(idx)
+                                            }
                                         }
                                     }
                                     upResult = null
@@ -834,6 +888,21 @@ fun MediaViewerDialog(
                     },
                     dismissButton = {
                         TextButton(onClick = { deblurAskResume?.invoke(false) }) { Text("No, annulla il 4K") }
+                    }
+                )
+            }
+            // v1.2.12 (richiesta di Ale): il deblur e' PRONTO, ma la scelta
+            // e' sempre sua: catena completa o solo 4K
+            if (deblurReadyAsk && deblurReadyResume != null) {
+                AlertDialog(
+                    onDismissRequest = { deblurReadyResume?.invoke(false) },
+                    title = { Text("Deblur pronto") },
+                    text = { Text("Il deblur è caricato e pronto.\n\nCome procedo col 4K?") },
+                    confirmButton = {
+                        TextButton(onClick = { deblurReadyResume?.invoke(true) }) { Text("Tutto compreso") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deblurReadyResume?.invoke(false) }) { Text("Solo 4K") }
                     }
                 )
             }

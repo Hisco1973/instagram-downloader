@@ -185,8 +185,12 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     const char* p = env->GetStringUTFChars(jParam, nullptr);
     const char* b = env->GetStringUTFChars(jBin, nullptr);
     g_net.opt.use_vulkan_compute = true;
-    g_net.opt.use_fp16_packed = true;
-    g_net.opt.use_fp16_storage = true;
+    // v1.2.12 (richiesta di Ale: la pelle nel 4K veniva gialla e anemica):
+    // anche l'fp16 storage ricomponeva i pesi sulla GPU, stessa famiglia del
+    // bug int8 della v1.2.7. L'upscale gira in fp32: vulkan resta per la
+    // velocita', i pesi restano interi, i colori restano quelli della foto
+    g_net.opt.use_fp16_packed = false;
+    g_net.opt.use_fp16_storage = false;
     g_net.opt.use_fp16_arithmetic = false;
     g_net.opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
     g_net.opt.use_int8_arithmetic = false;

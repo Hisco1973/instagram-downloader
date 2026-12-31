@@ -272,6 +272,17 @@ class HistoryViewModel : ViewModel() {
     }
 
     /**
+     * v1.2.12 (richiesta di Ale): la foto 4K si registra SUBITO DOPO
+     * l'originale nella lista dei file del post, non in coda.
+     */
+    fun addMediaPathAfter(contentId: Long, afterPath: String, path: String, onDone: (ContentEntity) -> Unit) {
+        viewModelScope.launch {
+            val updated = repo.addMediaPathAfter(contentId, afterPath, path)
+            if (updated != null) withContext(Dispatchers.Main) { onDone(updated) }
+        }
+    }
+
+    /**
      * FIX v1.1.46 (richiesta di Ale): il Riprova della Cronologia resetta
      * lo STESSO record (come in Home): niente piu' record duplicati che
      * lasciano l'errore vecchio in lista per sempre.

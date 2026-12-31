@@ -391,6 +391,22 @@ class ContentRepository(private val context: Context) {
         return dao.getById(id)
     }
 
+    /**
+     * v1.2.12 (richiesta di Ale): la foto 4K entra nel record SUBITO DOPO
+     * l'originale, non in coda: se l'originale e' la prima foto del post,
+     * la 4K e' la seconda.
+     */
+    suspend fun addMediaPathAfter(id: Long, afterPath: String, path: String): ContentEntity? {
+        val c = dao.getById(id) ?: return null
+        if (path in c.localPaths) return c
+        val paths = c.localPaths.toMutableList()
+        val idx = paths.indexOf(afterPath)
+        if (idx >= 0) paths.add(idx + 1, path) else paths.add(path)
+        dao.updateLocalPaths(id, paths)
+        AppLogger.log("REPO", "Foto 4K aggiunta al record #$id dopo l'originale (${paths.size} file)")
+        return dao.getById(id)
+    }
+
     suspend fun clearAll() {
         withContext(Dispatchers.IO) {
             File(context.filesDir, "media").deleteRecursively()

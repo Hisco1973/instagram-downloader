@@ -576,11 +576,17 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
             onDownload = viewerContent?.let { c ->
                 { path -> viewModel.saveSingleFile(c, path) }
             },
-            // v1.2.6 (richiesta di Ale): la foto 4K finisce SUBITO nel post
-            // (diventa 7 di 7) senza chiudere e riaprire l'app
-            onUpscaled = { newPath ->
-                viewerPaths = (viewerPaths + newPath).distinct()
-                viewerContent?.let { c -> viewModel.addMediaPath(c.id, newPath) }
+            // v1.2.12 (richiesta di Ale): la foto 4K va SUBITO DOPO
+            // l'originale tra le foto del post (se l'originale e' la 1, la
+            // 4K e' la 2), non in coda come ultima
+            onUpscaled = { originale, newPath ->
+                val idx = viewerPaths.indexOf(originale)
+                viewerPaths = if (idx >= 0) {
+                    viewerPaths.toMutableList().apply { add(idx + 1, newPath) }
+                } else {
+                    (viewerPaths + newPath).distinct()
+                }
+                viewerContent?.let { c -> viewModel.addMediaPathAfter(c.id, originale, newPath) }
             }
         )
     }
