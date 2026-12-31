@@ -333,6 +333,8 @@ for idx, n in enumerate(cs):
     if excl or rev:
         raise SystemExit("chirurgia: exclusive=" + str(excl) + " reverse=" + str(rev) + " non gestiti in " + str(n.name))
     N, C, H, W = dims
+    if axis < 0:
+        axis = axis + 4
     if axis == 2:
         D = H
     elif axis == 3:
