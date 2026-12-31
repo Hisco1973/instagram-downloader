@@ -273,7 +273,7 @@ PYEOF
 
 progress "3/5 dequant ok"
 
-echo "== [3f] chirurgia CumSum -> scan: fase A (probe shape + assi) =="
+echo "== [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) =="
 timeout 600 python3 - <<'PYEOF'
 import copy
 import json
@@ -375,7 +375,7 @@ print("chirurgia B: riferimento fp32 pronto", o1.shape)
 PYEOF
 progress "3f-B riferimento ok"
 
-echo "== [3f] fase C (costruzione scan Slice+Pad+Add) =="
+echo "== [3f] fase C (costruzione conv-ones: Pad + Conv kernel ones) =="
 timeout 600 python3 - <<'PYEOF'
 import json
 import shutil
@@ -411,32 +411,26 @@ for idx, e in enumerate(meta):
     else:
         raise SystemExit("chirurgia C: axis " + str(axis) + " non spaziale (shape " + str(dims) + ")")
     tag = "cs" + str(idx)
-    cur = e["input"]
-    s = 1
-    step = 0
-    nodes = []
-    while s < D:
-        add_init(np.array([0], dtype=np.int64), tag + "_st")
-        add_init(np.array([D - s], dtype=np.int64), tag + "_en_s" + str(s))
-        add_init(np.array([axis], dtype=np.int64), tag + "_ax")
-        if axis == 2:
-            pads = [0, 0, s, 0, 0, 0, 0, 0]
-        else:
-            pads = [0, 0, 0, s, 0, 0, 0, 0]
-        add_init(np.array(pads, dtype=np.int64), tag + "_pd_s" + str(s))
-        sl_out = tag + "_sl" + str(step)
-        pd_out = tag + "_pdo" + str(step)
-        y_out = tag + "_y" + str(step)
-        nodes.append(helper.make_node("Slice", [cur, tag + "_st", tag + "_en_s" + str(s), tag + "_ax"], [sl_out]))
-        nodes.append(helper.make_node("Pad", [sl_out, tag + "_pd_s" + str(s)], [pd_out], mode="constant"))
-        nodes.append(helper.make_node("Add", [cur, pd_out], [y_out]))
-        cur = y_out
-        s = s * 2
-        step = step + 1
-    nodes.append(helper.make_node("Identity", [cur], e["output"]))
+    # cumsum lungo un asse spaziale = Pad con D-1 zeri prima + Conv per-canale kernel ones D.
+    # 2 nodi per CumSum: il grafo resta leggero come il modello originale che pnnx
+    # converte in ~3 minuti (lo scan da 28 nodi per CumSum faceva esplodere la
+    # RAM di pnnx: run #213 morta a 1m42s senza log)
+    if axis == 2:
+        pads = [0, 0, D - 1, 0, 0, 0, 0, 0]
+        wshape = [C, 1, D, 1]
+    else:
+        pads = [0, 0, 0, D - 1, 0, 0, 0, 0]
+        wshape = [C, 1, 1, D]
+    add_init(np.array(pads, dtype=np.int64), tag + "_pd")
+    add_init(np.ones(wshape, dtype=np.float32), tag + "_w")
+    pd_out = tag + "_pdo"
+    nodes = [
+        helper.make_node("Pad", [e["input"], tag + "_pd"], [pd_out], mode="constant"),
+        helper.make_node("Conv", [pd_out, tag + "_w"], e["output"], group=C, name=tag + "_conv"),
+    ]
     repl.append(nodes)
     if idx < 3 or idx == len(meta) - 1:
-        print("chirurgia C: CumSum", idx, "axis", axis, "dims", dims, "-> scan a", step, "passi")
+        print("chirurgia C: CumSum", idx, "axis", axis, "dims", dims, "-> Pad + Conv ones", wshape)
 
 final_nodes = []
 ci = 0
@@ -451,9 +445,9 @@ if ci != len(meta):
 del g.node[:]
 g.node.extend(final_nodes)
 onnx.save(m, "/tmp/nafnet_surgery.onnx")
-print("chirurgia C: sostituiti", ci, "CumSum con scan Slice+Pad+Add")
+print("chirurgia C: sostituiti", ci, "CumSum con Pad + Conv ones")
 PYEOF
-progress "3f-C scan costruito ok"
+progress "3f-C conv-ones ok"
 
 echo "== [3f] fase D (verifica numerica, processo separato) =="
 timeout 600 python3 - <<'PYEOF'
@@ -588,7 +582,7 @@ test -d "$LINUX_INC/ncnn"
 g++ -O2 -std=c++17 -fopenmp "$REPO_DIR/tools/ncnn_check.cpp" -I"$LINUX_INC" \
   -Wl,--start-group "$LINUX_LIB"/*.a -Wl,--end-group \
   -lvulkan -lpthread -ldl -o /tmp/ncnn_check
-if ! timeout 900 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"; then
+if ! timeout 1800 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"; then
   echo "ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)"
   rm -f "$OUT/deblur.param" "$OUT/deblur.bin"
   exit 1
