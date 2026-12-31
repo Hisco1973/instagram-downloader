@@ -1,31 +1,4 @@
-== build 2026-12-31T16:02:26Z ==
-start 16:02:26Z
+== build 2026-12-31T16:08:21Z ==
+start 16:08:21Z
                total        used        free      shared  buff/cache   available
-Mem:           15982        1396       13016          45        1918       14585
-1/5 pip ok 16:03:00Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1165       11561          47        3647       14816
-2/5 modello scaricato 16:03:01Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1141       11496          47        3736       14840
-3/5 dequant ok 16:03:13Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1319       10962          47        4091       14662
-3f-A probe+assi ok 16:03:19Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1023       10992          47        4359       14958
-3f-B riferimento ok 16:03:24Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1267       10744          47        4362       14714
-3f-C conv-ones ok 16:03:27Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1656       10081          47        4636       14326
-3f-D verifica ok 16:03:34Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1608       10121          47        4644       14373
-4/5 pnnx ok 16:04:07Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1453       10312          48        4650       14528
-5/5 assets ok 16:04:09Z
-               total        used        free      shared  buff/cache   available
-Mem:           15982        1417       10212          48        4787       14564
+Mem:           15982        1090       13326          46        1915       14891
