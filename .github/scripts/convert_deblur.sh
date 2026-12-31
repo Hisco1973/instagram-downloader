@@ -1,4 +1,5 @@
 #!/bin/bash
+# retrigger: run #209 caduta per flake infra (fallimento a 1m42s prima del passo deblur, che ha continue-on-error e non puo fallire la run da solo)
 # v1.2.7: conversione deblur NAFNet (opencv/deblurring_nafnet) -> ncnn.
 # v1.2.6 tentava il folding QDQ a mano: restava in fondo un blocco python
 # vecchio e contorto che esplodeva PRIMA del blocco nuovo (broadcast
