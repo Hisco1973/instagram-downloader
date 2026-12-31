@@ -217,7 +217,8 @@ print("salvato /tmp/nafnet_fp32.onnx:", os.path.getsize("/tmp/nafnet_fp32.onnx")
 try:
     sq = ort.InferenceSession("/tmp/nafnet.onnx", providers=["CPUExecutionProvider"])
     sf = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
-    x = np.random.RandomState(0).rand(1, 3, 64, 64).astype(np.float32)
+    # 256x256 = il tile vero dell app (a 64x64 il Pad dell attenzione esplode)
+    x = np.random.RandomState(0).rand(1, 3, 256, 256).astype(np.float32)
     oq = sq.run(None, {sq.get_inputs()[0].name: x})[0]
     of = sf.run(None, {sf.get_inputs()[0].name: x})[0]
     d = float(np.abs(oq - of).mean())
@@ -230,12 +231,36 @@ except SystemExit:
 except Exception as ex:
     print("ATTENZIONE: verifica end-to-end saltata:", ex)
 PYEOF
-python3 - <<'PYEOF'
+
+echo "== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) =="
+cd /tmp
+PNNX_BIN="$(command -v pnnx || true)"
+if [ -z "$PNNX_BIN" ]; then
+  PNNX_BIN="$(python3 -c "import importlib.util,os;spec=importlib.util.find_spec('pnnx');print(os.path.dirname(spec.origin) if spec else '')" 2>/dev/null)/pnnx"
+fi
+echo "pnnx: $PNNX_BIN"
+# fp16=1: pesi ncnn salvati in fp16 (bin dimezzato nell'APK). Se pnnx non
+# accetta l'opzione si riprova senza: il runtime ncnn dell'app legge entrambi.
+# STRADA A: pnnx mangia l'ONNX direttamente (niente torch/onnx2torch:
+# l'opset 21 del modello opencv non e' supportato da onnx2torch)
+if "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,256,256] fp16=1 \
+   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,256,256]; then
+  echo "pnnx diretto su ONNX: ok"
+else
+  echo "pnnx diretto fallito: STRADA B (opset 17 + onnx2torch + trace)"
+  python3 - <<'PYEOF'
+import onnx
+from onnx import version_converter
+m = onnx.load("/tmp/nafnet_fp32.onnx")
+m17 = version_converter.convert_version(m, 17)
+onnx.save(m17, "/tmp/nafnet_fp32_o17.onnx")
+print("convertito a opset 17")
+PYEOF
+  python3 - <<'PYEOF'
 import onnx
 import torch
 from onnx2torch import convert
-
-m = onnx.load("/tmp/nafnet_fp32.onnx")
+m = onnx.load("/tmp/nafnet_fp32_o17.onnx")
 tm = convert(m)
 tm.eval()
 x = torch.randn(1, 3, 256, 256)
@@ -244,24 +269,23 @@ with torch.no_grad():
 ts.save("/tmp/nafnet_traced.pt")
 print("trace ok")
 PYEOF
-
-echo "== [4/5] TorchScript -> ncnn (pnnx, fp16) =="
-cd /tmp
-PNNX_BIN="$(command -v pnnx || true)"
-if [ -z "$PNNX_BIN" ]; then
-  PNNX_BIN="$(python3 -c "import importlib.util,os;spec=importlib.util.find_spec('pnnx');print(os.path.dirname(spec.origin) if spec else '')" 2>/dev/null)/pnnx"
+  "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256] fp16=1 \
+    || "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256]
 fi
-echo "pnnx: $PNNX_BIN"
-# fp16=1: pesi ncnn salvati in fp16 (bin dimezzato nell'APK). Se questa
-# versione di pnnx non accetta l'opzione si riprova senza: il runtime ncnn
-# dell'app legge entrambi i formati
-"$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256] fp16=1 \
-  || { echo "pnnx con fp16=1 fallito, riprovo senza fp16"; "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256]; }
-ls -la nafnet_traced.ncnn.param nafnet_traced.ncnn.bin
 
 echo "== [5/5] impacchettamento negli assets dell'app =="
-cp nafnet_traced.ncnn.param "$OUT/deblur.param"
-cp nafnet_traced.ncnn.bin "$OUT/deblur.bin"
+if [ -s nafnet_fp32.ncnn.param ] && [ -s nafnet_fp32.ncnn.bin ]; then
+  SRC=nafnet_fp32
+elif [ -s nafnet_traced.ncnn.param ] && [ -s nafnet_traced.ncnn.bin ]; then
+  SRC=nafnet_traced
+else
+  echo "ERRORE: pnnx non ha prodotto i file ncnn"
+  exit 1
+fi
+echo "uso: $SRC.ncnn.param / $SRC.ncnn.bin"
+ls -la "$SRC.ncnn.param" "$SRC.ncnn.bin"
+cp "$SRC.ncnn.param" "$OUT/deblur.param"
+cp "$SRC.ncnn.bin" "$OUT/deblur.bin"
 test -s "$OUT/deblur.param"
 test "$(stat -c%s "$OUT/deblur.bin")" -gt 1000000
 echo "== deblur pronto: $(du -h "$OUT/deblur.bin" | cut -f1) =="
