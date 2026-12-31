@@ -331,7 +331,7 @@ unzip -q -o /tmp/ncnnlinux.zip -d /tmp/ncnnlinux
 LINUX_LIB=$(find /tmp/ncnnlinux -type d -name lib | head -1)
 LINUX_INC=$(dirname "$LINUX_LIB")/include
 test -d "$LINUX_INC/ncnn"
-g++ -O2 -std=c++17 "$REPO_DIR/tools/ncnn_check.cpp" -I"$LINUX_INC" \
+g++ -O2 -std=c++17 -fopenmp "$REPO_DIR/tools/ncnn_check.cpp" -I"$LINUX_INC" \
   -Wl,--start-group "$LINUX_LIB"/*.a -Wl,--end-group \
   -lvulkan -lpthread -ldl -o /tmp/ncnn_check
 if ! timeout 900 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"; then
