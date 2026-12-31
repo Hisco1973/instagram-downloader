@@ -1,31 +1,4 @@
-== build 2026-12-31T15:41:40Z ==
-start 15:41:40Z
+== build 2026-12-31T15:49:45Z ==
+start 15:49:45Z
                total        used        free      shared  buff/cache   available
-Mem:           15983         981       13418          45        1933       15001
-1/5 pip ok 15:42:14Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983         995       11717          47        3662       14987
-2/5 modello scaricato 15:42:16Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983         964       11659          47        3751       15018
-3/5 dequant ok 15:42:29Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1167       11101          47        4106       14815
-3f-A probe+assi ok 15:42:36Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1297       10703          48        4374       14685
-3f-B riferimento ok 15:42:41Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1235       10762          48        4377       14747
-3f-C conv-ones ok 15:42:44Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1333       10390          48        4651       14649
-3f-D verifica ok 15:42:50Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1131       10584          48        4659       14851
-4/5 pnnx ok 15:43:23Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1669       11088          48        3618       14313
-5/5 assets ok 15:43:24Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1620       10995          48        3759       14362
+Mem:           15983        1463       12935          45        1932       14519
