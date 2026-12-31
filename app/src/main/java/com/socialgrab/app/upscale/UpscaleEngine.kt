@@ -36,8 +36,11 @@ object UpscaleEngine {
     // v1.2.6: modello deblur NAFNet (assets models/deblur)
     private const val DEBLUR_PARAM = "deblur.param"
     private const val DEBLUR_BIN = "deblur.bin"
-    private const val TILE_DEBLUR = 192
-    private const val PREPAD_DEBLUR = 32
+    // v1.2.9: il NAFNet di opencv lavora a finestre TLSC da 384x384: sotto
+    // quella dimensione il Pad dell'attenzione esplode (tensori a shape 0).
+    // Quindi tile 256 + prepad 64 = 384 (l'upscale resta tile 128 + prepad 10)
+    private const val TILE_DEBLUR = 256
+    private const val PREPAD_DEBLUR = 64
     // FIX v1.2.2: 4 MP perche' l'uscita e' 16x i pixel: una foto da 12 MP
     // diventerebbe 192 MP = 768 MB di bitmap = OutOfMemory sicuro. Le foto
     // IG/Threads sono tutte sotto 4 MP, quindi non si perde niente

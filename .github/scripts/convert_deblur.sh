@@ -213,14 +213,32 @@ if left:
 onnx.save(m, "/tmp/nafnet_fp32.onnx")
 print("salvato /tmp/nafnet_fp32.onnx:", os.path.getsize("/tmp/nafnet_fp32.onnx"), "byte")
 
-# --- 3e: verifica numerica end-to-end contro il modello originale ---
+# --- 3e: scelta della dimensione del tile + verifica numerica ---
+# il NAFNet di opencv lavora a finestre (TLSC): sotto la finestra il Pad
+# dell'attenzione esplode con tensori a shape 0. Provo le dimensioni e
+# scelgo la prima che il modello accetta: sara' il TS dell'app (256+64=384)
+S = None
+sf = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+iname = sf.get_inputs()[0].name
+for cand in (384, 512, 256):
+    try:
+        x = np.random.RandomState(0).rand(1, 3, cand, cand).astype(np.float32)
+        sf.run(None, {iname: x})
+        S = cand
+        print("TILE SIZE SCELTO:", S)
+        break
+    except Exception as ex:
+        print("input", cand, "rifiutato:", str(ex)[-140:])
+if S is None:
+    raise SystemExit("nessuna dimensione accettata dal modello (Pad TLSC?)")
+with open("/tmp/tilesize.txt", "w") as f:
+    f.write(str(S))
+# verifica numerica contro il modello originale (se ORT riesce a girarlo)
 try:
     sq = ort.InferenceSession("/tmp/nafnet.onnx", providers=["CPUExecutionProvider"])
-    sf = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
-    # 256x256 = il tile vero dell app (a 64x64 il Pad dell attenzione esplode)
-    x = np.random.RandomState(0).rand(1, 3, 256, 256).astype(np.float32)
+    x = np.random.RandomState(0).rand(1, 3, S, S).astype(np.float32)
     oq = sq.run(None, {sq.get_inputs()[0].name: x})[0]
-    of = sf.run(None, {sf.get_inputs()[0].name: x})[0]
+    of = sf.run(None, {iname: x})[0]
     d = float(np.abs(oq - of).mean())
     print("verifica numerica: diff media =", format(d, ".6f"), "(valori in [0,1])")
     if d > 0.05:
@@ -229,11 +247,13 @@ try:
 except SystemExit:
     raise
 except Exception as ex:
-    print("ATTENZIONE: verifica end-to-end saltata:", ex)
+    print("ATTENZIONE: verifica contro l'originale saltata:", str(ex)[-140:])
 PYEOF
 
 echo "== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) =="
 cd /tmp
+TS="$(cat /tmp/tilesize.txt)"
+echo "tile size scelto dal modello: $TS"
 PNNX_BIN="$(command -v pnnx || true)"
 if [ -z "$PNNX_BIN" ]; then
   PNNX_BIN="$(python3 -c "import importlib.util,os;spec=importlib.util.find_spec('pnnx');print(os.path.dirname(spec.origin) if spec else '')" 2>/dev/null)/pnnx"
@@ -243,8 +263,9 @@ echo "pnnx: $PNNX_BIN"
 # accetta l'opzione si riprova senza: il runtime ncnn dell'app legge entrambi.
 # STRADA A: pnnx mangia l'ONNX direttamente (niente torch/onnx2torch:
 # l'opset 21 del modello opencv non e' supportato da onnx2torch)
-if "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,256,256] fp16=1 \
-   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,256,256]; then
+if "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 \
+   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] \
+   || "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=1; then
   echo "pnnx diretto su ONNX: ok"
 else
   echo "pnnx diretto fallito: STRADA B (opset 17 + onnx2torch + trace)"
@@ -263,14 +284,15 @@ from onnx2torch import convert
 m = onnx.load("/tmp/nafnet_fp32_o17.onnx")
 tm = convert(m)
 tm.eval()
-x = torch.randn(1, 3, 256, 256)
+TSz = int(open("/tmp/tilesize.txt").read())
+x = torch.randn(1, 3, TSz, TSz)
 with torch.no_grad():
     ts = torch.jit.trace(tm, (x,))
 ts.save("/tmp/nafnet_traced.pt")
 print("trace ok")
 PYEOF
-  "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256] fp16=1 \
-    || "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256]
+  "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
+    || "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
 fi
 
 echo "== [5/5] impacchettamento negli assets dell'app =="
