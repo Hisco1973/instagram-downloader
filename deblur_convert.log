@@ -3,7 +3,7 @@ ERROR: Ignored the following yanked versions: 0.0.1, 0.0.2, 0.0.3, 0.0.4, 202402
 ERROR: Could not find a version that satisfies the requirement pnnx==20250503 (from versions: 20240226, 20240410, 20240527, 20240603, 20240715, 20240815, 20240819, 20241223, 20250403, 20250424, 20250427, 20250430, 20250530, 20250725, 20250818, 20250819, 20250912, 20250924, 20250930, 20251016, 20251023, 20251028, 20251031, 20251112, 20251119, 20260112, 20260409, 20260526, 20261020)
 ERROR: No matching distribution found for pnnx==20250503
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 01:13 /tmp/nafnet.onnx
+-rw-r--r-- 1 runner runner 91736251 Dec 31 01:19 /tmp/nafnet.onnx
 == [3/5] ONNX -> TorchScript ==
 Traceback (most recent call last):
   File "<stdin>", line 3, in <module>
