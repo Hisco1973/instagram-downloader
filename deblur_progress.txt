@@ -1,31 +1,4 @@
-== build 2026-12-31T15:56:04Z ==
-start 15:56:04Z
+== build 2026-12-31T16:02:26Z ==
+start 16:02:26Z
                total        used        free      shared  buff/cache   available
-Mem:           15983        1482       12921          46        1928       14500
-1/5 pip ok 15:56:36Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1374       11345          48        3655       14608
-2/5 modello scaricato 15:56:38Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1374       11256          48        3745       14608
-3/5 dequant ok 15:56:49Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1641       10635          48        4100       14341
-3f-A probe+assi ok 15:56:55Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1919       10089          48        4367       14063
-3f-B riferimento ok 15:57:00Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1761       10244          48        4370       14221
-3f-C conv-ones ok 15:57:02Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2043        9688          48        4645       13939
-3f-D verifica ok 15:57:08Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1928        9794          48        4652       14054
-4/5 pnnx ok 15:57:37Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2132       10080          48        4164       13850
-5/5 assets ok 15:57:38Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2091        9982          48        4302       13891
+Mem:           15982        1396       13016          45        1918       14585
