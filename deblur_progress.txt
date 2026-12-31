@@ -20,3 +20,6 @@ Mem:           15983        1698       10303          47        4374       14284
 3f-C scan costruito ok 14:19:36Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1890        9843          47        4641       14092
+3f-D verifica ok 14:19:42Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1846        9886          47        4642       14136
