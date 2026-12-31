@@ -1,0 +1,501 @@
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast.cpp:(.text+0xd28): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast.cpp:(.text+0xd68): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::Cast_x86::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+cast_x86.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86.cpp:(.text+0x3a6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0x3ad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86.cpp:(.text+0x476): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0x47d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86.cpp:(.text+0x546): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0x54d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86.cpp:(.text+0x750): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0x757): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86.cpp.o): in function `ncnn::Cast_x86::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+cast_x86.cpp:(.text+0xb4f): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0xc2f): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0xc7f): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0xcd5): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86.cpp:(.text+0xd2f): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::Cast_x86_avx512::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+cast_x86_avx512.cpp:(.text+0x1d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0x25): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512.cpp:(.text+0x308): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0x310): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512.cpp:(.text+0x4bd): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0x4c5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512.cpp:(.text+0x67d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0x685): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512.cpp:(.text+0x91d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0x925): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512.cpp.o): in function `ncnn::Cast_x86_avx512::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+cast_x86_avx512.cpp:(.text+0xdba): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0xe9a): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0xeed): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0xf42): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512.cpp:(.text+0xf95): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::Cast_x86_fma::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+cast_x86_fma.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_fma.cpp:(.text+0x378): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0x380): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_fma.cpp:(.text+0x50d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0x515): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_fma.cpp:(.text+0x6ad): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0x6b5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_fma.cpp:(.text+0x94d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0x955): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_fma.cpp.o): in function `ncnn::Cast_x86_fma::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+cast_x86_fma.cpp:(.text+0xdaa): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0xe8a): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0xedd): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0xf32): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_fma.cpp:(.text+0xf85): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::Cast_x86_avx::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+cast_x86_avx.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx.cpp:(.text+0x366): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0x36d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx.cpp:(.text+0x436): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0x43d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx.cpp:(.text+0x50d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0x515): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx.cpp:(.text+0x7ad): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0x7b5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx.cpp.o): in function `ncnn::Cast_x86_avx::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+cast_x86_avx.cpp:(.text+0xc0b): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0xcfb): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0xd5b): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0xdb3): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx.cpp:(.text+0xe13): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512bf16.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512bf16.cpp:(.text+0x1d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512bf16.cpp:(.text+0x25): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512bf16.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx512bf16.cpp:(.text+0x28d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx512bf16.cpp:(.text+0x295): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512bf16.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse_avx512bf16(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_avx512bf16.cpp:(.text+0x4c1): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx512bf16.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse_avx512bf16(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_avx512bf16.cpp:(.text+0x531): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx2.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx2.cpp:(.text+0x1d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx2.cpp:(.text+0x25): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx2.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_avx2.cpp:(.text+0x28d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_avx2.cpp:(.text+0x295): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx2.cpp.o): in function `ncnn::cast_fp32_to_bf16_sse_avx2(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_avx2.cpp:(.text+0x491): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_avx2.cpp.o): in function `ncnn::cast_bf16_to_fp32_sse_avx2(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_avx2.cpp:(.text+0x501): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_f16c.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_f16c.cpp:(.text+0x28): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_f16c.cpp:(.text+0x30): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_f16c.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) [clone ._omp_fn.0]':
+cast_x86_f16c.cpp:(.text+0x1bd): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cast_x86_f16c.cpp:(.text+0x1c5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_f16c.cpp.o): in function `ncnn::cast_fp32_to_fp16_sse_f16c(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_f16c.cpp:(.text+0x391): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cast_x86_f16c.cpp.o): in function `ncnn::cast_fp16_to_fp32_sse_f16c(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&)':
+cast_x86_f16c.cpp:(.text+0x401): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid.cpp.o): in function `ncnn::HardSigmoid::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardsigmoid.cpp:(.text+0xa6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardsigmoid.cpp:(.text+0xad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid.cpp.o): in function `ncnn::HardSigmoid::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardsigmoid.cpp:(.text+0x3db): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86.cpp.o): in function `ncnn::HardSigmoid_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardsigmoid_x86.cpp:(.text+0x53): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86.cpp.o): in function `ncnn::HardSigmoid_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardsigmoid_x86.cpp:(.text+0x8c): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardsigmoid_x86.cpp:(.text+0x93): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_avx512.cpp.o): in function `ncnn::HardSigmoid_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardsigmoid_x86_avx512.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_avx512.cpp.o): in function `ncnn::HardSigmoid_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardsigmoid_x86_avx512.cpp:(.text+0x97): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardsigmoid_x86_avx512.cpp:(.text+0x9f): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_fma.cpp.o): in function `ncnn::HardSigmoid_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardsigmoid_x86_fma.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_fma.cpp.o): in function `ncnn::HardSigmoid_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardsigmoid_x86_fma.cpp:(.text+0x97): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardsigmoid_x86_fma.cpp:(.text+0x9f): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_avx.cpp.o): in function `ncnn::HardSigmoid_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardsigmoid_x86_avx.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardsigmoid_x86_avx.cpp.o): in function `ncnn::HardSigmoid_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardsigmoid_x86_avx.cpp:(.text+0x97): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardsigmoid_x86_avx.cpp:(.text+0x9f): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu.cpp.o): in function `ncnn::SELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+selu.cpp:(.text+0x66): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: selu.cpp:(.text+0x6d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu.cpp.o): in function `ncnn::SELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+selu.cpp:(.text+0x1e3): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86.cpp.o): in function `ncnn::SELU_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+selu_x86.cpp:(.text+0x53): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86.cpp.o): in function `ncnn::SELU_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+selu_x86.cpp:(.text+0x96): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: selu_x86.cpp:(.text+0x9d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_avx512.cpp.o): in function `ncnn::SELU_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+selu_x86_avx512.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_avx512.cpp.o): in function `ncnn::SELU_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+selu_x86_avx512.cpp:(.text+0xa8): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: selu_x86_avx512.cpp:(.text+0xb0): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_fma.cpp.o): in function `ncnn::SELU_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+selu_x86_fma.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_fma.cpp.o): in function `ncnn::SELU_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+selu_x86_fma.cpp:(.text+0xb7): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: selu_x86_fma.cpp:(.text+0xbf): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_avx.cpp.o): in function `ncnn::SELU_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+selu_x86_avx.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(selu_x86_avx.cpp.o): in function `ncnn::SELU_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+selu_x86_avx.cpp:(.text+0xb7): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: selu_x86_avx.cpp:(.text+0xbf): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish.cpp.o): in function `ncnn::HardSwish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardswish.cpp:(.text+0x9e): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardswish.cpp:(.text+0xa5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish.cpp.o): in function `ncnn::HardSwish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardswish.cpp:(.text+0x1bb): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86.cpp.o): in function `ncnn::HardSwish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardswish_x86.cpp:(.text+0x53): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86.cpp.o): in function `ncnn::HardSwish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardswish_x86.cpp:(.text+0x8e): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardswish_x86.cpp:(.text+0x95): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_avx512.cpp.o): in function `ncnn::HardSwish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardswish_x86_avx512.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_avx512.cpp.o): in function `ncnn::HardSwish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardswish_x86_avx512.cpp:(.text+0x99): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardswish_x86_avx512.cpp:(.text+0xa1): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_fma.cpp.o): in function `ncnn::HardSwish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardswish_x86_fma.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_fma.cpp.o): in function `ncnn::HardSwish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardswish_x86_fma.cpp:(.text+0x9d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardswish_x86_fma.cpp:(.text+0xa5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_avx.cpp.o): in function `ncnn::HardSwish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+hardswish_x86_avx.cpp:(.text+0x51): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(hardswish_x86_avx.cpp.o): in function `ncnn::HardSwish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+hardswish_x86_avx.cpp:(.text+0x9d): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: hardswish_x86_avx.cpp:(.text+0xa5): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(pixelshuffle.cpp.o): in function `ncnn::PixelShuffle::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+pixelshuffle.cpp:(.text+0x70): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: pixelshuffle.cpp:(.text+0x77): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(pixelshuffle.cpp.o): in function `ncnn::PixelShuffle::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+pixelshuffle.cpp:(.text+0x473): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish.cpp.o): in function `ncnn::Mish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+mish.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: mish.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish.cpp.o): in function `ncnn::Mish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+mish.cpp:(.text+0x35a): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86.cpp.o): in function `ncnn::Mish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+mish_x86.cpp:(.text+0x4e): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86.cpp.o): in function `ncnn::Mish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+mish_x86.cpp:(.text+0x86): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: mish_x86.cpp:(.text+0x8d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_avx512.cpp.o): in function `ncnn::Mish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+mish_x86_avx512.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_avx512.cpp.o): in function `ncnn::Mish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+mish_x86_avx512.cpp:(.text+0x98): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: mish_x86_avx512.cpp:(.text+0xa0): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_fma.cpp.o): in function `ncnn::Mish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+mish_x86_fma.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_fma.cpp.o): in function `ncnn::Mish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+mish_x86_fma.cpp:(.text+0xa7): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: mish_x86_fma.cpp:(.text+0xaf): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_avx.cpp.o): in function `ncnn::Mish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+mish_x86_avx.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(mish_x86_avx.cpp.o): in function `ncnn::Mish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+mish_x86_avx.cpp:(.text+0xaa): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: mish_x86_avx.cpp:(.text+0xb2): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(statisticspooling.cpp.o): in function `ncnn::StatisticsPooling::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+statisticspooling.cpp:(.text+0x30): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: statisticspooling.cpp:(.text+0x37): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(statisticspooling.cpp.o): in function `ncnn::StatisticsPooling::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+statisticspooling.cpp:(.text+0x1a4): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: statisticspooling.cpp:(.text+0x1ac): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(statisticspooling.cpp.o): in function `ncnn::StatisticsPooling::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+statisticspooling.cpp:(.text+0x3e7): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: statisticspooling.cpp:(.text+0x416): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish.cpp.o): in function `ncnn::Swish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+swish.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: swish.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish.cpp.o): in function `ncnn::Swish::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+swish.cpp:(.text+0x27a): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86.cpp.o): in function `ncnn::Swish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+swish_x86.cpp:(.text+0x4e): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86.cpp.o): in function `ncnn::Swish_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+swish_x86.cpp:(.text+0x86): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: swish_x86.cpp:(.text+0x8d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_avx512.cpp.o): in function `ncnn::Swish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+swish_x86_avx512.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_avx512.cpp.o): in function `ncnn::Swish_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+swish_x86_avx512.cpp:(.text+0x98): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: swish_x86_avx512.cpp:(.text+0xa0): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_fma.cpp.o): in function `ncnn::Swish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+swish_x86_fma.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_fma.cpp.o): in function `ncnn::Swish_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+swish_x86_fma.cpp:(.text+0xa7): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: swish_x86_fma.cpp:(.text+0xaf): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_avx.cpp.o): in function `ncnn::Swish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+swish_x86_avx.cpp:(.text+0x4c): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(swish_x86_avx.cpp.o): in function `ncnn::Swish_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+swish_x86_avx.cpp:(.text+0xa7): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: swish_x86_avx.cpp:(.text+0xaf): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86.cpp.o): in function `ncnn::GroupNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+groupnorm_x86.cpp:(.text+0x98): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86.cpp:(.text+0xbe): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86.cpp:(.text+0x103): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86.cpp.o): in function `ncnn::GroupNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+groupnorm_x86.cpp:(.text+0x13a): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86.cpp:(.text+0x141): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86.cpp.o): in function `ncnn::GroupNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+groupnorm_x86.cpp:(.text+0x79a): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86.cpp:(.text+0x7a2): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86.cpp.o): in function `ncnn::GroupNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+groupnorm_x86.cpp:(.text+0xdaa): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86.cpp:(.text+0xdb2): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx512.cpp.o): in function `ncnn::GroupNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+groupnorm_x86_avx512.cpp:(.text+0x90): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx512.cpp:(.text+0xbe): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx512.cpp:(.text+0x109): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx512.cpp.o): in function `ncnn::GroupNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+groupnorm_x86_avx512.cpp:(.text+0x141): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx512.cpp:(.text+0x148): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx512.cpp.o): in function `ncnn::GroupNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+groupnorm_x86_avx512.cpp:(.text+0xda1): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx512.cpp:(.text+0xda9): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx512.cpp.o): in function `ncnn::GroupNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+groupnorm_x86_avx512.cpp:(.text+0x19b6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx512.cpp:(.text+0x19bd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_fma.cpp.o): in function `ncnn::GroupNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+groupnorm_x86_fma.cpp:(.text+0x98): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_fma.cpp:(.text+0xbe): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_fma.cpp:(.text+0x101): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_fma.cpp.o): in function `ncnn::GroupNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+groupnorm_x86_fma.cpp:(.text+0x131): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_fma.cpp:(.text+0x13b): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_fma.cpp.o): in function `ncnn::GroupNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+groupnorm_x86_fma.cpp:(.text+0xac1): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_fma.cpp:(.text+0xac9): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_fma.cpp.o): in function `ncnn::GroupNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+groupnorm_x86_fma.cpp:(.text+0x13e6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_fma.cpp:(.text+0x13ed): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx.cpp.o): in function `ncnn::GroupNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+groupnorm_x86_avx.cpp:(.text+0x98): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx.cpp:(.text+0xbe): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx.cpp:(.text+0x101): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx.cpp.o): in function `ncnn::GroupNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+groupnorm_x86_avx.cpp:(.text+0x131): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx.cpp:(.text+0x13b): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx.cpp.o): in function `ncnn::GroupNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+groupnorm_x86_avx.cpp:(.text+0xae1): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx.cpp:(.text+0xae9): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(groupnorm_x86_avx.cpp.o): in function `ncnn::GroupNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+groupnorm_x86_avx.cpp:(.text+0x1436): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: groupnorm_x86_avx.cpp:(.text+0x143d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86.cpp.o): in function `ncnn::LayerNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+layernorm_x86.cpp:(.text+0x6a6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86.cpp:(.text+0x6ad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86.cpp.o): in function `ncnn::LayerNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+layernorm_x86.cpp:(.text+0x756): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86.cpp:(.text+0x75d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86.cpp.o): in function `ncnn::LayerNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+layernorm_x86.cpp:(.text+0x846): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86.cpp:(.text+0x84d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86.cpp.o): in function `ncnn::LayerNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+layernorm_x86.cpp:(.text+0x985): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86.cpp:(.text+0x9d9): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86.cpp:(.text+0xdf8): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx512.cpp.o): in function `ncnn::LayerNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+layernorm_x86_avx512.cpp:(.text+0x1094): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx512.cpp:(.text+0x109b): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx512.cpp.o): in function `ncnn::LayerNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+layernorm_x86_avx512.cpp:(.text+0x1156): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx512.cpp:(.text+0x115d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx512.cpp.o): in function `ncnn::LayerNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+layernorm_x86_avx512.cpp:(.text+0x1244): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx512.cpp:(.text+0x124b): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx512.cpp.o): in function `ncnn::LayerNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+layernorm_x86_avx512.cpp:(.text+0x138a): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx512.cpp:(.text+0x13d9): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx512.cpp:(.text+0x1420): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_fma.cpp.o): in function `ncnn::LayerNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+layernorm_x86_fma.cpp:(.text+0xb06): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_fma.cpp:(.text+0xb0d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_fma.cpp.o): in function `ncnn::LayerNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+layernorm_x86_fma.cpp:(.text+0xbb6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_fma.cpp:(.text+0xbbd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_fma.cpp.o): in function `ncnn::LayerNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+layernorm_x86_fma.cpp:(.text+0xca6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_fma.cpp:(.text+0xcad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_fma.cpp.o): in function `ncnn::LayerNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+layernorm_x86_fma.cpp:(.text+0xdf4): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_fma.cpp:(.text+0xe55): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_fma.cpp:(.text+0x1478): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx.cpp.o): in function `ncnn::LayerNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+layernorm_x86_avx.cpp:(.text+0xb16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx.cpp:(.text+0xb1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx.cpp.o): in function `ncnn::LayerNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+layernorm_x86_avx.cpp:(.text+0xbc6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx.cpp:(.text+0xbcd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx.cpp.o): in function `ncnn::LayerNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+layernorm_x86_avx.cpp:(.text+0xcb6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx.cpp:(.text+0xcbd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(layernorm_x86_avx.cpp.o): in function `ncnn::LayerNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+layernorm_x86_avx.cpp:(.text+0xe04): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx.cpp:(.text+0xe65): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: layernorm_x86_avx.cpp:(.text+0x1498): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(softplus.cpp.o): in function `ncnn::Softplus::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+softplus.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: softplus.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(softplus.cpp.o): in function `ncnn::Softplus::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+softplus.cpp:(.text+0x216): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu.cpp.o): in function `ncnn::GELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+gelu.cpp:(.text+0x36): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu.cpp:(.text+0x3d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu.cpp.o): in function `ncnn::GELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+gelu.cpp:(.text+0x2c6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu.cpp:(.text+0x2cd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu.cpp.o): in function `ncnn::GELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+gelu.cpp:(.text+0x525): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu.cpp:(.text+0x548): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86.cpp.o): in function `ncnn::GELU_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+gelu_x86.cpp:(.text+0x36): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu_x86.cpp:(.text+0x3d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86.cpp.o): in function `ncnn::GELU_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+gelu_x86.cpp:(.text+0x4c6): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_avx512.cpp.o): in function `ncnn::GELU_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+gelu_x86_avx512.cpp:(.text+0x48): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu_x86_avx512.cpp:(.text+0x50): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_avx512.cpp.o): in function `ncnn::GELU_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+gelu_x86_avx512.cpp:(.text+0x774): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_fma.cpp.o): in function `ncnn::GELU_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+gelu_x86_fma.cpp:(.text+0x48): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu_x86_fma.cpp:(.text+0x50): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_fma.cpp.o): in function `ncnn::GELU_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+gelu_x86_fma.cpp:(.text+0x574): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_avx.cpp.o): in function `ncnn::GELU_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+gelu_x86_avx.cpp:(.text+0x48): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: gelu_x86_avx.cpp:(.text+0x50): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(gelu_x86_avx.cpp.o): in function `ncnn::GELU_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+gelu_x86_avx.cpp:(.text+0x5d4): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+glu.cpp:(.text+0x3f): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x46): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+glu.cpp:(.text+0x2d6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x2dd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+glu.cpp:(.text+0x569): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x570): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.3]':
+glu.cpp:(.text+0x919): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x920): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.4]':
+glu.cpp:(.text+0xcb9): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0xcc0): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.5]':
+glu.cpp:(.text+0x1059): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x1060): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o): in function `ncnn::GLU::forward(ncnn::Mat const&, ncnn::Mat&, ncnn::Option const&) const':
+glu.cpp:(.text+0x1540): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x15d1): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x1635): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x16af): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: glu.cpp:(.text+0x170b): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(glu.cpp.o):glu.cpp:(.text+0x1783): more undefined references to `GOMP_parallel' follow
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cumulativesum.cpp.o): in function `ncnn::CumulativeSum::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+cumulativesum.cpp:(.text+0x2e): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cumulativesum.cpp:(.text+0x35): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cumulativesum.cpp.o): in function `ncnn::CumulativeSum::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+cumulativesum.cpp:(.text+0xd6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cumulativesum.cpp:(.text+0xdd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cumulativesum.cpp.o): in function `ncnn::CumulativeSum::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+cumulativesum.cpp:(.text+0x2fe): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cumulativesum.cpp:(.text+0x305): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(cumulativesum.cpp.o): in function `ncnn::CumulativeSum::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+cumulativesum.cpp:(.text+0x619): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cumulativesum.cpp:(.text+0x661): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: cumulativesum.cpp:(.text+0x837): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(erf.cpp.o): in function `ncnn::Erf::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+erf.cpp:(.text+0x16): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: erf.cpp:(.text+0x1d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(erf.cpp.o): in function `ncnn::Erf::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+erf.cpp:(.text+0x1d6): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(celu.cpp.o): in function `ncnn::CELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+celu.cpp:(.text+0x46): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: celu.cpp:(.text+0x4d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(celu.cpp.o): in function `ncnn::CELU::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+celu.cpp:(.text+0x17f): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(shrink.cpp.o): in function `ncnn::Shrink::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+shrink.cpp:(.text+0x66): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: shrink.cpp:(.text+0x6d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(shrink.cpp.o): in function `ncnn::Shrink::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+shrink.cpp:(.text+0x38b): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86.cpp.o): in function `ncnn::RMSNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+rmsnorm_x86.cpp:(.text+0x476): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86.cpp:(.text+0x47d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86.cpp.o): in function `ncnn::RMSNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+rmsnorm_x86.cpp:(.text+0x526): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86.cpp:(.text+0x52d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86.cpp.o): in function `ncnn::RMSNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+rmsnorm_x86.cpp:(.text+0x616): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86.cpp:(.text+0x61d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86.cpp.o): in function `ncnn::RMSNorm_x86::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+rmsnorm_x86.cpp:(.text+0x734): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86.cpp:(.text+0x784): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86.cpp:(.text+0x988): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx512.cpp.o): in function `ncnn::RMSNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+rmsnorm_x86_avx512.cpp:(.text+0xac6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx512.cpp:(.text+0xacd): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx512.cpp.o): in function `ncnn::RMSNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+rmsnorm_x86_avx512.cpp:(.text+0xb76): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx512.cpp:(.text+0xb7d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx512.cpp.o): in function `ncnn::RMSNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+rmsnorm_x86_avx512.cpp:(.text+0xc66): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx512.cpp:(.text+0xc6d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx512.cpp.o): in function `ncnn::RMSNorm_x86_avx512::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+rmsnorm_x86_avx512.cpp:(.text+0xda1): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx512.cpp:(.text+0xdf7): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx512.cpp:(.text+0x1200): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_fma.cpp.o): in function `ncnn::RMSNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+rmsnorm_x86_fma.cpp:(.text+0x7a6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_fma.cpp:(.text+0x7ad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_fma.cpp.o): in function `ncnn::RMSNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+rmsnorm_x86_fma.cpp:(.text+0x856): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_fma.cpp:(.text+0x85d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_fma.cpp.o): in function `ncnn::RMSNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+rmsnorm_x86_fma.cpp:(.text+0x946): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_fma.cpp:(.text+0x94d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_fma.cpp.o): in function `ncnn::RMSNorm_x86_fma::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+rmsnorm_x86_fma.cpp:(.text+0xa77): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_fma.cpp:(.text+0xac7): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_fma.cpp:(.text+0xdb0): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx.cpp.o): in function `ncnn::RMSNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.0]':
+rmsnorm_x86_avx.cpp:(.text+0x7a6): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx.cpp:(.text+0x7ad): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx.cpp.o): in function `ncnn::RMSNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.1]':
+rmsnorm_x86_avx.cpp:(.text+0x856): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx.cpp:(.text+0x85d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx.cpp.o): in function `ncnn::RMSNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const [clone ._omp_fn.2]':
+rmsnorm_x86_avx.cpp:(.text+0x946): undefined reference to `omp_get_num_threads'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx.cpp:(.text+0x94d): undefined reference to `omp_get_thread_num'
+/usr/bin/x86_64-linux-gnu-ld.bfd: /tmp/ncnnlinux/ncnn-20250503-ubuntu-2404/lib/libncnn.a(rmsnorm_x86_avx.cpp.o): in function `ncnn::RMSNorm_x86_avx::forward_inplace(ncnn::Mat&, ncnn::Option const&) const':
+rmsnorm_x86_avx.cpp:(.text+0xa77): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx.cpp:(.text+0xac7): undefined reference to `GOMP_parallel'
+/usr/bin/x86_64-linux-gnu-ld.bfd: rmsnorm_x86_avx.cpp:(.text+0xdc0): undefined reference to `GOMP_parallel'
+collect2: error: ld returned 1 exit status
+VERIFICA FALLITA: modello deblur tolto dall APK
+== contatori pnnx: todo=72 ignore_pnnx=2 ==
