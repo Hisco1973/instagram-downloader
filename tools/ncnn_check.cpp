@@ -7,9 +7,10 @@
 // v1.2.10c: scopre i blob input/output leggendo producer/consumer dei blob
 // della net caricata e li rinomina a in0/out0 nel param degli assets.
 // v1.2.10e: forward PROGRESSIVO blob per blob con GUARDIA ANTICRASH
-// (sigsetjmp/siglongjmp, la stessa tecnica dell'app): se un layer di ncnn
-// fa SIGSEGV durante il forward, il tool sopravvive e stampa il blob e il
-// layer esatti che hanno fatto crashare, con la riga del param.
+// (sigsetjmp/siglongjmp, la stessa tecnica dell'app).
+// v1.2.10f: diagnostica completa: testa del param, ogni blob estratto con
+// il suo producer e le sue dimensioni, e righe del param intorno al layer
+// che fallisce o crasha.
 #include <ncnn/net.h>
 #include <ncnn/mat.h>
 #include <cmath>
@@ -77,21 +78,45 @@ static bool rename_tokens(const char* path, const std::string& from_in, const st
     return true;
 }
 
-static void print_param_line(const char* path, const std::string& layer_name) {
+static void print_param_head(const char* path, int n) {
     std::ifstream in(path);
     if (!in) return;
     std::string line;
-    while (std::getline(in, line)) {
-        std::istringstream ls(line);
+    int k = 0;
+    fprintf(stderr, "== prime %d righe del param ==\n", n);
+    while (k < n && std::getline(in, line)) {
+        fprintf(stderr, "P%02d| %s\n", k, line.c_str());
+        k++;
+    }
+}
+
+static void print_param_around(const char* path, const std::string& layer_name, int before, int after) {
+    std::ifstream in(path);
+    if (!in) return;
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(in, line))
+        lines.push_back(line);
+    int at = -1;
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::istringstream ls(lines[i]);
         std::string t1;
         std::string t2;
         ls >> t1 >> t2;
         if (t2 == layer_name) {
-            fprintf(stderr, "riga param del layer: %s\n", line.c_str());
-            return;
+            at = (int) i;
+            break;
         }
     }
-    fprintf(stderr, "riga param non trovata per il layer %s\n", layer_name.c_str());
+    if (at < 0) {
+        fprintf(stderr, "riga param non trovata per il layer %s\n", layer_name.c_str());
+        return;
+    }
+    fprintf(stderr, "== righe del param intorno al layer %s (riga %d) ==\n", layer_name.c_str(), at);
+    for (int j = at - before; j <= at + after; j++) {
+        if (j >= 0 && j < (int) lines.size())
+            fprintf(stderr, "P%02d| %s\n", j, lines[j].c_str());
+    }
 }
 
 int main(int argc, char** argv) {
@@ -124,6 +149,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     fprintf(stderr, "load_model ok\n");
+    print_param_head(paramPath, 30);
 
     std::vector<std::string> inCand;
     std::vector<std::string> outCand;
@@ -176,12 +202,12 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // forward progressivo blob per blob, con guardia anticrash: il primo
-    // blob che fallisce (errore o SIGSEGV catturato) indica il layer colpevole
     std::string fail_blob;
     std::string fail_type;
     std::string fail_name;
     std::string ok_name;
+    std::string ok_type;
+    std::string ok_prod_name;
     int ok_w = 0;
     int ok_h = 0;
     int ok_c = 0;
@@ -189,37 +215,40 @@ int main(int argc, char** argv) {
         const std::vector<ncnn::Blob>& blobs = net.blobs();
         const std::vector<ncnn::Layer*>& layers = net.layers();
         for (size_t i = 0; i < blobs.size(); i++) {
-            if (i % 250 == 0)
-                fprintf(stderr, "forward progressivo: blob %d di %d\n", (int) i, (int) blobs.size());
             ncnn::Mat m;
             bool crashed = false;
+            std::string ptype = "?";
+            std::string pname = "?";
+            if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
+                ptype = layers[blobs[i].producer]->type;
+                pname = layers[blobs[i].producer]->name;
+            }
             if (sigsetjmp(g_jmp, 1) == 0) {
                 g_guard = 1;
                 const int r = ex.extract(blobs[i].name.c_str(), m);
                 g_guard = 0;
                 if (r != 0) {
                     fail_blob = blobs[i].name;
-                    if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
-                        fail_type = layers[blobs[i].producer]->type;
-                        fail_name = layers[blobs[i].producer]->name;
-                    }
+                    fail_type = ptype;
+                    fail_name = pname;
                     break;
                 }
             } else {
                 crashed = true;
                 fail_blob = blobs[i].name;
-                if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
-                    fail_type = layers[blobs[i].producer]->type;
-                    fail_name = layers[blobs[i].producer]->name;
-                }
+                fail_type = ptype;
+                fail_name = pname;
             }
             if (crashed) {
                 fprintf(stderr, "CRASH NATIVO durante il forward del blob %s (layer %s %s)\n", fail_blob.c_str(), fail_type.c_str(), fail_name.c_str());
-                fprintf(stderr, "ultimo blob ok: %s %dx%dx%d\n", ok_name.c_str(), ok_w, ok_h, ok_c);
-                print_param_line(paramPath, fail_name);
+                fprintf(stderr, "ultimo blob ok: %s (layer %s %s) %dx%dx%d\n", ok_name.c_str(), ok_type.c_str(), ok_prod_name.c_str(), ok_w, ok_h, ok_c);
+                print_param_around(paramPath, fail_name, 12, 4);
                 return 2;
             }
+            fprintf(stderr, "blob %d (%s %s) %dx%dx%d\n", (int) i, ptype.c_str(), pname.c_str(), m.w, m.h, m.c);
             ok_name = blobs[i].name;
+            ok_type = ptype;
+            ok_prod_name = pname;
             ok_w = m.w;
             ok_h = m.h;
             ok_c = m.c;
@@ -227,8 +256,8 @@ int main(int argc, char** argv) {
     }
     if (!fail_blob.empty()) {
         fprintf(stderr, "VERIFICA FALLITA: il forward si ferma al blob %s (layer %s %s)\n", fail_blob.c_str(), fail_type.c_str(), fail_name.c_str());
-        fprintf(stderr, "ultimo blob ok: %s %dx%dx%d\n", ok_name.c_str(), ok_w, ok_h, ok_c);
-        print_param_line(paramPath, fail_name);
+        fprintf(stderr, "ultimo blob ok: %s (layer %s %s) %dx%dx%d\n", ok_name.c_str(), ok_type.c_str(), ok_prod_name.c_str(), ok_w, ok_h, ok_c);
+        print_param_around(paramPath, fail_name, 12, 4);
         return 2;
     }
     fprintf(stderr, "forward completo: tutti i %d blob estratti\n", (int) net.blobs().size());
