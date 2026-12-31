@@ -18,6 +18,22 @@ OUT="$(pwd)/app/src/main/assets/models/deblur"
 # v1.2.10: la verifica ncnn gira dopo il cd /tmp: serve il percorso del repo
 REPO_DIR="$(pwd)"
 mkdir -p "$OUT"
+# v1.2.10: strumentazione anti-morte-silenziosa: il runner e' morto 4 volte
+# (run #209-212, ~2 min, senza log ne' release): ogni fase firma il file
+# deblur_progress.txt e lo committa SUBITO (i push del GITHUB_TOKEN NON
+# ri-triggerano il workflow): anche se il runner crepa, l'ultimo marker
+# nel repo dice la fase esatta e la RAM libera in quel momento.
+echo "== build $(date -u +%Y-%m-%dT%H:%M:%SZ) ==" > "$REPO_DIR/deblur_progress.txt"
+progress() {
+  { echo "$1 $(date -u +%H:%M:%SZ)"; free -m | head -2; } >> "$REPO_DIR/deblur_progress.txt" 2>/dev/null || true
+  git -C "$REPO_DIR" config user.name "ci-bot" 2>/dev/null || true
+  git -C "$REPO_DIR" config user.email "ci-bot@users.noreply.github.com" 2>/dev/null || true
+  git -C "$REPO_DIR" remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 2>/dev/null || true
+  git -C "$REPO_DIR" add deblur_progress.txt 2>/dev/null || true
+  git -C "$REPO_DIR" commit -m "ci: progress $1" 2>/dev/null || true
+  git -C "$REPO_DIR" push origin main 2>/dev/null || true
+}
+progress "start"
 
 echo "== [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) =="
 pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
@@ -26,12 +42,14 @@ pip install --quiet onnx onnx2torch onnxruntime
 # runtime ncnn 20250503 dentro l'app (un pnnx piu' VECCHIO del runtime emette
 # solo layer che il runtime conosce SICURAMENTE)
 pip install --quiet "pnnx==20250430" || pip install --quiet pnnx
+progress "1/5 pip ok"
 
 echo "== [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) =="
 curl -sSL -o /tmp/nafnet.onnx \
   "https://huggingface.co/opencv/deblurring_nafnet/resolve/main/deblurring_nafnet_2025may.onnx"
 ls -la /tmp/nafnet.onnx
 test -s /tmp/nafnet.onnx
+progress "2/5 modello scaricato"
 
 echo "== [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito =="
 timeout 600 python3 - <<'PYEOF'
@@ -253,10 +271,13 @@ except Exception as ex:
     print("ATTENZIONE: verifica contro l'originale saltata:", str(ex)[-140:])
 PYEOF
 
-echo "== [3f] chirurgia CumSum -> scan Slice+Pad+Add (ncnn non ha CumSum: causa del crash v1.2.9) =="
+progress "3/5 dequant ok"
+
+echo "== [3f] chirurgia CumSum -> scan: fase A (probe shape + assi) =="
 timeout 600 python3 - <<'PYEOF'
 import copy
-import shutil
+import json
+import gc
 import onnx
 import numpy as np
 import onnxruntime as ort
@@ -265,9 +286,11 @@ from onnx import numpy_helper, helper
 m = onnx.load("/tmp/nafnet_fp32.onnx")
 g = m.graph
 cs = [n for n in g.node if n.op_type == "CumSum"]
-print("chirurgia: CumSum trovati:", len(cs))
+print("chirurgia A: CumSum trovati:", len(cs))
 if not cs:
-    print("chirurgia: nessun CumSum, niente da fare")
+    with open("/tmp/cs_meta.json", "w") as f:
+        json.dump([], f)
+    print("chirurgia A: nessun CumSum, niente da fare")
     raise SystemExit(0)
 
 init_arr = {i.name: numpy_helper.to_array(i) for i in g.initializer}
@@ -285,15 +308,8 @@ def value_of(name):
         return const_arr[name]
     return None
 
-def attr_i(node, name):
-    for a in node.attribute:
-        if a.name == name:
-            return a.i
-    return 0
-
 S = int(open("/tmp/tilesize.txt").read())
 
-# probe: un solo run di ORT con un nodo Shape su ogni input dei CumSum
 m2 = copy.deepcopy(m)
 g2 = m2.graph
 shape_outs = []
@@ -305,19 +321,75 @@ del g2.output[:]
 for so in shape_outs:
     g2.output.extend([helper.make_tensor_value_info(so, onnx.TensorProto.INT64, None)])
 onnx.save(m2, "/tmp/probe_shapes.onnx")
-import gc
 del m2
 del g2
 gc.collect()
 sess = ort.InferenceSession("/tmp/probe_shapes.onnx", providers=["CPUExecutionProvider"])
 x = np.random.RandomState(1).rand(1, 3, S, S).astype(np.float32)
 res = sess.run(None, {sess.get_inputs()[0].name: x})
-shapes = {}
-for n, r in zip(cs, res):
-    shapes[n.input[0]] = [int(v) for v in np.asarray(r).reshape(-1)]
 del sess
-del res
 gc.collect()
+
+meta = []
+for idx, n in enumerate(cs):
+    if len(n.input) < 2:
+        raise SystemExit("chirurgia A: CumSum senza input axis")
+    axv = value_of(n.input[1])
+    if axv is None:
+        raise SystemExit("chirurgia A: axis non costante in " + str(n.name))
+    axis = int(np.asarray(axv).reshape(-1)[0])
+    if axis < 0:
+        axis = axis + 4
+    excl = 0
+    rev = 0
+    for a in n.attribute:
+        if a.name == "exclusive":
+            excl = a.i
+        if a.name == "reverse":
+            rev = a.i
+    if excl or rev:
+        raise SystemExit("chirurgia A: exclusive/reverse non gestiti in " + str(n.name))
+    dims = [int(v) for v in np.asarray(res[idx]).reshape(-1)]
+    meta.append({"name": n.name, "input": n.input[0], "output": list(n.output), "axis": axis, "dims": dims})
+with open("/tmp/cs_meta.json", "w") as f:
+    json.dump(meta, f)
+print("chirurgia A: meta di", len(meta), "CumSum in cs_meta.json")
+for e in meta[:3]:
+    print("chirurgia A: esempio:", e["name"], "axis", e["axis"], "dims", e["dims"])
+PYEOF
+progress "3f-A probe+assi ok"
+
+echo "== [3f] fase B (riferimento fp32 su file) =="
+timeout 600 python3 - <<'PYEOF'
+import numpy as np
+import onnxruntime as ort
+
+S = int(open("/tmp/tilesize.txt").read())
+s1 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+x = np.random.RandomState(2).rand(1, 3, S, S).astype(np.float32)
+o1 = s1.run(None, {s1.get_inputs()[0].name: x})[0]
+del s1
+np.save("/tmp/o1_ref.npy", o1)
+np.save("/tmp/x_in.npy", x)
+print("chirurgia B: riferimento fp32 pronto", o1.shape)
+PYEOF
+progress "3f-B riferimento ok"
+
+echo "== [3f] fase C (costruzione scan Slice+Pad+Add) =="
+timeout 600 python3 - <<'PYEOF'
+import json
+import shutil
+import onnx
+import numpy as np
+from onnx import numpy_helper, helper
+
+meta = json.load(open("/tmp/cs_meta.json"))
+if not meta:
+    shutil.copy("/tmp/nafnet_fp32.onnx", "/tmp/nafnet_surgery.onnx")
+    print("chirurgia C: nessun CumSum da sostituire, copio il modello tale e quale")
+    raise SystemExit(0)
+m = onnx.load("/tmp/nafnet_fp32.onnx")
+g = m.graph
 
 init_cache = {}
 def add_init(arr, name):
@@ -325,51 +397,21 @@ def add_init(arr, name):
         init_cache[name] = numpy_helper.from_array(arr, name)
         g.initializer.append(init_cache[name])
 
-axes = []
-for n in cs:
-    if len(n.input) < 2:
-        raise SystemExit("chirurgia: CumSum senza input axis")
-    axv = value_of(n.input[1])
-    if axv is None:
-        raise SystemExit("chirurgia: axis non costante in " + str(n.name))
-    axis = int(np.asarray(axv).reshape(-1)[0])
-    if axis < 0:
-        axis = axis + 4
-    axes.append(axis)
-del init_arr
-del const_arr
-gc.collect()
-s1 = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
-x = np.random.RandomState(2).rand(1, 3, S, S).astype(np.float32)
-o1 = s1.run(None, {s1.get_inputs()[0].name: x})[0]
-del s1
-print("chirurgia: riferimento fp32 pronto", o1.shape)
-np.save("/tmp/o1_ref.npy", o1)
-np.save("/tmp/x_in.npy", x)
-del o1
-gc.collect()
-
 repl = []
-for idx, n in enumerate(cs):
-    axis = axes[idx]
-    excl = attr_i(n, "exclusive")
-    rev = attr_i(n, "reverse")
-    dims = shapes.get(n.input[0])
-    if dims is None or len(dims) != 4:
-        raise SystemExit("chirurgia: input non 4D in " + str(n.name) + ": " + str(dims))
-    if excl or rev:
-        raise SystemExit("chirurgia: exclusive=" + str(excl) + " reverse=" + str(rev) + " non gestiti in " + str(n.name))
+for idx, e in enumerate(meta):
+    axis = e["axis"]
+    dims = e["dims"]
+    if len(dims) != 4:
+        raise SystemExit("chirurgia C: input non 4D: " + str(dims))
     N, C, H, W = dims
-    if axis < 0:
-        axis = axis + 4
     if axis == 2:
         D = H
     elif axis == 3:
         D = W
     else:
-        raise SystemExit("chirurgia: axis " + str(axis) + " non spaziale (shape " + str(dims) + ") in " + str(n.name))
+        raise SystemExit("chirurgia C: axis " + str(axis) + " non spaziale (shape " + str(dims) + ")")
     tag = "cs" + str(idx)
-    cur = n.input[0]
+    cur = e["input"]
     s = 1
     step = 0
     nodes = []
@@ -391,10 +433,10 @@ for idx, n in enumerate(cs):
         cur = y_out
         s = s * 2
         step = step + 1
-    nodes.append(helper.make_node("Identity", [cur], list(n.output)))
+    nodes.append(helper.make_node("Identity", [cur], e["output"]))
     repl.append(nodes)
-    if idx < 3 or idx == len(cs) - 1:
-        print("chirurgia: CumSum", idx, "axis", axis, "shape", dims, "-> scan a", step, "passi")
+    if idx < 3 or idx == len(meta) - 1:
+        print("chirurgia C: CumSum", idx, "axis", axis, "dims", dims, "-> scan a", step, "passi")
 
 final_nodes = []
 ci = 0
@@ -404,13 +446,16 @@ for n in g.node:
         ci = ci + 1
     else:
         final_nodes.append(n)
+if ci != len(meta):
+    raise SystemExit("chirurgia C: contati " + str(ci) + " CumSum ma i meta sono " + str(len(meta)))
 del g.node[:]
 g.node.extend(final_nodes)
 onnx.save(m, "/tmp/nafnet_surgery.onnx")
-print("chirurgia: sostituiti", ci, "CumSum con scan Slice+Pad+Add")
+print("chirurgia C: sostituiti", ci, "CumSum con scan Slice+Pad+Add")
 PYEOF
+progress "3f-C scan costruito ok"
 
-echo "== [3f/2] verifica numerica dello scan (processo separato: memoria pulita) =="
+echo "== [3f] fase D (verifica numerica, processo separato) =="
 timeout 600 python3 - <<'PYEOF'
 import shutil
 import numpy as np
@@ -422,12 +467,13 @@ s2 = ort.InferenceSession("/tmp/nafnet_surgery.onnx", providers=["CPUExecutionPr
 o2 = s2.run(None, {s2.get_inputs()[0].name: x})[0]
 del s2
 d = float(np.abs(o1 - o2).mean())
-print("chirurgia: diff media vs fp32 =", format(d, ".8f"))
+print("chirurgia D: diff media vs fp32 =", format(d, ".8f"))
 if d > 0.001:
-    raise SystemExit("chirurgia: diff troppo alta (" + format(d, ".6f") + "): scan sbagliato")
+    raise SystemExit("chirurgia D: diff troppo alta (" + format(d, ".6f") + "): scan sbagliato")
 shutil.copy("/tmp/nafnet_surgery.onnx", "/tmp/nafnet_fp32.onnx")
-print("chirurgia OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx")
+print("chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx")
 PYEOF
+progress "3f-D verifica ok"
 
 echo "== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) =="
 cd /tmp
@@ -494,6 +540,7 @@ PYEOF
   timeout 1200 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
     || timeout 900 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
 fi
+progress "4/5 pnnx ok"
 
 echo "== controllo layer pnnx non convertiti nel param =="
 for f in nafnet_fp32.ncnn.param nafnet_traced.ncnn.param; do
@@ -519,6 +566,7 @@ cp "$SRC.ncnn.bin" "$OUT/deblur.bin"
 test -s "$OUT/deblur.param"
 test "$(stat -c%s "$OUT/deblur.bin")" -gt 1000000
 echo "== deblur pronto: $(du -h "$OUT/deblur.bin" | cut -f1) =="
+progress "5/5 assets ok"
 
 echo "== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK =="
 # v1.2.10: il modello della v1.2.9 faceva SIGSEGV dentro ncnn al load sul
@@ -546,4 +594,5 @@ if ! timeout 900 /tmp/ncnn_check "$OUT/deblur.param" "$OUT/deblur.bin" "$TS"; th
   exit 1
 fi
 trap - ERR
+progress "6/6 verifica ncnn SUPERATA"
 echo "== verifica ncnn SUPERATA: il modello carica e gira, finisce nell'APK =="

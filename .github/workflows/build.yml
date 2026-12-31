@@ -68,6 +68,8 @@ jobs:
       - name: Modello deblur NAFNet (v1.2.6) scarica e converte per ncnn
         id: deblur
         continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           bash .github/scripts/convert_deblur.sh 2>&1 | tee deblur_convert.log
