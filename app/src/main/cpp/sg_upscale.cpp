@@ -157,7 +157,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     g_net.opt.use_fp16_packed = true;
     g_net.opt.use_fp16_storage = true;
     g_net.opt.use_fp16_arithmetic = false;
-    g_net.opt.use_int8_storage = true;
+    g_net.opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
     g_net.opt.use_int8_arithmetic = false;
     bool ok = g_net.load_param(p) == 0 && g_net.load_model(b) == 0;
     env->ReleaseStringUTFChars(jParam, p);
@@ -181,7 +181,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, j
     g_debNet.opt.use_fp16_packed = true;
     g_debNet.opt.use_fp16_storage = true;
     g_debNet.opt.use_fp16_arithmetic = false;
-    g_debNet.opt.use_int8_storage = true;
+    g_debNet.opt.use_int8_storage = false;   // v1.2.7: idem, niente int8 sul deblur
     g_debNet.opt.use_int8_arithmetic = false;
     bool ok = g_debNet.load_param(p) == 0 && g_debNet.load_model(b) == 0;
     env->ReleaseStringUTFChars(jParam, p);
@@ -328,9 +328,11 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
 
 // v1.2.6: DEBLUR NAFNet, stessa dimensione. Il modello vuole RGB in [0,1]
 // e restituisce [0,1] (verificato dal demo OpenCV: blobFromImage con scala
-// 0.00392 e swapRB, output rimoltiplicato per 255). NAFNet lavora a meta'
-// risoluzione (pixel unshuffle x2): i tile che gli passiamo hanno lati
-// arrotondati a 4 per sicurezza, con SLACK di 8 pixel nel buffer.
+// 0.00392 e swapRB, output rimoltiplicato per 255).
+// v1.2.7: il modello convertito e' STATICO (trace a tilesize + 2*prepad in
+// convert_deblur.sh): OGNI tile viaggia a dimensione fissa TS x TS, anche
+// quelli di bordo, riempiendo per replicazione dal buffer pad. Un tile di
+// bordo piu' piccolo farebbe sbagliare i reshape interni del grafo.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
@@ -398,6 +400,10 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
     g_tilesTotal = tilesTotal;
     LOGI("deblur %dx%d, %d tile da %d px (prepad %d)", w, h, tilesTotal, tilesize, p);
 
+    // v1.2.7: tile fisso TS x TS prelevato dal buffer pad con replicazione
+    // dei bordi (sui tile di bordo le coordinate possono uscire dal buffer)
+    const int TS = tilesize + 2 * p;
+    std::vector<uint8_t> tileRGB((size_t) TS * TS * 3);
     bool okAll = true;
     for (int ty = 0; ty < h && okAll; ty += tilesize) {
         const int th = (ty + tilesize <= h) ? tilesize : (h - ty);
@@ -405,14 +411,25 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
             const int tw = (tx + tilesize <= w) ? tilesize : (w - tx);
             g_tileX = tx;
             g_tileY = ty;
-            // ROI col prepadding, lati arrotondati a 4: lo SLACK nel buffer
-            // garantisce che l'arrotondamento resti sempre dentro
-            int roiW = tw + 2 * p;
-            int roiH = th + 2 * p;
-            roiW = (roiW + 3) & ~3;
-            roiH = (roiH + 3) & ~3;
-            ncnn::Mat in = ncnn::Mat::from_pixels_roi(
-                pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx, ty, roiW, roiH);
+            for (int y = 0; y < TS; y++) {
+                int by = ty + y;
+                if (by < 0) by = 0;
+                if (by > PH - 1) by = PH - 1;
+                const uint8_t* srow = pad.data() + (size_t) by * PW * 3;
+                uint8_t* drow = tileRGB.data() + (size_t) y * TS * 3;
+                for (int x = 0; x < TS; x++) {
+                    int bx = tx + x;
+                    if (bx < 0) bx = 0;
+                    if (bx > PW - 1) bx = PW - 1;
+                    const uint8_t* spx = srow + (size_t) bx * 3;
+                    uint8_t* dpx = drow + (size_t) x * 3;
+                    dpx[0] = spx[0];
+                    dpx[1] = spx[1];
+                    dpx[2] = spx[2];
+                }
+            }
+            ncnn::Mat in = ncnn::Mat::from_pixels(
+                tileRGB.data(), ncnn::Mat::PIXEL_RGB, TS, TS);
             // NAFNet vuole valori in [0,1]
             const float norm[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
             in.substract_mean_normalize(nullptr, norm);
@@ -439,8 +456,8 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
                     break;
                 }
             }
-            if (outm.w != roiW || outm.h != roiH || outm.c != 3) {
-                LOGE("deblur: output inatteso %dx%dx%d (atteso %dx%dx3)", outm.w, outm.h, outm.c, roiW, roiH);
+            if (outm.w != TS || outm.h != TS || outm.c != 3) {
+                LOGE("deblur: output inatteso %dx%dx%d (atteso %dx%dx3)", outm.w, outm.h, outm.c, TS, TS);
                 okAll = false;
                 break;
             }

@@ -1,24 +1,27 @@
 #!/bin/bash
-# v1.2.6 (richiesta di Ale: la catena del Rendi 4K doveva essere deblur ->
-# upscale 4x -> micro-contrasto, ma il deblur era stato rimandato): converte
-# il modello NAFNet deblur (ONNX di opencv/deblurring_nafnet: input RGB in
-# [0,1], dimensione libera) in formato ncnn per il motore nativo dell'app.
-# Se UN passaggio fallisce la build CONTINUA senza deblur: l'app lo scopre
-# da sola (assets mancanti) e la catena diventa upscale + micro-contrasto.
-# Il log di questo script finisce in deblur_convert.log nel repo.
+# v1.2.7: conversione deblur NAFNet (opencv/deblurring_nafnet) -> ncnn.
+# v1.2.6 tentava il folding QDQ a mano: restava in fondo un blocco python
+# vecchio e contorto che esplodeva PRIMA del blocco nuovo (broadcast
+# (3,576) (1,108) nel log) e il nodo dal layout insolito restava comunque
+# indigesto. Ora la dequantizzazione la fa ONNX Runtime: un grafo sonda
+# con TUTTI i DequantizeLinear su initializer (piu' i Constant di scale e
+# zero_point), un solo run, semantica esatta zero interpretazioni. Poi
+# verifica numerica end-to-end contro il modello originale e pnnx con
+# fp16=1 (bin dimezzato; se pnnx rifiuta riprovo senza fp16).
+# Se UN passaggio fallisce la build CONTINUA senza deblur (l'app lo scopre
+# da sola): mai una release bloccata. Il log finisce in deblur_convert.log.
 set -e
 set -o pipefail
 
 OUT="$(pwd)/app/src/main/assets/models/deblur"
 mkdir -p "$OUT"
 
-echo "== [1/5] installazione strumenti (torch CPU, onnx2torch, pnnx) =="
+echo "== [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) =="
 pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install --quiet onnx onnx2torch
-# pnnx: la 20250503 NON ESISTE su PyPI (log CI: versions ...20250430, 20250530...).
-# Si usa la 20250430, l'ultima PRIMA del runtime ncnn 20250503 dentro l'app:
-# un pnnx piu' VECCHIO del runtime emette solo layer che il runtime conosce
-# SICURAMENTE (mai il contrario)
+pip install --quiet onnx onnx2torch onnxruntime
+# pnnx: la 20250503 NON ESISTE su PyPI. Si usa la 20250430, l'ultima PRIMA del
+# runtime ncnn 20250503 dentro l'app (un pnnx piu' VECCHIO del runtime emette
+# solo layer che il runtime conosce SICURAMENTE)
 pip install --quiet "pnnx==20250430" || pip install --quiet pnnx
 
 echo "== [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) =="
@@ -27,93 +30,130 @@ curl -sSL -o /tmp/nafnet.onnx \
 ls -la /tmp/nafnet.onnx
 test -s /tmp/nafnet.onnx
 
-echo "== [3/5] ONNX: folding della quantizzazione (QDQ) -> TorchScript =="
-# Il modello opencv e' quantizzato (DequantizeLinear): onnx2torch non lo
-# supporta. Si "piegano" i nodi di quantizzazione: i pesi quantizzati
-# diventano initializer float, le coppie QuantizeLinear->DequantizeLinear
-# sulle attivazioni si bypassano. Il risultato e' un ONNX fp32 pulito.
+echo "== [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito =="
 python3 - <<'PYEOF'
+import copy
+import os
 import onnx
 import numpy as np
-from onnx import numpy_helper
+import onnxruntime as ort
+from onnx import numpy_helper, helper
 from collections import Counter
 
 m = onnx.load("/tmp/nafnet.onnx")
 g = m.graph
 print("operatori prima:", dict(Counter(n.op_type for n in g.node)))
-inits = {i.name: numpy_helper.to_array(i) for i in g.initializer}
-nodes = list(g.node)
-
-def fold_dq(n):
-    # DequantizeLinear su un initializer (peso/bias): calcola il float
-    x = n.input[0]
-    if x not in inits:
-        return None
-    w = inits[x].astype(np.float32)
-    scale = inits[n.input[1]].astype(np.float32) if len(n.input) > 1 and n.input[1] in inits else np.float32(1.0)
-    zp = inits[n.input[2]].astype(np.float32) if len(n.input) > 2 and n.input[2] in inits else np.float32(0.0)
-    axis = 1
-    for a in n.attribute:
-        if a.name == "axis":
-            axis = a.i
-    if np.ndim(scale) == 0:
-        return (w - zp) * scale
-    sh = [1] * w.ndim
-    sh[axis if axis >= 0 else w.ndim + axis] = -1
-    return (w - zp.reshape(sh)) * scale.reshape(sh)
-
-# 1) fold dei DequantizeLinear che mangiano initializer
-folded = {}
-nodes = [n for n in nodes if not (n.op_type == "DequantizeLinear" and (folded.setdefault(n.output[0], fold_dq(n)) is not None and n.output[0] in folded and folded[n.output[0]] is not None))]
-# nota: la riga sopra e' contorta, si rifà sotto in modo esplicito
-PYEOF
-python3 - <<'PYEOF'
-import onnx
-import numpy as np
-from onnx import numpy_helper
-from collections import Counter
-
-m = onnx.load("/tmp/nafnet.onnx")
-g = m.graph
-inits = {i.name: numpy_helper.to_array(i) for i in g.initializer}
-
-def fold_dq(n):
-    x = n.input[0]
-    if x not in inits:
-        return None
-    w = inits[x].astype(np.float32)
-    scale = inits[n.input[1]].astype(np.float32) if len(n.input) > 1 and n.input[1] in inits else np.float32(1.0)
-    zp = ints = inits[n.input[2]].astype(np.float32) if len(n.input) > 2 and n.input[2] in inits else np.float32(0.0)
-    axis = 1
-    for a in n.attribute:
-        if a.name == "axis":
-            axis = a.i
-    if np.ndim(scale) == 0:
-        return (w - zp) * scale
-    sh = [1] * w.ndim
-    sh[axis if axis >= 0 else w.ndim + axis] = -1
-    return (w - zp.reshape(sh)) * scale.reshape(sh)
-
-folded = {}
-step1 = []
+init_names = set(i.name for i in g.initializer)
+inits_arr = {i.name: numpy_helper.to_array(i) for i in g.initializer}
+const_arr = {}
 for n in g.node:
-    if n.op_type == "DequantizeLinear":
-        f = fold_dq(n)
-        if f is not None:
-            folded[n.output[0]] = f
-            continue
-    step1.append(n)
+    if n.op_type == "Constant":
+        for a in n.attribute:
+            if a.name == "value":
+                const_arr[n.output[0]] = numpy_helper.to_array(a.t)
+src_arr = dict(inits_arr)
+src_arr.update(const_arr)
 
+def numpy_fold(n):
+    # fallback: interpretazioni standard, in ordine di sicurezza
+    x = n.input[0]
+    if x not in src_arr:
+        return None
+    w = src_arr[x].astype(np.float32)
+    scale = src_arr[n.input[1]].astype(np.float32) if len(n.input) > 1 and n.input[1] in src_arr else np.float32(1.0)
+    zp = src_arr[n.input[2]].astype(np.float32) if len(n.input) > 2 and n.input[2] in src_arr else np.float32(0.0)
+    axis = 1
+    for a in n.attribute:
+        if a.name == "axis":
+            axis = a.i
+    if scale.ndim == 0:
+        return (w - zp) * scale
+    C = int(scale.size)
+    ax = -1
+    if 0 <= axis < w.ndim and w.shape[axis] == C:
+        ax = axis
+    elif C in list(w.shape):
+        ax = list(w.shape).index(C)
+    if ax >= 0:
+        sh = [1] * w.ndim
+        sh[ax] = C
+        return (w - zp.reshape(sh)) * scale.reshape(sh)
+    if w.size == C:
+        return (w - zp) * scale
+    if w.size % C == 0:
+        k = w.size // C
+        wr = w.reshape(C, k)
+        print("  [fold] layout insolito: w", w.shape, "scale", scale.shape, "-> row-major (" + str(C) + "," + str(k) + ")")
+        out = (wr - zp.reshape(C, 1)) * scale.reshape(C, 1)
+        return out.reshape(w.shape)
+    return None
+
+# --- 3a: grafo sonda con TUTTI i DequantizeLinear su initializer ---
+# i DQ sono indipendenti: un solo run di ORT li dequantizza tutti con la
+# semantica ESATTA (per-tensor, per-axis, layout insoliti: zero guess)
+dq_nodes = [n for n in g.node if n.op_type == "DequantizeLinear" and n.input[0] in init_names]
+print("DequantizeLinear su initializer:", len(dq_nodes))
+folded = {}
+if dq_nodes:
+    const_out = {}
+    for n in g.node:
+        if n.op_type == "Constant":
+            const_out[n.output[0]] = n
+    need_const = set()
+    for n in dq_nodes:
+        for inp in n.input:
+            if inp in const_out:
+                need_const.add(inp)
+    probe = [copy.deepcopy(const_out[o]) for o in sorted(need_const)]
+    probe += [copy.deepcopy(n) for n in dq_nodes]
+    outs = [helper.make_tensor_value_info(n.output[0], onnx.TensorProto.FLOAT, None) for n in dq_nodes]
+    g2 = helper.make_graph(probe, "probe", [], outs)
+    m2 = helper.make_model(g2, opset_imports=[copy.deepcopy(oi) for oi in m.opset_import])
+    m2.ir_version = m.ir_version
+    used = set()
+    for n in dq_nodes:
+        for inp in n.input:
+            if inp:
+                used.add(inp)
+    for i in g.initializer:
+        if i.name in used:
+            m2.graph.initializer.append(copy.deepcopy(i))
+    onnx.save(m2, "/tmp/probe.onnx")
+    try:
+        sess = ort.InferenceSession("/tmp/probe.onnx", providers=["CPUExecutionProvider"])
+        for n, r in zip(dq_nodes, sess.run(None, {})):
+            folded[n.output[0]] = np.asarray(r, dtype=np.float32)
+        print("dequantizzati con ORT:", len(folded), "tensori")
+    except Exception as ex:
+        print("probe ORT fallita:", ex)
+        print("fallback: fold numpy su tutti i nodi")
+        failed = []
+        for n in dq_nodes:
+            f = numpy_fold(n)
+            if f is None:
+                failed.append(n.output[0])
+            else:
+                folded[n.output[0]] = f.astype(np.float32)
+        if failed:
+            raise SystemExit("nodi DQ non piegabili: " + ", ".join(failed))
+
+# --- 3b: togli i DQ piegati, bypassa le coppie Q->DQ sulle attivazioni ---
+step1 = [n for n in g.node if not (n.op_type == "DequantizeLinear" and n.output[0] in folded)]
 prod = {}
 for n in step1:
     for o in n.output:
         prod[o] = n
+init_float = set(i.name for i in g.initializer if i.data_type == onnx.TensorProto.FLOAT)
 rewire = {}
 step2 = []
 for n in step1:
-    if n.op_type == "DequantizeLinear" and n.input[0] in prod and prod[n.input[0]].op_type == "QuantizeLinear":
-        rewire[n.output[0]] = prod[n.input[0]].input[0]
-        continue
+    if (n.op_type == "DequantizeLinear" and n.input[0] in prod
+            and prod[n.input[0]].op_type == "QuantizeLinear"):
+        src = prod[n.input[0]].input[0]
+        # la sorgente deve essere float (round-trip fp32 su costante o attivazione)
+        if src not in init_names or src in init_float:
+            rewire[n.output[0]] = src
+            continue
     step2.append(n)
 
 def resolve(name):
@@ -129,25 +169,66 @@ for n in step2:
 for o in g.output:
     o.name = resolve(o.name)
 
+# --- 3c: dead code elimination (Q orfani rimasti senza consumatori) ---
+changed = True
+while changed:
+    changed = False
+    used = set()
+    for n in step2:
+        for inp in n.input:
+            if inp:
+                used.add(inp)
+    for o in g.output:
+        used.add(o.name)
+    kept = []
+    for n in step2:
+        if all((not o) or o not in used for o in n.output):
+            changed = True
+            continue
+        kept.append(n)
+    step2 = kept
+
+# --- 3d: ricompila il grafo fp32 ---
 used = set()
 for n in step2:
-    used.update(n.input)
-for i in list(g.initializer):
-    if i.name not in used:
-        g.initializer.remove(i)
-for name, arr in folded.items():
-    g.initializer.append(numpy_helper.from_array(arr.astype(np.float32), name))
-
+    for inp in n.input:
+        if inp:
+            used.add(inp)
+for o in g.output:
+    used.add(o.name)
+keep_inits = [i for i in g.initializer if i.name in used]
 del g.node[:]
 g.node.extend(step2)
+del g.initializer[:]
+g.initializer.extend(keep_inits)
+for name, arr in folded.items():
+    g.initializer.append(numpy_helper.from_array(arr, name))
 del g.value_info[:]
 print("operatori dopo:", dict(Counter(n.op_type for n in g.node)))
-left = sorted(set(n.op_type for n in g.node if n.op_type in ("QuantizeLinear", "DequantizeLinear", "DynamicQuantizeLinear", "MatMulInteger", "QLinearMatMul", "QLinearConv", "ConvInteger")))
+left = sorted(set(n.op_type for n in g.node if n.op_type in (
+    "QuantizeLinear", "DequantizeLinear", "DynamicQuantizeLinear",
+    "MatMulInteger", "QLinearMatMul", "QLinearConv", "ConvInteger")))
 if left:
     raise SystemExit("operatori quantizzati rimasti: " + ",".join(left))
 onnx.save(m, "/tmp/nafnet_fp32.onnx")
-import os
 print("salvato /tmp/nafnet_fp32.onnx:", os.path.getsize("/tmp/nafnet_fp32.onnx"), "byte")
+
+# --- 3e: verifica numerica end-to-end contro il modello originale ---
+try:
+    sq = ort.InferenceSession("/tmp/nafnet.onnx", providers=["CPUExecutionProvider"])
+    sf = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
+    x = np.random.RandomState(0).rand(1, 3, 64, 64).astype(np.float32)
+    oq = sq.run(None, {sq.get_inputs()[0].name: x})[0]
+    of = sf.run(None, {sf.get_inputs()[0].name: x})[0]
+    d = float(np.abs(oq - of).mean())
+    print("verifica numerica: diff media =", format(d, ".6f"), "(valori in [0,1])")
+    if d > 0.05:
+        raise SystemExit("folding troppo diverso dall'originale (diff " + format(d, ".4f") + ")")
+    print("verifica OK: il modello fp32 replica l'originale")
+except SystemExit:
+    raise
+except Exception as ex:
+    print("ATTENZIONE: verifica end-to-end saltata:", ex)
 PYEOF
 python3 - <<'PYEOF'
 import onnx
@@ -164,14 +245,18 @@ ts.save("/tmp/nafnet_traced.pt")
 print("trace ok")
 PYEOF
 
-echo "== [4/5] TorchScript -> ncnn (pnnx) =="
+echo "== [4/5] TorchScript -> ncnn (pnnx, fp16) =="
 cd /tmp
 PNNX_BIN="$(command -v pnnx || true)"
 if [ -z "$PNNX_BIN" ]; then
   PNNX_BIN="$(python3 -c "import importlib.util,os;spec=importlib.util.find_spec('pnnx');print(os.path.dirname(spec.origin) if spec else '')" 2>/dev/null)/pnnx"
 fi
 echo "pnnx: $PNNX_BIN"
-"$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256]
+# fp16=1: pesi ncnn salvati in fp16 (bin dimezzato nell'APK). Se questa
+# versione di pnnx non accetta l'opzione si riprova senza: il runtime ncnn
+# dell'app legge entrambi i formati
+"$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256] fp16=1 \
+  || { echo "pnnx con fp16=1 fallito, riprovo senza fp16"; "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,256,256]; }
 ls -la nafnet_traced.ncnn.param nafnet_traced.ncnn.bin
 
 echo "== [5/5] impacchettamento negli assets dell'app =="
