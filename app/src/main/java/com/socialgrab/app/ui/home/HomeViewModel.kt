@@ -426,6 +426,16 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /**
+     * v1.2.6: registra la foto 4K prodotta dal Rendi 4K nel record del post
+     * della Home (la chiama la UI quando l'elaborazione e' finita).
+     */
+    fun addMediaPath(contentId: Long, path: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.addMediaPath(contentId, path)
+        }
+    }
+
     fun clearLog(context: android.content.Context) {
         viewModelScope.launch(Dispatchers.IO) {
             com.socialgrab.app.core.AppLogger.clear(context)

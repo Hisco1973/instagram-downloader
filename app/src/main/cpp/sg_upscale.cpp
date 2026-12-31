@@ -3,6 +3,13 @@
  * Upscale 4x di una foto AndroidBitmap con la rete ESRGAN 4x-UltraSharp
  * (ncnn, compute Vulkan), a tile con prepadding replicato ai bordi.
  * JNI per com.socialgrab.app.upscale.UpscaleNative.
+ *
+ * v1.2.6 (richiesta di Ale: la catena promessa era deblur -> upscale ->
+ * micro-contrasto, il deblur era stato rimandato): CATENA COMPLETA.
+ * - deblur NAFNet (stessa dimensione, RGB in [0,1], tile 192 + prepad 32;
+ *   il modello viene convertito in ncnn dalla CI, se manca si salta)
+ * - upscale 4x 4x-UltraSharp (tile 128 + prepad 10)
+ * - micro-contrasto finale: unsharp mask a due raggi + saturazione leggera
  */
 #include <jni.h>
 #include <android/bitmap.h>
@@ -29,6 +36,14 @@ static std::mutex g_runMutex;
 static std::atomic<int> g_tilesDone{0};
 static std::atomic<int> g_tilesTotal{0};
 static bool g_loaded = false;
+
+// v1.2.6: secondo modello, il deblur NAFNet
+static ncnn::Net g_debNet;
+static std::mutex g_debMutex;
+static bool g_debLoaded = false;
+// v1.2.6: fase corrente, scritta nel rapporto di crash (dice se era
+// deblur, upscale o micro-contrasto quando e' morto)
+static const char* g_phase = "upscale";
 
 // v1.2.5: cattura dei crash nativi. I crash dentro questa libreria (SIGSEGV
 // e simili) NON passano dal CrashHandler Java: l'app moriva e nel log non
@@ -69,7 +84,9 @@ static void sg_crash_handler(int sig, siginfo_t* info, void* uctx) {
         if (fd >= 0) {
             sg_write_str(fd, "CRASH NATIVO (signal ");
             sg_write_int(fd, sig);
-            sg_write_str(fd, ") nel motore 4K durante il tile x=");
+            sg_write_str(fd, ") nel motore 4K, fase: ");
+            sg_write_str(fd, g_phase);
+            sg_write_str(fd, ", durante il tile x=");
             sg_write_int(fd, g_tileX);
             sg_write_str(fd, " y=");
             sg_write_int(fd, g_tileY);
@@ -151,10 +168,39 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+// v1.2.6: carica il modello deblur NAFNet convertito da pnnx. I nomi dei
+// blob dipendono dal convertitore (pnnx chiama in0/out0, i modelli storici
+// data/output): li provo tutti e se fallisce loggo i nomi REALI per debug
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
+    std::lock_guard<std::mutex> lk(g_debMutex);
+    if (g_debLoaded) return JNI_TRUE;
+    const char* p = env->GetStringUTFChars(jParam, nullptr);
+    const char* b = env->GetStringUTFChars(jBin, nullptr);
+    g_debNet.opt.use_vulkan_compute = true;
+    g_debNet.opt.use_fp16_packed = true;
+    g_debNet.opt.use_fp16_storage = true;
+    g_debNet.opt.use_fp16_arithmetic = false;
+    g_debNet.opt.use_int8_storage = true;
+    g_debNet.opt.use_int8_arithmetic = false;
+    bool ok = g_debNet.load_param(p) == 0 && g_debNet.load_model(b) == 0;
+    env->ReleaseStringUTFChars(jParam, p);
+    env->ReleaseStringUTFChars(jBin, b);
+    g_debLoaded = ok;
+    if (ok) {
+        LOGI("modello deblur NAFNet caricato (vulkan)");
+    } else {
+        LOGE("loadDeblur fallito, blob del modello:");
+        for (const auto& blob : g_debNet.blobs()) LOGE("  blob: %s", blob.name.c_str());
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
     std::lock_guard<std::mutex> runLk(g_runMutex);
+    g_phase = "upscale";
     if (!g_loaded) {
         LOGE("modello non caricato");
         return JNI_FALSE;
@@ -278,4 +324,273 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
     AndroidBitmap_unlockPixels(env, bmpOut);
     if (okAll) LOGI("upscale completato");
     return okAll ? JNI_TRUE : JNI_FALSE;
+}
+
+// v1.2.6: DEBLUR NAFNet, stessa dimensione. Il modello vuole RGB in [0,1]
+// e restituisce [0,1] (verificato dal demo OpenCV: blobFromImage con scala
+// 0.00392 e swapRB, output rimoltiplicato per 255). NAFNet lavora a meta'
+// risoluzione (pixel unshuffle x2): i tile che gli passiamo hanno lati
+// arrotondati a 4 per sicurezza, con SLACK di 8 pixel nel buffer.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
+        JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
+    std::lock_guard<std::mutex> runLk(g_runMutex);
+    g_phase = "deblur";
+    if (!g_debLoaded) {
+        LOGE("modello deblur non caricato");
+        return JNI_FALSE;
+    }
+    AndroidBitmapInfo inInfo, outInfo;
+    if (AndroidBitmap_getInfo(env, bmpIn, &inInfo) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (AndroidBitmap_getInfo(env, bmpOut, &outInfo) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (inInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || outInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        LOGE("bitmap non RGBA_8888");
+        return JNI_FALSE;
+    }
+    const int w = (int) inInfo.width;
+    const int h = (int) inInfo.height;
+    if ((int) outInfo.width != w || (int) outInfo.height != h) {
+        LOGE("deblur: bitmap out %dx%d attesa %dx%d", (int) outInfo.width, (int) outInfo.height, w, h);
+        return JNI_FALSE;
+    }
+    g_imgW = w;
+    g_imgH = h;
+    if (tilesize < 16) tilesize = 192;
+    if (prepad < 0) prepad = 0;
+    const int p = prepad;
+
+    uint8_t* inPix = nullptr;
+    uint8_t* outPix = nullptr;
+    if (AndroidBitmap_lockPixels(env, bmpIn, (void**) &inPix) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (AndroidBitmap_lockPixels(env, bmpOut, (void**) &outPix) != ANDROID_BITMAP_RESULT_SUCCESS) {
+        AndroidBitmap_unlockPixels(env, bmpIn);
+        return JNI_FALSE;
+    }
+
+    // buffer RGB con bordo replicato; SLACK extra per l'arrotondamento dei
+    // tile a multipli di 4 (NAFNet: unshuffle x2)
+    const int SLACK = 8;
+    const int PW = w + 2 * p + SLACK;
+    const int PH = h + 2 * p + SLACK;
+    std::vector<uint8_t> pad((size_t) PW * PH * 3);
+    const uint32_t inStride = inInfo.stride;
+    for (int y = 0; y < PH; y++) {
+        int sy = y - p;
+        if (sy < 0) sy = 0;
+        if (sy > h - 1) sy = h - 1;
+        const uint8_t* src = inPix + (size_t) sy * inStride;
+        uint8_t* dst = pad.data() + (size_t) y * PW * 3;
+        for (int x = 0; x < PW; x++) {
+            int sx = x - p;
+            if (sx < 0) sx = 0;
+            if (sx > w - 1) sx = w - 1;
+            const uint8_t* px = src + (size_t) sx * 4;
+            dst[x * 3] = px[0];
+            dst[x * 3 + 1] = px[1];
+            dst[x * 3 + 2] = px[2];
+        }
+    }
+
+    int tilesTotal = 0;
+    for (int ty = 0; ty < h; ty += tilesize)
+        for (int tx = 0; tx < w; tx += tilesize) tilesTotal++;
+    g_tilesDone = 0;
+    g_tilesTotal = tilesTotal;
+    LOGI("deblur %dx%d, %d tile da %d px (prepad %d)", w, h, tilesTotal, tilesize, p);
+
+    bool okAll = true;
+    for (int ty = 0; ty < h && okAll; ty += tilesize) {
+        const int th = (ty + tilesize <= h) ? tilesize : (h - ty);
+        for (int tx = 0; tx < w && okAll; tx += tilesize) {
+            const int tw = (tx + tilesize <= w) ? tilesize : (w - tx);
+            g_tileX = tx;
+            g_tileY = ty;
+            // ROI col prepadding, lati arrotondati a 4: lo SLACK nel buffer
+            // garantisce che l'arrotondamento resti sempre dentro
+            int roiW = tw + 2 * p;
+            int roiH = th + 2 * p;
+            roiW = (roiW + 3) & ~3;
+            roiH = (roiH + 3) & ~3;
+            ncnn::Mat in = ncnn::Mat::from_pixels_roi(
+                pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx, ty, roiW, roiH);
+            // NAFNet vuole valori in [0,1]
+            const float norm[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
+            in.substract_mean_normalize(nullptr, norm);
+            ncnn::Mat outm;
+            {
+                std::lock_guard<std::mutex> netLk(g_debMutex);
+                ncnn::Extractor ex = g_debNet.create_extractor();
+                bool fed = false;
+                for (const char* nm : {"in0", "data", "input"}) {
+                    if (ex.input(nm, in) == 0) { fed = true; break; }
+                }
+                if (!fed) {
+                    LOGE("deblur: nessun blob di input accettato");
+                    okAll = false;
+                    break;
+                }
+                bool got = false;
+                for (const char* nm : {"out0", "output"}) {
+                    if (ex.extract(nm, outm) == 0) { got = true; break; }
+                }
+                if (!got) {
+                    LOGE("deblur: nessun blob di output accettato");
+                    okAll = false;
+                    break;
+                }
+            }
+            if (outm.w != roiW || outm.h != roiH || outm.c != 3) {
+                LOGE("deblur: output inatteso %dx%dx%d (atteso %dx%dx3)", outm.w, outm.h, outm.c, roiW, roiH);
+                okAll = false;
+                break;
+            }
+            // centro del tile senza il prepadding, riscala [0,1] -> [0,255]
+            ncnn::Mat center(tw, th, 3, (size_t) 4);
+            for (int c = 0; c < 3; c++) {
+                const float* srow = outm.channel(c).row(p) + (size_t) p;
+                float* drow = center.channel(c).row(0);
+                for (int y = 0; y < th; y++) {
+                    const float* s = srow + (size_t) y * outm.w;
+                    float* d = drow + (size_t) y * tw;
+                    for (int x = 0; x < tw; x++) {
+                        float v = s[x] * 255.0f;
+                        d[x] = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+                    }
+                }
+            }
+            std::vector<uint8_t> rgba((size_t) tw * th * 4);
+            center.to_pixels(rgba.data(), ncnn::Mat::PIXEL_RGB2RGBA);
+            const uint32_t outStride = outInfo.stride;
+            for (int y = 0; y < th; y++) {
+                memcpy(outPix + (size_t) (ty + y) * outStride + (size_t) tx * 4,
+                       rgba.data() + (size_t) y * tw * 4, (size_t) tw * 4);
+            }
+            g_tilesDone++;
+        }
+    }
+
+    AndroidBitmap_unlockPixels(env, bmpIn);
+    AndroidBitmap_unlockPixels(env, bmpOut);
+    if (okAll) LOGI("deblur completato");
+    return okAll ? JNI_TRUE : JNI_FALSE;
+}
+
+// v1.2.6: box blur orizzontale con somma scorrevole (bordi replicati)
+static void sg_blur_h(const uint8_t* src, uint8_t* dst, int w, int h, int r) {
+    const int win = 2 * r + 1;
+    for (int y = 0; y < h; y++) {
+        const uint8_t* row = src + (size_t) y * w;
+        uint8_t* out = dst + (size_t) y * w;
+        int sum = 0;
+        for (int x = -r; x <= r; x++) {
+            int xx = x < 0 ? 0 : (x > w - 1 ? w - 1 : x);
+            sum += row[xx];
+        }
+        for (int x = 0; x < w; x++) {
+            out[x] = (uint8_t) (sum / win);
+            int add = x + r + 1; if (add > w - 1) add = w - 1;
+            int sub = x - r; if (sub < 0) sub = 0;
+            sum += row[add] - row[sub];
+        }
+    }
+}
+
+// v1.2.6: box blur verticale con somma scorrevole (bordi replicati)
+static void sg_blur_v(const uint8_t* src, uint8_t* dst, int w, int h, int r) {
+    const int win = 2 * r + 1;
+    for (int x = 0; x < w; x++) {
+        int sum = 0;
+        for (int y = -r; y <= r; y++) {
+            int yy = y < 0 ? 0 : (y > h - 1 ? h - 1 : y);
+            sum += src[(size_t) yy * w + x];
+        }
+        for (int y = 0; y < h; y++) {
+            dst[(size_t) y * w + x] = (uint8_t) (sum / win);
+            int add = y + r + 1; if (add > h - 1) add = h - 1;
+            int sub = y - r; if (sub < 0) sub = 0;
+            sum += src[(size_t) add * w + x] - src[(size_t) sub * w + x];
+        }
+    }
+}
+
+// v1.2.6: MICRO-CONTRASTO finale (la terza fase promessa della catena):
+// unsharp mask a due raggi (fine raggio 2 = dettaglio, grossolano raggio 12
+// = "clarity" sui solchi/tacchetti) + saturazione leggera del 8% (Ale
+// diceva che i colori sembravano peggiorati: il piatto' della sfocatura si
+// compensa cosi'). Lavora in-place sul bitmap 4X gia' pronto.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_microcontrastBitmap(JNIEnv* env, jobject, jobject bmp) {
+    std::lock_guard<std::mutex> runLk(g_runMutex);
+    g_phase = "micro-contrasto";
+    AndroidBitmapInfo info;
+    if (AndroidBitmap_getInfo(env, bmp, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        LOGE("bitmap non RGBA_8888");
+        return JNI_FALSE;
+    }
+    const int w = (int) info.width;
+    const int h = (int) info.height;
+    const uint32_t stride = info.stride;
+    uint8_t* pix = nullptr;
+    if (AndroidBitmap_lockPixels(env, bmp, (void**) &pix) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    const size_t n = (size_t) w * h;
+    std::vector<uint8_t> orig(n), blur(n), tmp(n);
+    const float AMOUNT_FINE = 0.55f;
+    const float AMOUNT_COARSE = 0.18f;
+    for (int c = 0; c < 3; c++) {
+        // estrae il canale
+        for (int y = 0; y < h; y++) {
+            const uint8_t* row = pix + (size_t) y * stride;
+            for (int x = 0; x < w; x++) {
+                orig[(size_t) y * w + x] = row[x * 4 + c];
+            }
+        }
+        // PASSO FINE: box blur raggio 2 per 3 volte (≈ gaussiana), poi
+        // risultato = orig + AMOUNT_FINE * (orig - blur)
+        const uint8_t* cur = orig.data();
+        for (int pass = 0; pass < 3; pass++) {
+            sg_blur_h(cur, tmp.data(), w, h, 2);
+            sg_blur_v(tmp.data(), blur.data(), w, h, 2);
+            cur = blur.data();
+        }
+        for (size_t i = 0; i < n; i++) {
+            int v = orig[i] + (int) (AMOUNT_FINE * (int) (orig[i] - blur[i]));
+            blur[i] = v < 0 ? 0 : (v > 255 ? 255 : (uint8_t) v);
+        }
+        // PASSO GROSSOLANO: box blur raggio 12 per 2 volte sul risultato
+        // fine, poi risultato += AMOUNT_COARSE * (fine - coarse)
+        cur = blur.data();
+        for (int pass = 0; pass < 2; pass++) {
+            sg_blur_h(cur, tmp.data(), w, h, 12);
+            sg_blur_v(tmp.data(), orig.data(), w, h, 12);
+            cur = orig.data();
+        }
+        for (int y = 0; y < h; y++) {
+            uint8_t* row = pix + (size_t) y * stride;
+            for (int x = 0; x < w; x++) {
+                size_t i = (size_t) y * w + x;
+                int v = blur[i] + (int) (AMOUNT_COARSE * (int) (blur[i] - orig[i]));
+                row[x * 4 + c] = v < 0 ? 0 : (v > 255 ? 255 : (uint8_t) v);
+            }
+        }
+    }
+    // saturazione leggera (+8%): i colori tornano vividi dopo il deblur
+    for (int y = 0; y < h; y++) {
+        uint8_t* row = pix + (size_t) y * stride;
+        for (int x = 0; x < w; x++) {
+            int r = row[x * 4];
+            int g = row[x * 4 + 1];
+            int b = row[x * 4 + 2];
+            int gray = (r * 30 + g * 59 + b * 11) / 100;
+            int nr = gray + ((r - gray) * 108) / 100;
+            int ng = gray + ((g - gray) * 108) / 100;
+            int nb = gray + ((b - gray) * 108) / 100;
+            row[x * 4] = nr < 0 ? 0 : (nr > 255 ? 255 : (uint8_t) nr);
+            row[x * 4 + 1] = ng < 0 ? 0 : (ng > 255 ? 255 : (uint8_t) ng);
+            row[x * 4 + 2] = nb < 0 ? 0 : (nb > 255 ? 255 : (uint8_t) nb);
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bmp);
+    LOGI("micro-contrasto completato");
+    return JNI_TRUE;
 }

@@ -54,6 +54,23 @@ object UpscaleNative {
         prepadding: Int
     ): Boolean
 
+    /** v1.2.6: modello deblur NAFNet (param + bin), se la CI l'ha impacchettato. */
+    external fun loadDeblur(paramPath: String, binPath: String): Boolean
+
+    /**
+     * v1.2.6: deblur NAFNet a dimensione fissa: [bitmapOut] gia' creata
+     * grande quanto [bitmapIn]. Tile da 192 con prepadding 32.
+     */
+    external fun deblurBitmap(
+        bitmapIn: Bitmap,
+        bitmapOut: Bitmap,
+        tilesize: Int,
+        prepadding: Int
+    ): Boolean
+
+    /** v1.2.6: micro-contrasto finale (unsharp + saturazione leggera), in-place. */
+    external fun microcontrastBitmap(bitmap: Bitmap): Boolean
+
     /** Avanzamento 0..1 dell'upscale in corso. */
     external fun progress(): Float
 

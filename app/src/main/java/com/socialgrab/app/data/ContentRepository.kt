@@ -376,6 +376,21 @@ class ContentRepository(private val context: Context) {
         }
     }
 
+    /**
+     * v1.2.6: aggiunge la foto 4K appena prodotta dal Rendi 4K al record
+     * del post (cosi' la ritrovi tra le foto del post, anche dopo il
+     * riavvio dell'app). Torna il record aggiornato, o null se il post
+     * non esiste piu'.
+     */
+    suspend fun addMediaPath(id: Long, path: String): ContentEntity? {
+        val c = dao.getById(id) ?: return null
+        if (path in c.localPaths) return c
+        val paths = c.localPaths + path
+        dao.updateLocalPaths(id, paths)
+        AppLogger.log("REPO", "Foto 4K aggiunta al record #$id (${paths.size} file)")
+        return dao.getById(id)
+    }
+
     suspend fun clearAll() {
         withContext(Dispatchers.IO) {
             File(context.filesDir, "media").deleteRecursively()

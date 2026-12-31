@@ -260,6 +260,18 @@ class HistoryViewModel : ViewModel() {
     }
 
     /**
+     * v1.2.6: registra la foto 4K prodotta dal Rendi 4K nel record del post
+     * e consegna alla UI il record aggiornato (la nuova foto appare tra
+     * le foto del post senza riaprire l'app).
+     */
+    fun addMediaPath(contentId: Long, path: String, onDone: (ContentEntity) -> Unit) {
+        viewModelScope.launch {
+            val updated = repo.addMediaPath(contentId, path)
+            if (updated != null) withContext(Dispatchers.Main) { onDone(updated) }
+        }
+    }
+
+    /**
      * FIX v1.1.46 (richiesta di Ale): il Riprova della Cronologia resetta
      * lo STESSO record (come in Home): niente piu' record duplicati che
      * lasciano l'errore vecchio in lista per sempre.

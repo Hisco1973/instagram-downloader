@@ -17,6 +17,15 @@ import java.io.File
  * modello (33 MB) e' gia' DENTRO l'app (assets): nessun download, il 4K
  * funziona subito anche senza internet. La foto nitida viene salvata ACCANTO
  * all'originale come nome_4k.png.
+ *
+ * v1.2.6 (richiesta di Ale: "la catena doveva essere deblur > upscale > la
+ * roba dei contrasti, perche' non c'e'?"): CATENA COMPLETA in tre fasi:
+ * 1. DEBLUR NAFNet (recupera il dettaglio che la sfocatura si e' mangiata;
+ *    il modello viene convertito in ncnn dalla CI e impacchettato negli
+ *    assets: se manca, questa fase si salta da sola senza errori)
+ * 2. UPSCALE 4x con 4x-UltraSharp (tile 128 + prepad 10)
+ * 3. MICRO-CONTRASTO finale (unsharp a due raggi + saturazione leggera):
+ *    il "pop" sui dettagli tipo i tacchetti della suola
  */
 object UpscaleEngine {
     private const val TAG = "RENDI4K"
@@ -24,6 +33,11 @@ object UpscaleEngine {
     private const val BIN_FILE = "ultrasharp-4x.bin"
     private const val TILE = 128
     private const val PREPAD = 10
+    // v1.2.6: modello deblur NAFNet (assets models/deblur)
+    private const val DEBLUR_PARAM = "deblur.param"
+    private const val DEBLUR_BIN = "deblur.bin"
+    private const val TILE_DEBLUR = 192
+    private const val PREPAD_DEBLUR = 32
     // FIX v1.2.2: 4 MP perche' l'uscita e' 16x i pixel: una foto da 12 MP
     // diventerebbe 192 MP = 768 MB di bitmap = OutOfMemory sicuro. Le foto
     // IG/Threads sono tutte sotto 4 MP, quindi non si perde niente
@@ -84,7 +98,7 @@ object UpscaleEngine {
         }
     }
 
-    /** Avanzamento 0..1 dell'upscale in corso (letto dal nativo). */
+    /** Avanzamento 0..1 della fase in corso (letto dal nativo). */
     fun progress(): Float = runCatching { UpscaleNative.progress() }.getOrDefault(0f)
 
     /**
@@ -112,6 +126,31 @@ object UpscaleEngine {
         }
     }
 
+    /**
+     * v1.2.6: modello DEBLUR NAFNet (convertito in ncnn dalla CI e messo
+     * negli assets models/deblur). Se non c'e' (conversione fallita o build
+     * senza) torna null e la catena del Rendi 4K salta il deblur senza
+     * errori: mai un "Rendi 4K" bloccato per colpa del deblur.
+     */
+    fun ensureDeblur(context: Context): File? {
+        val dir = File(context.filesDir, "models/deblur")
+        if (!dir.exists()) dir.mkdirs()
+        val param = File(dir, DEBLUR_PARAM)
+        val bin = File(dir, DEBLUR_BIN)
+        return try {
+            if (!param.exists() || param.length() < 500L) {
+                copyAsset(context, "models/deblur/$DEBLUR_PARAM", param)
+            }
+            if (!bin.exists() || bin.length() < 100_000L) {
+                copyAsset(context, "models/deblur/$DEBLUR_BIN", bin)
+            }
+            if (param.exists() && bin.exists()) param else null
+        } catch (e: Exception) {
+            AppLogger.log(TAG, "deblur non presente nel pacchetto: ${e.message}")
+            null
+        }
+    }
+
     private fun copyAsset(context: Context, assetPath: String, dest: File) {
         AppLogger.log(TAG, "copio il modello dal pacchetto app: $assetPath")
         dest.parentFile?.mkdirs()
@@ -125,8 +164,9 @@ object UpscaleEngine {
     }
 
     /**
-     * RENDI 4K di una foto: upscale 4x on-device e salvataggio accanto
-     * all'originale (nome_4k.png). Torna il file creato o null.
+     * RENDI 4K di una foto, v1.2.6 CATENA COMPLETA: deblur -> upscale 4x ->
+     * micro-contrasto, poi salvataggio accanto all'originale (nome_4k.png).
+     * Torna il file creato o null.
      */
     suspend fun rendi4k(
         context: Context,
@@ -144,7 +184,7 @@ object UpscaleEngine {
             onStatus("Telefono troppo caldo (${temp.toInt()} gradi): riprova tra un po'")
             return@withContext null
         }
-        onStatus("Preparo il modello 4K...")
+        onStatus("Preparo i modelli...")
         val param = withContext(Dispatchers.IO) { ensureModel(context) }
         if (param == null) {
             onStatus("Modello 4K non pronto (vedi log)")
@@ -154,6 +194,19 @@ object UpscaleEngine {
         if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
             onStatus("Modello 4K non caricato (vedi log)")
             return@withContext null
+        }
+        // v1.2.6: il deblur c'e' SOLO se la CI e' riuscita a convertire e
+        // impacchettare il modello NAFNet; se manca si va avanti senza
+        var deblurReady = false
+        val dparam = withContext(Dispatchers.IO) { ensureDeblur(context) }
+        if (dparam != null) {
+            val dbin = File(dparam.parentFile, DEBLUR_BIN)
+            deblurReady = runCatching { UpscaleNative.loadDeblur(dparam.absolutePath, dbin.absolutePath) }.getOrDefault(false)
+        }
+        if (deblurReady) {
+            AppLogger.log(TAG, "deblur NAFNet attivo: catena completa deblur -> upscale -> micro-contrasto")
+        } else {
+            AppLogger.log(TAG, "deblur non disponibile in questo APK: catena upscale -> micro-contrasto")
         }
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
         // FIX v1.2.2: lettura blindata (runCatching prende anche gli Error,
@@ -169,19 +222,43 @@ object UpscaleEngine {
             onStatus("Foto troppo grande per il 4K (${mp / 1_000_000} MP, max 4)")
             return@withContext null
         }
-        AppLogger.log(TAG, "rendi4k: ${src.width}x${src.height} -> ${src.width * 4}x${src.height * 4}")
-        onStatus("Elaboro in 4K (${src.width}x${src.height})...")
+        AppLogger.log(TAG, "rendi4k: ${src.width}x${src.height} -> ${src.width * 4}x${src.height * 4} (deblur=$deblurReady)")
+        // FASE 1/3: deblur NAFNet (stessa dimensione)
+        var work: Bitmap = src
+        var deb: Bitmap? = null
+        if (deblurReady) {
+            onStatus("Deblur: recupero il dettaglio sfocato...")
+            deb = runCatching { Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888) }.getOrNull()
+            if (deb != null) {
+                val ok = runCatching { UpscaleNative.deblurBitmap(src, deb, TILE_DEBLUR, PREPAD_DEBLUR) }.getOrDefault(false)
+                if (ok) {
+                    work = deb
+                    AppLogger.log(TAG, "deblur completato")
+                } else {
+                    runCatching { deb.recycle() }
+                    deb = null
+                    AppLogger.log(TAG, "deblur non riuscito: proseguo con la foto originale")
+                }
+            }
+        }
+        // FASE 2/3: upscale 4x
+        onStatus("Upscale 4K (${src.width}x${src.height})...")
         // FIX v1.2.2: la bitmap di uscita e' 16x i pixel della sorgente: se
         // la memoria non basta, messaggio chiaro invece di un crash secco
         val out = runCatching {
             Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
         }.getOrNull()
         if (out == null) {
+            if (deb != null) runCatching { deb.recycle() }
             src.recycle()
             onStatus("Memoria insufficiente per il 4K di questa foto")
             return@withContext null
         }
-        val ok = runCatching { UpscaleNative.upscaleBitmap(src, out, TILE, PREPAD) }.getOrDefault(false)
+        val ok = runCatching { UpscaleNative.upscaleBitmap(work, out, TILE, PREPAD) }.getOrDefault(false)
+        if (deb != null) {
+            runCatching { deb.recycle() }
+            deb = null
+        }
         src.recycle()
         if (!ok) {
             out.recycle()
@@ -189,6 +266,10 @@ object UpscaleEngine {
             onStatus("Elaborazione 4K non riuscita (vedi log)")
             return@withContext null
         }
+        // FASE 3/3: micro-contrasto (unsharp + saturazione) sulla foto 4K
+        onStatus("Micro-contrasto finale...")
+        runCatching { UpscaleNative.microcontrastBitmap(out) }
+            .onFailure { AppLogger.log(TAG, "micro-contrasto non riuscito (proseguo): ${it.message}") }
         onStatus("Salvo la foto 4K...")
         val base = File(photoPath)
         var dest = File(base.parentFile, base.nameWithoutExtension + "_4k.png")

@@ -55,6 +55,29 @@ jobs:
           test $(stat -c%s app/src/main/assets/models/4k/ultrasharp-4x.bin) -gt 30000000 || { echo "bin troppo piccolo"; exit 1; }
           echo "modello impacchettato: $(du -h app/src/main/assets/models/4k/ultrasharp-4x.bin)"
 
+      # v1.2.6: deblur NAFNet. Se la conversione fallisce la build prosegue
+      # SENZA deblur (l'app lo scopre da sola): mai una release bloccata.
+      # Il log finisce nel repo come deblur_convert.log per poter correggere.
+      - name: Modello deblur NAFNet (v1.2.6): scarica e converte per ncnn
+        id: deblur
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash .github/scripts/convert_deblur.sh 2>&1 | tee deblur_convert.log
+
+      - name: Salva log conversione deblur nel repo (solo se fallita)
+        if: steps.deblur.outcome == 'failure'
+        run: |
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git pull origin main || true
+          git add deblur_convert.log || true
+          git commit -m "ci: log conversione deblur (auto)" || true
+          git push origin main || true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Compila APK release (firma pinned)
         run: |
           chmod +x gradlew
