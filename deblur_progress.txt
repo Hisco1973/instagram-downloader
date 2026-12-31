@@ -8,3 +8,6 @@ Mem:           15983        1052       11582          47        3741       14930
 2/5 modello scaricato 21:40:55Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1044       11500          47        3830       14938
+3/5 dequant ok 21:41:09Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1178       11011          48        4186       14804
