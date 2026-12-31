@@ -6,17 +6,33 @@
 // linux della STESSA versione: se qui non carica, non finisce nell'APK.
 // v1.2.10c: scopre i blob input/output leggendo producer/consumer dei blob
 // della net caricata e li rinomina a in0/out0 nel param degli assets.
-// v1.2.10d: forward PROGRESSIVO blob per blob: il primo blob che non si
-// estrae indica il layer esatto che si ferma, con la sua riga del param.
+// v1.2.10e: forward PROGRESSIVO blob per blob con GUARDIA ANTICRASH
+// (sigsetjmp/siglongjmp, la stessa tecnica dell'app): se un layer di ncnn
+// fa SIGSEGV durante il forward, il tool sopravvive e stampa il blob e il
+// layer esatti che hanno fatto crashare, con la riga del param.
 #include <ncnn/net.h>
 #include <ncnn/mat.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <csetjmp>
+#include <csignal>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
+
+static sigjmp_buf g_jmp;
+static volatile sig_atomic_t g_guard = 0;
+
+static void crash_handler(int sig) {
+    if (g_guard) {
+        g_guard = 0;
+        siglongjmp(g_jmp, 1);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 
 static void set_opts(ncnn::Net& net) {
     net.opt.use_vulkan_compute = false;   // sul runner non c'e' GPU: carica in CPU
@@ -91,6 +107,11 @@ int main(int argc, char** argv) {
         return 3;
     }
 
+    signal(SIGSEGV, crash_handler);
+    signal(SIGBUS, crash_handler);
+    signal(SIGABRT, crash_handler);
+    signal(SIGFPE, crash_handler);
+
     ncnn::Net net;
     set_opts(net);
     if (net.load_param(paramPath) != 0) {
@@ -155,8 +176,8 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // forward progressivo: estrai i blob uno a uno, il primo che fallisce
-    // indica il layer colpevole (il producer di quel blob)
+    // forward progressivo blob per blob, con guardia anticrash: il primo
+    // blob che fallisce (errore o SIGSEGV catturato) indica il layer colpevole
     std::string fail_blob;
     std::string fail_type;
     std::string fail_name;
@@ -168,14 +189,35 @@ int main(int argc, char** argv) {
         const std::vector<ncnn::Blob>& blobs = net.blobs();
         const std::vector<ncnn::Layer*>& layers = net.layers();
         for (size_t i = 0; i < blobs.size(); i++) {
+            if (i % 250 == 0)
+                fprintf(stderr, "forward progressivo: blob %d di %d\n", (int) i, (int) blobs.size());
             ncnn::Mat m;
-            if (ex.extract(blobs[i].name.c_str(), m) != 0) {
+            bool crashed = false;
+            if (sigsetjmp(g_jmp, 1) == 0) {
+                g_guard = 1;
+                const int r = ex.extract(blobs[i].name.c_str(), m);
+                g_guard = 0;
+                if (r != 0) {
+                    fail_blob = blobs[i].name;
+                    if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
+                        fail_type = layers[blobs[i].producer]->type;
+                        fail_name = layers[blobs[i].producer]->name;
+                    }
+                    break;
+                }
+            } else {
+                crashed = true;
                 fail_blob = blobs[i].name;
                 if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
                     fail_type = layers[blobs[i].producer]->type;
                     fail_name = layers[blobs[i].producer]->name;
                 }
-                break;
+            }
+            if (crashed) {
+                fprintf(stderr, "CRASH NATIVO durante il forward del blob %s (layer %s %s)\n", fail_blob.c_str(), fail_type.c_str(), fail_name.c_str());
+                fprintf(stderr, "ultimo blob ok: %s %dx%dx%d\n", ok_name.c_str(), ok_w, ok_h, ok_c);
+                print_param_line(paramPath, fail_name);
+                return 2;
             }
             ok_name = blobs[i].name;
             ok_w = m.w;
