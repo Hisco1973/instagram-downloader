@@ -55,6 +55,13 @@ jobs:
           test $(stat -c%s app/src/main/assets/models/4k/ultrasharp-4x.bin) -gt 30000000 || { echo "bin troppo piccolo"; exit 1; }
           echo "modello impacchettato: $(du -h app/src/main/assets/models/4k/ultrasharp-4x.bin)"
 
+      # v1.2.6: il runner ha Python 3.14 di default e la combo torch/torchvision
+      # e' rotta li' (torchvision::nms does not exist): si usa Python 3.12
+      - name: Python 3.12 per la conversione deblur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       # v1.2.6: deblur NAFNet. Se la conversione fallisce la build prosegue
       # SENZA deblur (l'app lo scopre da sola): mai una release bloccata.
       # Il log finisce nel repo come deblur_convert.log per poter correggere.
