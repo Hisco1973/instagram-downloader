@@ -194,8 +194,43 @@ fun SettingsScreen(
                     rep4k = withContext(Dispatchers.Default) { UpscaleEngine.compat(ctx4k) }
                 }
                 Text(
-                    "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) è già DENTRO l'app: il 4K funziona subito, anche senza internet.",
+                    "Il pulsante \"Rendi 4K\" nel viewer non fa solo l'upscale: è una CATENA COMPLETA in 3 fasi, tutta sul telefono, senza server e senza internet.",
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "1. DEBLUR (rete NAFNet): recupera il dettaglio che la sfocatura si è mangiata. Il modello è già DENTRO l'app, verificato dalla build prima di arrivarti.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "2. UPSCALE 4x (4x-UltraSharp): porta la foto a 4 volte la risoluzione col motore ncnn su Vulkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "3. MICRO-CONTRASTO: nitidezza fine sui dettagli, \"clarity\" sui dettagli grandi e colori più vividi (+8%).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "La foto 4K viene salvata ACCANTO all'originale (nome_4k.png) ed entra SUBITO nel post, senza riavviare l'app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "CONFRONTO: pizzica o fai doppio tap per zoomare e confrontare con l'originale; \"Fine confronto\" lascia la foto 4K a schermo intero.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Mentre elabora vedi l'onda sulla foto con lo stato in tempo reale. Se il deblur non parte te lo dico subito e decidi TU se continuare lo stesso; se un motore crasha la guardia riprova in automatico (fp16, poi fp32, poi CPU) senza chiudere l'app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Limiti onesti: foto max 4 MP (tutte le foto IG/Threads lo sono), e se il telefono è già troppo caldo il 4K ti dice di riprovare tra un po'.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 rep4k?.let { rep ->
