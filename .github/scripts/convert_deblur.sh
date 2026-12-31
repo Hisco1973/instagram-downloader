@@ -544,6 +544,59 @@ for f in nafnet_fp32.ncnn.param nafnet_traced.ncnn.param; do
   fi
 done
 
+echo "== rinomina blob input/output del param a in0/out0 (i nomi che cerca l'app) =="
+# pnnx chiama i blob del grafo a modo suo: la verifica ncnn e l'app cercano
+# in0/out0. Il CI scopre i blob veri (consumati ma mai prodotti = input,
+# prodotti ma mai consumati = output) e li rinomina nel param.
+for PF in nafnet_fp32.ncnn.param nafnet_traced.ncnn.param; do
+  if [ -s "$PF" ]; then
+    timeout 120 python3 - "$PF" <<'PYEOF'
+import sys
+p = sys.argv[1]
+with open(p) as f:
+    lines = f.read().split("\n")
+produced = set()
+consumed = set()
+parsed = []
+for i in range(2, len(lines)):
+    t = lines[i].split()
+    if len(t) < 3:
+        continue
+    try:
+        nin = int(t[2])
+    except ValueError:
+        continue
+    outs_at = 3 + nin
+    if outs_at >= len(t):
+        continue
+    nout = int(t[outs_at])
+    ins = [x for x in t[3:outs_at] if x != "..." and x != ""]
+    outs = [x for x in t[outs_at + 1:outs_at + 1 + nout] if x != "..." and x != ""]
+    parsed.append((i, t, outs_at, nout))
+    produced.update(outs)
+    consumed.update(ins)
+in_blobs = [b for b in sorted(consumed) if b not in produced]
+out_blobs = [b for b in sorted(produced) if b not in consumed]
+print("blob input nel param:", in_blobs)
+print("blob output nel param:", out_blobs)
+if len(in_blobs) != 1 or len(out_blobs) != 1:
+    raise SystemExit("mi aspettavo esattamente 1 input e 1 output")
+ren = {in_blobs[0]: "in0", out_blobs[0]: "out0"}
+for i, t, outs_at, nout in parsed:
+    for j in range(3, outs_at):
+        if t[j] in ren:
+            t[j] = ren[t[j]]
+    for j in range(outs_at + 1, outs_at + 1 + nout):
+        if t[j] in ren:
+            t[j] = ren[t[j]]
+    lines[i] = " ".join(t)
+with open(p, "w") as f:
+    f.write("\n".join(lines))
+print("param rinominato: input -> in0, output -> out0")
+PYEOF
+  fi
+done
+
 echo "== [5/5] impacchettamento negli assets dell'app =="
 if [ -s nafnet_fp32.ncnn.param ] && [ -s nafnet_fp32.ncnn.bin ]; then
   SRC=nafnet_fp32
