@@ -11,3 +11,6 @@ Mem:           15700        1376       10922          47        3785       14324
 3/5 dequant ok 22:15:56Z
                total        used        free      shared  buff/cache   available
 Mem:           15700        1790       10153          47        4140       13910
+3f-A probe+assi ok 22:16:03Z
+               total        used        free      shared  buff/cache   available
+Mem:           15700        2177        9499          47        4407       13523
