@@ -1,31 +1,4 @@
-== build 2026-12-31T15:49:45Z ==
-start 15:49:45Z
+== build 2026-12-31T15:56:04Z ==
+start 15:56:04Z
                total        used        free      shared  buff/cache   available
-Mem:           15983        1463       12935          45        1932       14519
-1/5 pip ok 15:50:19Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1393       11320          47        3661       14589
-2/5 modello scaricato 15:50:21Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1387       11237          47        3750       14595
-3/5 dequant ok 15:50:35Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1509       10760          48        4106       14473
-3f-A probe+assi ok 15:50:41Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1702       10300          48        4373       14280
-3f-B riferimento ok 15:50:47Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1634       10364          48        4377       14348
-3f-C conv-ones ok 15:50:49Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2024        9701          48        4651       13958
-3f-D verifica ok 15:50:56Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1868        9848          48        4659       14114
-4/5 pnnx ok 15:51:32Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1836       10273          48        4267       14146
-5/5 assets ok 15:51:33Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1810       10160          48        4405       14172
+Mem:           15983        1482       12921          46        1928       14500
