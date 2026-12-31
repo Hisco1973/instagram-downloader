@@ -58,7 +58,7 @@ jobs:
       # v1.2.6: deblur NAFNet. Se la conversione fallisce la build prosegue
       # SENZA deblur (l'app lo scopre da sola): mai una release bloccata.
       # Il log finisce nel repo come deblur_convert.log per poter correggere.
-      - name: Modello deblur NAFNet (v1.2.6): scarica e converte per ncnn
+      - name: Modello deblur NAFNet (v1.2.6) scarica e converte per ncnn
         id: deblur
         continue-on-error: true
         run: |
@@ -67,6 +67,7 @@ jobs:
 
       - name: Salva log conversione deblur nel repo (solo se fallita)
         if: steps.deblur.outcome == 'failure'
+        continue-on-error: true
         run: |
           git config user.name "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
