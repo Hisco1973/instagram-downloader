@@ -84,7 +84,7 @@ jobs:
           git pull origin main || true
           sed 's/\x1b\[[0-9;]*m//g' deblur_convert.log | grep -vE 'CleanUnusedInitializersAndNodeArgs|Removing initializer|onnxruntime:|todo |ignore pnnx|Requirement already|Downloading |Using cached|Installing collected|Successfully installed' | tail -n 500 > deblur_verify_tail.log
           echo "== contatori pnnx: todo=$(grep -c 'todo ' deblur_convert.log) ignore_pnnx=$(grep -c 'ignore pnnx' deblur_convert.log) ==" >> deblur_verify_tail.log
-          git add deblur_convert.log deblur_verify_tail.log || true
+          git add deblur_convert.log deblur_verify_tail.log deblur_pnnx_param.txt || true
           git commit -m "ci: log conversione deblur (auto)" || true
           git push origin main || true
         env:

@@ -37,7 +37,7 @@ progress "start"
 
 echo "== [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) =="
 pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install --quiet onnx onnx2torch onnxruntime onnxsim
+pip install --quiet onnx onnx2torch onnxruntime onnxsim onnxscript
 # pnnx: la 20250503 NON ESISTE su PyPI. Si usa la 20250430, l'ultima PRIMA del
 # runtime ncnn 20250503 dentro l'app (un pnnx piu' VECCHIO del runtime emette
 # solo layer che il runtime conosce SICURAMENTE)
@@ -522,31 +522,45 @@ echo "pnnx: $PNNX_BIN"
 # v1.2.10: TIMEOUT attorno a OGNI tentativo: la run #210 restava appesa
 # (50+ minuti senza log ne' release): un pnnx impallato non puo' tenere
 # la build in ostaggio per 6 ore, deve fallire e lasciare il log.
-PNNX_OK=0
-echo "pnnx tentativo 1/3: fp16 (timeout 25 min)"
-if timeout 1500 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1; then
-  PNNX_OK=1
-  echo "pnnx tentativo 1/3 ok"
+
+pnnx_run() {
+  local nome="$1"
+  local tmo="$2"
+  shift 2
+  echo "pnnx $nome (timeout $((tmo/60)) min)"
+  timeout "$tmo" "$PNNX_BIN" "$@"
+  local rc=$?
+  echo "pnnx $nome: exit code $rc"
+  if [ "$rc" = "0" ]; then
+    PNNX_OK=1
+    echo "pnnx $nome ok"
+  fi
+}
+pnnx_run "tentativo 1/5: fp16" 1500 nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 || true
+if [ "$PNNX_OK" = "0" ]; then
+  pnnx_run "tentativo 2/5: fp32" 900 nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] || true
 fi
 if [ "$PNNX_OK" = "0" ]; then
-  echo "pnnx tentativo 2/3: fp32 (timeout 15 min)"
-  if timeout 900 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS]; then
-    PNNX_OK=1
-    echo "pnnx tentativo 2/3 ok"
-  fi
+  pnnx_run "tentativo 3/5: fp16 optlevel=1" 900 nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=1 || true
 fi
 if [ "$PNNX_OK" = "0" ]; then
-  echo "pnnx tentativo 3/3: fp16 optlevel=1 (timeout 15 min)"
-  if timeout 900 "$PNNX_BIN" nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=1; then
-    PNNX_OK=1
-    echo "pnnx tentativo 3/3 ok"
+  pnnx_run "tentativo 4/5: fp16 optlevel=0 (niente pass di ottimizzazione)" 900 nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 optlevel=0 || true
+fi
+if [ "$PNNX_OK" = "0" ]; then
+  echo "aggiorno pnnx all'ultima versione (i bug onnx vengono corretti upstream)"
+  pip install --quiet --upgrade pnnx || true
+  PNNX_BIN="$(command -v pnnx || true)"
+  if [ -z "$PNNX_BIN" ]; then
+    PNNX_BIN="$(python3 -c "import importlib.util,os;spec=importlib.util.find_spec('pnnx');print(os.path.dirname(spec.origin) if spec else '')" 2>/dev/null)/pnnx"
   fi
+  echo "pnnx aggiornato: $PNNX_BIN"
+  pnnx_run "tentativo 5/5: pnnx aggiornato, fp16" 900 nafnet_fp32.onnx inputshape=[1,3,$TS,$TS] fp16=1 || true
 fi
 if [ "$PNNX_OK" = "1" ]; then
   echo "pnnx diretto su ONNX: ok"
 else
-  echo "pnnx diretto fallito: STRADA B (opset 17 + onnx2torch + trace)"
-  timeout 600 python3 - <<'PYEOF'
+  echo "pnnx diretto fallito: STRADA B (opset 17 + onnx2torch + export onnx)"
+  timeout 600 python3 - <<'PYEOF' || true
 import onnx
 from onnx import version_converter
 m = onnx.load("/tmp/nafnet_fp32.onnx")
@@ -554,7 +568,7 @@ m17 = version_converter.convert_version(m, 17)
 onnx.save(m17, "/tmp/nafnet_fp32_o17.onnx")
 print("convertito a opset 17")
 PYEOF
-  timeout 900 python3 - <<'PYEOF'
+  timeout 900 python3 - <<'PYEOF' || true
 import onnx
 import torch
 from onnx2torch import convert
@@ -563,18 +577,74 @@ tm = convert(m)
 tm.eval()
 TSz = int(open("/tmp/tilesize.txt").read())
 x = torch.randn(1, 3, TSz, TSz)
-with torch.no_grad():
-    ts = torch.jit.trace(tm, (x,))
-ts.save("/tmp/nafnet_traced.pt")
-print("trace ok")
+# torch 2.13 ha rimosso torch.jit.trace: si esporta un ONNX nuovo dal
+# modulo torch (prima dynamo, poi legacy, da ultimo la trace privata)
+done = False
+try:
+    torch.onnx.export(tm, (x,), "/tmp/nafnet_torch.onnx", opset_version=17,
+                      input_names=["in0"], output_names=["out0"], dynamo=True)
+    print("export onnx dynamo ok")
+    done = True
+except Exception as e:
+    print("export dynamo fallito:", repr(e))
+if not done:
+    try:
+        torch.onnx.export(tm, (x,), "/tmp/nafnet_torch.onnx", opset_version=17,
+                          input_names=["in0"], output_names=["out0"], dynamo=False)
+        print("export onnx legacy ok")
+        done = True
+    except Exception as e:
+        print("export legacy fallito:", repr(e))
+if not done:
+    try:
+        from torch.jit._trace import trace as _trace
+        with torch.no_grad():
+            ts = _trace(tm, (x,))
+        ts.save("/tmp/nafnet_traced.pt")
+        print("trace privata torch.jit._trace ok")
+    except Exception as e:
+        print("trace privata fallita:", repr(e))
 PYEOF
-  timeout 1200 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 \
-    || timeout 900 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS]
+  if [ -s nafnet_traced.pt ]; then
+    timeout 1200 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] fp16=1 || true
+    if [ ! -s nafnet_traced.ncnn.param ]; then
+      timeout 900 "$PNNX_BIN" nafnet_traced.pt inputshape=[1,3,$TS,$TS] || true
+    fi
+  fi
+  if [ ! -s nafnet_traced.ncnn.param ] && [ -s nafnet_torch.onnx ]; then
+    timeout 1200 "$PNNX_BIN" nafnet_torch.onnx inputshape=[1,3,$TS,$TS] fp16=1 || true
+    if [ ! -s nafnet_torch.ncnn.param ]; then
+      timeout 900 "$PNNX_BIN" nafnet_torch.onnx inputshape=[1,3,$TS,$TS] || true
+    fi
+  fi
 fi
+echo "== file ncnn prodotti =="
+ls nafnet_*.ncnn.param nafnet_*.ncnn.bin 2>/dev/null || echo "nessun file ncnn"
+echo "== diagnosi: se pnnx e' morto in pass_ncnn, il suo pnnx param esiste comunque =="
+for p in nafnet_fp32 nafnet_torch nafnet_traced; do
+  if [ -s "$p.pnnx.param" ] && [ ! -s "$p.ncnn.param" ]; then
+    echo "-- $p: pnnx param senza ncnn param =="
+    echo "-- istogramma dei tipi (primi 50) --"
+    awk 'NR>2 {print $1}' "$p.pnnx.param" | sort | uniq -c | sort -rn | head -50
+    SZ=$(wc -c < "$p.pnnx.param")
+    echo "$p.pnnx.param: $SZ bytes"
+    if [ "$SZ" -le 900000 ]; then
+      cp "$p.pnnx.param" "$REPO_DIR/deblur_pnnx_param.txt"
+    else
+      head -c 500000 "$p.pnnx.param" > "$REPO_DIR/deblur_pnnx_param.txt"
+      echo "" >> "$REPO_DIR/deblur_pnnx_param.txt"
+      echo "... TRONCATO: il param era piu' grande di 900KB ..." >> "$REPO_DIR/deblur_pnnx_param.txt"
+      echo "" >> "$REPO_DIR/deblur_pnnx_param.txt"
+      tail -c 300000 "$p.pnnx.param" >> "$REPO_DIR/deblur_pnnx_param.txt"
+    fi
+    echo "pnnx param di $p copiato nel repo per la diagnosi"
+    break
+  fi
+done
 progress "4/5 pnnx ok"
 
 echo "== controllo layer pnnx non convertiti nel param =="
-for f in nafnet_fp32.ncnn.param nafnet_traced.ncnn.param; do
+for f in nafnet_fp32.ncnn.param nafnet_torch.ncnn.param nafnet_traced.ncnn.param; do
   if [ -s "$f" ]; then
     echo "-- $f --"
     grep -n "pnnx" "$f" | head -30 || echo "nessun layer pnnx: conversione pulita"
@@ -588,6 +658,8 @@ done
 echo "== [5/5] impacchettamento negli assets dell'app =="
 if [ -s nafnet_fp32.ncnn.param ] && [ -s nafnet_fp32.ncnn.bin ]; then
   SRC=nafnet_fp32
+elif [ -s nafnet_torch.ncnn.param ] && [ -s nafnet_torch.ncnn.bin ]; then
+  SRC=nafnet_torch
 elif [ -s nafnet_traced.ncnn.param ] && [ -s nafnet_traced.ncnn.bin ]; then
   SRC=nafnet_traced
 else
