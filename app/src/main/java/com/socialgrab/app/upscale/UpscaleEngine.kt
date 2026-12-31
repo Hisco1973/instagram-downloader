@@ -174,7 +174,11 @@ object UpscaleEngine {
     suspend fun rendi4k(
         context: Context,
         photoPath: String,
-        onStatus: (String) -> Unit = {}
+        onStatus: (String) -> Unit = {},
+        // v1.2.10 (richiesta di Ale, urlata a ragione): se il deblur e'
+        // morto NON si va avanti in silenzio: l'app chiede e decide Ale.
+        // false = annulla tutto il 4K
+        chiediSenzaDeblur: suspend (String) -> Boolean = { false }
     ): File? = withContext(Dispatchers.Default) {
         val report = compat(context)
         if (!report.compatible) {
@@ -198,8 +202,10 @@ object UpscaleEngine {
             onStatus("Modello 4K non caricato (vedi log)")
             return@withContext null
         }
-        // v1.2.6: il deblur c'e' SOLO se la CI e' riuscita a convertire e
-        // impacchettare il modello NAFNet; se manca si va avanti senza
+        // v1.2.10 (richiesta di Ale: "se il deblur non parte deve dirmelo,
+        // decido io se continuare"): il deblur morto NON si salta in
+        // silenzio. L'app si ferma e chiede: continuare con upscale +
+        // micro-contrasto o annullare tutto. Solo Ale decide.
         var deblurReady = false
         val dparam = withContext(Dispatchers.IO) { ensureDeblur(context) }
         if (dparam != null) {
@@ -209,7 +215,21 @@ object UpscaleEngine {
         if (deblurReady) {
             AppLogger.log(TAG, "deblur NAFNet attivo: catena completa deblur -> upscale -> micro-contrasto")
         } else {
-            AppLogger.log(TAG, "deblur non disponibile in questo APK: catena upscale -> micro-contrasto")
+            val motivo = if (dparam != null) {
+                runCatching { UpscaleNative.deblurFailReason() }.getOrDefault("caricamento non riuscito")
+            } else {
+                "modello deblur non presente nel pacchetto"
+            }
+            AppLogger.log(TAG, "deblur NON disponibile: " + motivo)
+            val continua = chiediSenzaDeblur(
+                "Il deblur non funziona (" + motivo + ").\n\nContinuo lo stesso con upscale 4x + micro-contrasto?"
+            )
+            if (!continua) {
+                AppLogger.log(TAG, "4K annullato da Ale: il deblur non c'e', niente catena")
+                onStatus("4K annullato: il deblur non è disponibile")
+                return@withContext null
+            }
+            AppLogger.log(TAG, "Ale ha deciso: continuo SENZA deblur (catena upscale -> micro-contrasto)")
         }
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
         // FIX v1.2.2: lettura blindata (runCatching prende anche gli Error,
@@ -240,7 +260,19 @@ object UpscaleEngine {
                     AppLogger.log(TAG, "deblur completato")
                 } else {
                     runCatching { d.recycle() }
-                    AppLogger.log(TAG, "deblur non riuscito: proseguo con la foto originale")
+                    // v1.2.10: anche un deblur che muore QUI viene detto ad Ale
+                    val motivo = runCatching { UpscaleNative.deblurFailReason() }.getOrDefault("").ifBlank { "elaborazione non riuscita" }
+                    AppLogger.log(TAG, "deblur non riuscito: " + motivo)
+                    val continua = chiediSenzaDeblur(
+                        "Il deblur si è fermato durante l'elaborazione (" + motivo + ").\n\nContinuo con upscale 4x + micro-contrasto sulla foto originale?"
+                    )
+                    if (!continua) {
+                        src.recycle()
+                        AppLogger.log(TAG, "4K annullato da Ale dopo il fallimento del deblur")
+                        onStatus("4K annullato: il deblur non è disponibile")
+                        return@withContext null
+                    }
+                    AppLogger.log(TAG, "continuo SENZA deblur per scelta di Ale")
                 }
             }
         }

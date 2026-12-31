@@ -58,6 +58,16 @@ object UpscaleNative {
     external fun loadDeblur(paramPath: String, binPath: String): Boolean
 
     /**
+     * v1.2.10: motivo per cui il deblur non e' disponibile (crash di ncnn
+     * durante il caricamento, rifiuto di ncnn ecc.): finisce nel dialog
+     * che chiede ad Ale se continuare senza deblur.
+     */
+    fun deblurFailReason(): String =
+        runCatching { load(); nativeDeblurFailReason() }.getOrDefault("motivo sconosciuto")
+
+    private external fun nativeDeblurFailReason(): String
+
+    /**
      * v1.2.6: deblur NAFNet a dimensione fissa: [bitmapOut] gia' creata
      * grande quanto [bitmapIn]. Tile da 192 con prepadding 32.
      */

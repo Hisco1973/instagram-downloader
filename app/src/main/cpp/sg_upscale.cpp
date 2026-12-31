@@ -18,13 +18,16 @@
 #include <ncnn/gpu.h>
 #include <ncnn/mat.h>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <vector>
 #include <fcntl.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
 #include <ucontext.h>
+#include <sys/syscall.h>
 
 #define LOG_TAG "RENDI4K"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -37,10 +40,26 @@ static std::atomic<int> g_tilesDone{0};
 static std::atomic<int> g_tilesTotal{0};
 static bool g_loaded = false;
 
-// v1.2.6: secondo modello, il deblur NAFNet
-static ncnn::Net g_debNet;
-static std::mutex g_debMutex;
+// v1.2.6: secondo modello, il deblur NAFNet.
+// v1.2.10: e' un PUNTATORE: ogni tentativo di caricamento usa una Net
+// NUOVA; dopo un crash quella vecchia resta leakata DI PROPOSITO e non
+// viene mai piu' toccata (ripulirla potrebbe crashare di nuovo)
+static ncnn::Net* g_debNet = nullptr;
 static bool g_debLoaded = false;
+// v1.2.10: guardia anti-crash del deblur (v1.2.9: SIGSEGV dentro ncnn al
+// load del modello pnnx, fault 0x1c, tre volte su tre, l'app moriva al
+// click del 4K). Caricamento e inferenza viaggiano sotto
+// sigsetjmp/siglongjmp: un crash torna al wrapper, il deblur viene
+// avvelenato e l'app VIVE. Continuare senza deblur lo decide Ale con un
+// dialog, non noi in silenzio.
+static sigjmp_buf g_debLoadJmp;
+static sigjmp_buf g_debRunJmp;
+static volatile sig_atomic_t g_debLoadGuard = 0;
+static volatile sig_atomic_t g_debRunGuard = 0;
+static volatile int g_guardTid = 0;
+static bool g_debPoisoned = false;
+// v1.2.10: motivo dell'ultimo fallimento del deblur, finisce nel dialog
+static char g_debFail[256] = {'\0'};
 // v1.2.6: fase corrente, scritta nel rapporto di crash (dice se era
 // deblur, upscale o micro-contrasto quando e' morto)
 static const char* g_phase = "upscale";
@@ -79,6 +98,18 @@ static void sg_write_hex(int fd, unsigned long v) {
 }
 
 static void sg_crash_handler(int sig, siginfo_t* info, void* uctx) {
+    // v1.2.10: crash dentro una zona sorvegliata del deblur? si torna al
+    // wrapper (SOLO se il crash e' nello stesso thread della guardia: un
+    // longjmp dal thread sbagliato e' un disastro)
+    if ((g_debLoadGuard || g_debRunGuard) && (int) syscall(SYS_gettid) == g_guardTid) {
+        if (g_debLoadGuard) {
+            g_debLoadGuard = 0;
+            siglongjmp(g_debLoadJmp, 1);
+        } else {
+            g_debRunGuard = 0;
+            siglongjmp(g_debRunJmp, 1);
+        }
+    }
     if (g_crashPath[0] != '\0') {
         int fd = open(g_crashPath, O_CREAT | O_TRUNC | O_WRONLY, 0600);
         if (fd >= 0) {
@@ -168,32 +199,83 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-// v1.2.6: carica il modello deblur NAFNet convertito da pnnx. I nomi dei
-// blob dipendono dal convertitore (pnnx chiama in0/out0, i modelli storici
-// data/output): li provo tutti e se fallisce loggo i nomi REALI per debug
+// v1.2.10: carica il modello deblur NAFNet convertito da pnnx. Il modello
+// della v1.2.9 faceva SIGSEGV dentro ncnn al load (fault 0x1c) e l'app
+// moriva appena Ale toccava "Rendi 4K": nessuno aveva mai aperto quel file
+// con una ncnn prima di lui. Ora ogni tentativo viaggia sotto la guardia
+// anti-crash e con configurazioni progressive (vulkan+fp16, vulkan+fp32,
+// cpu): se una configurazione avvelena ncnn si passa alla prossima. Se
+// TUTTE falliscono il deblur e' "morto": il motivo finisce nel dialog di
+// Ale (deblurFailReason) e la catena continua SOLO se lui vuole. Niente
+// mutex qui: la guardia salta i distruttori e il 4K e' single-flight.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
-    std::lock_guard<std::mutex> lk(g_debMutex);
     if (g_debLoaded) return JNI_TRUE;
+    if (g_debPoisoned) {
+        LOGE("deblur gia' avvelenato in questo processo: niente secondo tentativo");
+        return JNI_FALSE;
+    }
     const char* p = env->GetStringUTFChars(jParam, nullptr);
     const char* b = env->GetStringUTFChars(jBin, nullptr);
-    g_debNet.opt.use_vulkan_compute = true;
-    g_debNet.opt.use_fp16_packed = true;
-    g_debNet.opt.use_fp16_storage = true;
-    g_debNet.opt.use_fp16_arithmetic = false;
-    g_debNet.opt.use_int8_storage = false;   // v1.2.7: idem, niente int8 sul deblur
-    g_debNet.opt.use_int8_arithmetic = false;
-    bool ok = g_debNet.load_param(p) == 0 && g_debNet.load_model(b) == 0;
+    struct Cfg { bool vulkan; bool fp16s; const char* name; };
+    const Cfg cfgs[3] = {
+        { true,  true,  "vulkan+fp16" },
+        { true,  false, "vulkan+fp32" },
+        { false, false, "cpu" },
+    };
+    bool ok = false;
+    for (int i = 0; i < 3 && !ok; i++) {
+        g_phase = "load deblur";
+        LOGI("deblur: provo il caricamento %s", cfgs[i].name);
+        snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", cfgs[i].name);
+        ncnn::Net* net = new ncnn::Net();
+        net->opt.use_vulkan_compute = cfgs[i].vulkan;
+        net->opt.use_fp16_packed = cfgs[i].vulkan;
+        net->opt.use_fp16_storage = cfgs[i].fp16s;
+        net->opt.use_fp16_arithmetic = false;
+        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
+        net->opt.use_int8_arithmetic = false;
+        g_guardTid = (int) syscall(SYS_gettid);
+        if (sigsetjmp(g_debLoadJmp, 1) == 0) {
+            g_debLoadGuard = 1;
+            bool loaded = net->load_param(p) == 0 && net->load_model(b) == 0;
+            g_debLoadGuard = 0;
+            if (loaded) {
+                g_debNet = net;
+                g_debLoaded = true;
+                g_debFail[0] = '\0';
+                ok = true;
+                LOGI("modello deblur NAFNet caricato (%s)", cfgs[i].name);
+            } else {
+                LOGE("deblur: caricamento %s rifiutato da ncnn", cfgs[i].name);
+                int shown = 0;
+                for (const auto& blob : net->blobs()) {
+                    if (shown++ >= 10) break;
+                    LOGE("  blob: %s", blob.name.c_str());
+                }
+                delete net;
+            }
+        } else {
+            // crash dentro ncnn catturato dalla guardia: la Net avvelenata
+            // resta leakata DI PROPOSITO (toccarla di nuovo e' rischioso)
+            g_debLoadGuard = 0;
+            snprintf(g_debFail, sizeof(g_debFail), "crash di ncnn durante il caricamento %s", cfgs[i].name);
+            LOGE("deblur: CRASH durante il caricamento %s, passo alla prossima configurazione", cfgs[i].name);
+        }
+    }
     env->ReleaseStringUTFChars(jParam, p);
     env->ReleaseStringUTFChars(jBin, b);
-    g_debLoaded = ok;
-    if (ok) {
-        LOGI("modello deblur NAFNet caricato (vulkan)");
-    } else {
-        LOGE("loadDeblur fallito, blob del modello:");
-        for (const auto& blob : g_debNet.blobs()) LOGE("  blob: %s", blob.name.c_str());
+    if (!ok) {
+        g_debPoisoned = true;
+        LOGE("deblur non caricabile in nessuna configurazione: %s", g_debFail);
     }
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// v1.2.10: il motivo per cui il deblur e' morto, finisce nel dialog di Ale
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeDeblurFailReason(JNIEnv* env, jobject) {
+    return env->NewStringUTF(g_debFail[0] != '\0' ? g_debFail : "motivo sconosciuto");
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -333,12 +415,36 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
 // convert_deblur.sh): OGNI tile viaggia a dimensione fissa TS x TS, anche
 // quelli di bordo, riempiendo per replicazione dal buffer pad. Un tile di
 // bordo piu' piccolo farebbe sbagliare i reshape interni del grafo.
+static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad);
+
+// v1.2.10: wrapper con la guardia anti-crash attorno ALLA inferenza del
+// deblur: un crash qui (per esempio dentro Vulkan) non ammazza piu' l'app,
+// il deblur viene avvelenato e la catena prosegue SOLO se Ale lo dice.
+// Il mutex si prende e si rilascia A MANO perche' il longjmp salta i
+// distruttori (il rilascio e' legale: siamo nello stesso thread)
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
-    std::lock_guard<std::mutex> runLk(g_runMutex);
+    g_runMutex.lock();
+    if (sigsetjmp(g_debRunJmp, 1) == 0) {
+        g_guardTid = (int) syscall(SYS_gettid);
+        g_debRunGuard = 1;
+        jboolean r = deblurBitmapInner(env, bmpIn, bmpOut, tilesize, prepad);
+        g_debRunGuard = 0;
+        g_runMutex.unlock();
+        return r;
+    }
+    g_debRunGuard = 0;
+    g_runMutex.unlock();
+    g_debPoisoned = true;
+    snprintf(g_debFail, sizeof(g_debFail), "crash di ncnn durante il deblur della foto");
+    LOGE("deblur: CRASH durante l'inferenza, deblur disattivato per questa sessione");
+    return JNI_FALSE;
+}
+
+static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
     g_phase = "deblur";
-    if (!g_debLoaded) {
+    if (!g_debLoaded || g_debNet == nullptr) {
         LOGE("modello deblur non caricato");
         return JNI_FALSE;
     }
@@ -435,8 +541,10 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
             in.substract_mean_normalize(nullptr, norm);
             ncnn::Mat outm;
             {
-                std::lock_guard<std::mutex> netLk(g_debMutex);
-                ncnn::Extractor ex = g_debNet.create_extractor();
+                // v1.2.10: niente lock qui: la guardia anti-crash salta i
+                // distruttori e un mutex morto a meta' inferenza resterebbe
+                // bloccato per sempre (il 4K e' single-flight per design)
+                ncnn::Extractor ex = g_debNet->create_extractor();
                 bool fed = false;
                 for (const char* nm : {"in0", "data", "input"}) {
                     if (ex.input(nm, in) == 0) { fed = true; break; }
