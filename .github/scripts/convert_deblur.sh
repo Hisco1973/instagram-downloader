@@ -375,7 +375,7 @@ print("chirurgia B: riferimento fp32 pronto", o1.shape)
 PYEOF
 progress "3f-B riferimento ok"
 
-echo "== [3f] fase C (costruzione conv-ones: Pad + Conv kernel ones) =="
+echo "== [3f] fase C (costruzione conv-ones: Conv kernel ones con pad interno) =="
 timeout 600 python3 - <<'PYEOF'
 import json
 import shutil
@@ -386,7 +386,7 @@ from onnx import numpy_helper, helper
 meta = json.load(open("/tmp/cs_meta.json"))
 if not meta:
     shutil.copy("/tmp/nafnet_fp32.onnx", "/tmp/nafnet_surgery.onnx")
-    print("chirurgia C: nessun CumSum da sostituire, copio il modello tale e quale")
+    print("chirurgia C: nessun CumSum da sostituire, copio il modello tal quale")
     raise SystemExit(0)
 m = onnx.load("/tmp/nafnet_fp32.onnx")
 g = m.graph
@@ -411,26 +411,23 @@ for idx, e in enumerate(meta):
     else:
         raise SystemExit("chirurgia C: axis " + str(axis) + " non spaziale (shape " + str(dims) + ")")
     tag = "cs" + str(idx)
-    # cumsum lungo un asse spaziale = Pad con D-1 zeri prima + Conv per-canale kernel ones D.
-    # 2 nodi per CumSum: il grafo resta leggero come il modello originale che pnnx
-    # converte in ~3 minuti (lo scan da 28 nodi per CumSum faceva esplodere la
-    # RAM di pnnx: run #213 morta a 1m42s senza log)
+    # cumsum lungo un asse spaziale = Conv per-canale kernel ones D con pad
+    # D-1 PRIMA dell'asse: UN SOLO nodo per CumSum, il pad sta DENTRO il Conv.
+    # Con il Pad separato pnnx stampava 72 warning fallback batch axis e il
+    # forward ncnn si fermava.
     if axis == 2:
-        pads = [0, 0, D - 1, 0, 0, 0, 0, 0]
         wshape = [C, 1, D, 1]
+        cpads = [D - 1, 0, 0, 0]
     else:
-        pads = [0, 0, 0, D - 1, 0, 0, 0, 0]
         wshape = [C, 1, 1, D]
-    add_init(np.array(pads, dtype=np.int64), tag + "_pd")
+        cpads = [0, D - 1, 0, 0]
     add_init(np.ones(wshape, dtype=np.float32), tag + "_w")
-    pd_out = tag + "_pdo"
     nodes = [
-        helper.make_node("Pad", [e["input"], tag + "_pd"], [pd_out], mode="constant"),
-        helper.make_node("Conv", [pd_out, tag + "_w"], e["output"], group=C, name=tag + "_conv"),
+        helper.make_node("Conv", [e["input"], tag + "_w"], e["output"], group=C, pads=cpads, name=tag + "_conv"),
     ]
     repl.append(nodes)
     if idx < 3 or idx == len(meta) - 1:
-        print("chirurgia C: CumSum", idx, "axis", axis, "dims", dims, "-> Pad + Conv ones", wshape)
+        print("chirurgia C: CumSum", idx, "axis", axis, "dims", dims, "-> Conv ones", wshape, "pads", cpads)
 
 final_nodes = []
 ci = 0
@@ -445,7 +442,7 @@ if ci != len(meta):
 del g.node[:]
 g.node.extend(final_nodes)
 onnx.save(m, "/tmp/nafnet_surgery.onnx")
-print("chirurgia C: sostituiti", ci, "CumSum con Pad + Conv ones")
+print("chirurgia C: sostituiti", ci, "CumSum con Conv ones a pad interno")
 PYEOF
 progress "3f-C conv-ones ok"
 

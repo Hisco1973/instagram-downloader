@@ -4,10 +4,10 @@
 // SIGSEGV dentro ncnn al load (fault 0x1c) sul telefono di Ale, e nessuno
 // aveva mai aperto quel file con una ncnn prima di lui. Si usa la build
 // linux della STESSA versione: se qui non carica, non finisce nell'APK.
-// v1.2.10c: pnnx chiama i blob del grafo a modo suo e l'app cerca in0/out0.
-// Il tool scopre i blob input/output LEGGENDO la net caricata (producer e
-// consumer di ogni blob, zero supposizioni sul formato del param), li
-// RINOMINA a in0/out0 direttamente nel param degli assets e ricarica.
+// v1.2.10c: scopre i blob input/output leggendo producer/consumer dei blob
+// della net caricata e li rinomina a in0/out0 nel param degli assets.
+// v1.2.10d: forward PROGRESSIVO blob per blob: il primo blob che non si
+// estrae indica il layer esatto che si ferma, con la sua riga del param.
 #include <ncnn/net.h>
 #include <ncnn/mat.h>
 #include <cmath>
@@ -27,7 +27,6 @@ static void set_opts(ncnn::Net& net) {
     net.opt.use_int8_arithmetic = false;
 }
 
-// sostituisce i due token blob con in0/out0 in TUTTE le righe del param
 static bool rename_tokens(const char* path, const std::string& from_in, const std::string& from_out) {
     std::ifstream in(path);
     if (!in) {
@@ -62,6 +61,23 @@ static bool rename_tokens(const char* path, const std::string& from_in, const st
     return true;
 }
 
+static void print_param_line(const char* path, const std::string& layer_name) {
+    std::ifstream in(path);
+    if (!in) return;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string t1;
+        std::string t2;
+        ls >> t1 >> t2;
+        if (t2 == layer_name) {
+            fprintf(stderr, "riga param del layer: %s\n", line.c_str());
+            return;
+        }
+    }
+    fprintf(stderr, "riga param non trovata per il layer %s\n", layer_name.c_str());
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
         fprintf(stderr, "uso: %s param bin tilesize\n", argv[0]);
@@ -88,8 +104,6 @@ int main(int argc, char** argv) {
     }
     fprintf(stderr, "load_model ok\n");
 
-    // scopri i blob del grafo: input = consumato ma prodotto da nessun layer
-    // (o da un layer Input); output = prodotto ma mai consumato
     std::vector<std::string> inCand;
     std::vector<std::string> outCand;
     {
@@ -118,7 +132,6 @@ int main(int argc, char** argv) {
     const std::string outName = outCand[0];
     fprintf(stderr, "blob grafo: input %s, output %s\n", inName.c_str(), outName.c_str());
 
-    // l'app cerca in0/out0: rinomina nel param e ricarica tutto
     if (inName != "in0" || outName != "out0") {
         fprintf(stderr, "rinomino i blob nel param: %s -> in0, %s -> out0\n", inName.c_str(), outName.c_str());
         if (!rename_tokens(paramPath, inName, outName)) {
@@ -141,6 +154,43 @@ int main(int argc, char** argv) {
         fprintf(stderr, "VERIFICA FALLITA: input(in0) rifiutato\n");
         return 2;
     }
+
+    // forward progressivo: estrai i blob uno a uno, il primo che fallisce
+    // indica il layer colpevole (il producer di quel blob)
+    std::string fail_blob;
+    std::string fail_type;
+    std::string fail_name;
+    std::string ok_name;
+    int ok_w = 0;
+    int ok_h = 0;
+    int ok_c = 0;
+    {
+        const std::vector<ncnn::Blob>& blobs = net.blobs();
+        const std::vector<ncnn::Layer*>& layers = net.layers();
+        for (size_t i = 0; i < blobs.size(); i++) {
+            ncnn::Mat m;
+            if (ex.extract(blobs[i].name.c_str(), m) != 0) {
+                fail_blob = blobs[i].name;
+                if (blobs[i].producer >= 0 && blobs[i].producer < (int) layers.size()) {
+                    fail_type = layers[blobs[i].producer]->type;
+                    fail_name = layers[blobs[i].producer]->name;
+                }
+                break;
+            }
+            ok_name = blobs[i].name;
+            ok_w = m.w;
+            ok_h = m.h;
+            ok_c = m.c;
+        }
+    }
+    if (!fail_blob.empty()) {
+        fprintf(stderr, "VERIFICA FALLITA: il forward si ferma al blob %s (layer %s %s)\n", fail_blob.c_str(), fail_type.c_str(), fail_name.c_str());
+        fprintf(stderr, "ultimo blob ok: %s %dx%dx%d\n", ok_name.c_str(), ok_w, ok_h, ok_c);
+        print_param_line(paramPath, fail_name);
+        return 2;
+    }
+    fprintf(stderr, "forward completo: tutti i %d blob estratti\n", (int) net.blobs().size());
+
     ncnn::Mat out;
     if (ex.extract("out0", out) != 0) {
         fprintf(stderr, "VERIFICA FALLITA: extract(out0) rifiutato\n");
