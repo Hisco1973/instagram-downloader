@@ -47,7 +47,82 @@ class SocialGrabApp : Application() {
             }
             com.socialgrab.app.upscale.UpscaleNative.setCrashReportPath(report.absolutePath)
         }
+        // v1.2.13 (richiesta di Ale): al PRIMO avvio di una versione nuova
+        // l'app si pulisce DA SOLA, come un'installazione pulita MA senza
+        // toccare NEMMENO 1 POST: svuota la cache di Android (la STESSA
+        // del bottone "Svuota cache" nelle impostazioni dell'app) e butta
+        // i modelli 4K/deblur, che si ricaricano FRESCHI dal pacchetto
+        // nuovo al primo "Rendi 4K". Cosi' niente di vecchio si trascina
+        // di aggiornamento in aggiornamento.
+        //
+        // COSA CANCELLA (solo questa whitelist, niente altro):
+        //   1. La cache di Android dell'app (cacheDir, codeCacheDir,
+        //      externalCacheDir): per contratto Android NON contiene MAI
+        //      dati dell'utente, e' fatta apposta per essere svuotata.
+        //   2. filesDir/models (modelli 4K e deblur): si ricopiano DA
+        //      SOLI dagli assets del pacchetto NUOVO al primo uso
+        //      (ensureModel/ensureDeblur ricreano le cartelle e ricopiano).
+        //
+        // COSA NON TOCCA NEANCHE CON UN DITO (garanzia voluta da Ale):
+        //   - l'archivio dei media (filesDir/media): le foto e i video
+        //     scaricati NON vengono nemmeno aperti, nemmeno 1 bit
+        //   - le miniature (filesDir/thumbs)
+        //   - il database della cronologia (Room)
+        //   - le impostazioni (SharedPreferences): si rileggono da zero
+        //     a OGNI avvio, cancellarle servirebbe solo a perdere tema,
+        //     cartelle e account
+        //   - le sessioni Instagram/Threads
+        //   - Download e Galleria del telefono
+        // La funzione non fa NESSUN delete fuori dalla whitelist sopra:
+        // non esiste codice che cancelli media, thumbs, db o prefs.
+        runVersionMigration()
         createNotificationChannels()
+    }
+
+    /**
+     * v1.2.13: pulizia al primo avvio di una versione nuova (cache +
+     * modelli, il resto intatto). Scatta SOLO quando cambia il
+     * versionCode (aggiornamento o prima installazione): negli avvii
+     * normali non fa NULLA, zero tocchi.
+     */
+    private fun runVersionMigration() {
+        val prefs = getSharedPreferences("migration", MODE_PRIVATE)
+        val last = prefs.getInt("last_version_code", -1)
+        val current = com.socialgrab.app.BuildConfig.VERSION_CODE
+        if (last == current) return
+        Thread({
+            val t0 = System.currentTimeMillis()
+            com.socialgrab.app.core.AppLogger.log(
+                "MIGRAZIONE",
+                "primo avvio v" + com.socialgrab.app.BuildConfig.VERSION_NAME +
+                    " (build " + current + ", build precedente " + last + "): svuoto la cache dell'app e butto i modelli vecchi (si ricaricano freschi dal pacchetto nuovo)"
+            )
+            // 1) cache di Android: per definizione mai dati utente
+            runCatching {
+                listOf(cacheDir, codeCacheDir, externalCacheDir).forEach { dir ->
+                    if (dir != null && dir.exists()) {
+                        dir.listFiles()?.forEach { it.deleteRecursively() }
+                    }
+                }
+            }.onFailure {
+                com.socialgrab.app.core.AppLogger.log("MIGRAZIONE", "cache: " + it.message)
+            }
+            // 2) modelli 4K e deblur: ensureModel/ensureDeblur li ricopiano
+            //    dagli assets del pacchetto NUOVO al primo "Rendi 4K"
+            runCatching {
+                java.io.File(filesDir, "models").deleteRecursively()
+            }.onFailure {
+                com.socialgrab.app.core.AppLogger.log("MIGRAZIONE", "modelli: " + it.message)
+            }
+            // NOTA BENE: qui NON si cancella altro. Media (filesDir/media),
+            // miniature, database, impostazioni e sessioni non vengono
+            // toccati: questa funzione non li apre nemmeno.
+            prefs.edit().putInt("last_version_code", current).apply()
+            com.socialgrab.app.core.AppLogger.log(
+                "MIGRAZIONE",
+                "fatta in " + (System.currentTimeMillis() - t0) + " ms: cache svuotata e modelli buttati (si ricaricano da soli), media/database/impostazioni INTATTI"
+            )
+        }, "sg-migrate").start()
     }
 
     private fun createNotificationChannels() {
