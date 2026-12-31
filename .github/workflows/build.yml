@@ -16,6 +16,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # v1.2.11 (ordine di Ale, URLATO: MAI saltare i numeri): la v1.2.12
+      # non autorizzata si cancella SUBITO, appena parte la build, senza
+      # aspettare la fine
+      - name: Cancella SUBITO la v1.2.12 non autorizzata (ordine di Ale)
+        run: |
+          gh release delete "v1.2.12" --yes 2>/dev/null || true
+          if git ls-remote --exit-code --tags origin "v1.2.12" >/dev/null 2>&1; then
+            git push origin --delete "v1.2.12" || true
+          fi
+          echo "v1.2.12 cancellata subito (ordine di Ale)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Imposta JDK 17
         uses: actions/setup-java@v4
         with:
@@ -118,16 +131,6 @@ jobs:
           CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
           echo "$CODE" > version_code.txt
           echo "versionCode della release: $CODE"
-
-      - name: Cancella la v1.2.11 non autorizzata (ordine di Ale)
-        run: |
-          gh release delete "v1.2.11" --yes 2>/dev/null || true
-          if git ls-remote --exit-code --tags origin "v1.2.11" >/dev/null 2>&1; then
-            git push origin --delete "v1.2.11" || true
-          fi
-          echo "pulizia v1.2.11 fatta (se esisteva)"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cancella tag e release precedenti di questa versione
         run: |
