@@ -1,6 +1,12 @@
+[main 6b6fea7] ci: progress start
+ 1 file changed, 3 insertions(+), 24 deletions(-)
 == [1/5] installazione strumenti (torch CPU, onnxruntime, onnx2torch, pnnx) ==
+[main cf7bf04] ci: progress 1/5 pip ok
+ 1 file changed, 3 insertions(+)
 == [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) ==
--rw-r--r-- 1 runner runner 91736251 Dec 31 10:52 /tmp/nafnet.onnx
+-rw-r--r-- 1 runner runner 91736251 Dec 31 15:22 /tmp/nafnet.onnx
+[main 003d860] ci: progress 2/5 modello scaricato
+ 1 file changed, 3 insertions(+)
 == [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito ==
 operatori prima: {'DequantizeLinear': 447, 'Reshape': 516, 'Shape': 327, 'Constant': 3596, 'Gather': 327, 'Mod': 4, 'Sub': 327, 'Unsqueeze': 438, 'Concat': 291, 'Cast': 398, 'ConstantOfShape': 73, 'Slice': 435, 'Transpose': 73, 'Pad': 73, 'Conv': 226, 'ReduceMean': 144, 'Pow': 72, 'Add': 401, 'Sqrt': 72, 'Div': 324, 'Mul': 396, 'CumSum': 72, 'DepthToSpace': 4}
 DequantizeLinear su initializer: 447
@@ -10,7 +16,205 @@ salvato /tmp/nafnet_fp32.onnx: 273129800 byte
 TILE SIZE SCELTO: 384
 verifica numerica: diff media = 0.000283 (valori in [0,1])
 verifica OK: il modello fp32 replica l'originale
-== [3f] chirurgia CumSum -> scan Slice+Pad+Add (ncnn non ha CumSum: causa del crash v1.2.9) ==
-chirurgia: CumSum trovati: 72
-chirurgia: axis -1 non spaziale (shape [1, 64, 384, 384]) in /encoders.0/encoders.0.0/sca/sca.0/CumSum
+[main d81eb44] ci: progress 3/5 dequant ok
+ 1 file changed, 3 insertions(+)
+== [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) ==
+chirurgia A: CumSum trovati: 72
+chirurgia A: meta di 72 CumSum in cs_meta.json
+chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum axis 3 dims [1, 64, 384, 384]
+chirurgia A: esempio: /encoders.0/encoders.0.0/sca/sca.0/CumSum_1 axis 2 dims [1, 64, 384, 384]
+chirurgia A: esempio: /encoders.1/encoders.1.0/sca/sca.0/CumSum axis 3 dims [1, 128, 192, 192]
+[main f173271] ci: progress 3f-A probe+assi ok
+ 1 file changed, 3 insertions(+)
+== [3f] fase B (riferimento fp32 su file) ==
+chirurgia B: riferimento fp32 pronto (1, 3, 384, 384)
+[main c84794f] ci: progress 3f-B riferimento ok
+ 1 file changed, 3 insertions(+)
+== [3f] fase C (costruzione conv-ones: Pad + Conv kernel ones) ==
+chirurgia C: CumSum 0 axis 3 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 1, 384]
+chirurgia C: CumSum 1 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 384, 1]
+chirurgia C: CumSum 2 axis 3 dims [1, 128, 192, 192] -> Pad + Conv ones [128, 1, 1, 192]
+chirurgia C: CumSum 71 axis 2 dims [1, 64, 384, 384] -> Pad + Conv ones [64, 1, 384, 1]
+chirurgia C: sostituiti 72 CumSum con Pad + Conv ones
+[main 4f690e5] ci: progress 3f-C conv-ones ok
+ 1 file changed, 3 insertions(+)
+== [3f] fase D (verifica numerica, processo separato) ==
+chirurgia D: diff media vs fp32 = 0.00000000
+chirurgia D OK: nafnet_fp32.onnx senza CumSum, pronto per pnnx
+[main 303f3c0] ci: progress 3f-D verifica ok
+ 1 file changed, 3 insertions(+)
+== [4/5] fp32 ONNX -> ncnn (pnnx diretto, fp16) ==
+tile size scelto dal modello: 384
+pnnx: /opt/hostedtoolcache/Python/3.12.16/x64/bin/pnnx
+pnnx tentativo 1/3: fp16 (timeout 25 min)
+pnnxparam = nafnet_fp32.pnnx.param
+pnnxbin = nafnet_fp32.pnnx.bin
+pnnxpy = nafnet_fp32_pnnx.py
+pnnxonnx = nafnet_fp32.pnnx.onnx
+ncnnparam = nafnet_fp32.ncnn.param
+ncnnbin = nafnet_fp32.ncnn.bin
+ncnnpy = nafnet_fp32_ncnn.py
+fp16 = 1
+optlevel = 2
+device = cpu
+inputshape = [1,3,384,384]f32
+inputshape2 = 
+customop = 
+moduleop = 
+############# pass_level0 onnx 
+inline_containers ...                 0.03ms
+eliminate_noop ...                   12.93ms
+fold_constants ...                12080.58ms
+canonicalize ...                      4.26ms
+shape_inference ...               13833.48ms
+fold_constants_dynamic_shape ...      8.71ms
+inline_if_graph ...                   0.81ms
+fuse_constant_as_attribute ...        4.69ms
+eliminate_noop_with_shape ...         1.25ms
+┌──────────────────┬──────────┬──────────┐
+│                  │ orig     │ opt      │
+├──────────────────┼──────────┼──────────┤
+│ node             │ 8661     │ 1930     │
+│ initializer      │ 1034     │ 916      │
+│ functions        │ 0        │ 0        │
+├──────────────────┼──────────┼──────────┤
+│ nn module op     │ 0        │ 0        │
+│ custom module op │ 0        │ 0        │
+│ aten op          │ 0        │ 0        │
+│ prims op         │ 0        │ 0        │
+│ onnx native op   │ 8661     │ 1930     │
+├──────────────────┼──────────┼──────────┤
+│ Add              │ 401      │ 257      │
+│ Cast             │ 398      │ 0        │
+│ Concat           │ 291      │ 0        │
+│ Constant         │ 3596     │ 0        │
+│ ConstantOfShape  │ 73       │ 0        │
+│ Conv             │ 298      │ 298      │
+│ DepthToSpace     │ 4        │ 4        │
+│ Div              │ 324      │ 108      │
+│ Gather           │ 327      │ 0        │
+│ Mod              │ 4        │ 0        │
+│ Mul              │ 396      │ 252      │
+│ Pad              │ 145      │ 145      │
+│ Pow              │ 72       │ 72       │
+│ ReduceMean       │ 144      │ 144      │
+│ Reshape          │ 516      │ 0        │
+│ Shape            │ 327      │ 0        │
+│ Slice            │ 435      │ 362      │
+│ Sqrt             │ 72       │ 72       │
+│ Sub              │ 327      │ 216      │
+│ Transpose        │ 73       │ 0        │
+│ Unsqueeze        │ 438      │ 0        │
+└──────────────────┴──────────┴──────────┘
+############# pass_level1 onnx
+############# pass_level2
+############# pass_level3
+open failed
+############# pass_level4
+############# pass_level5
+############# pass_ncnn
+fallback batch axis 233 for operand 14
+fallback batch axis 233 for operand 17
+fallback batch axis 233 for operand 59
+fallback batch axis 233 for operand 62
+fallback batch axis 233 for operand 104
+fallback batch axis 233 for operand 107
+fallback batch axis 233 for operand 149
+fallback batch axis 233 for operand 152
+fallback batch axis 233 for operand 193
+fallback batch axis 233 for operand 196
+fallback batch axis 233 for operand 237
+fallback batch axis 233 for operand 240
+fallback batch axis 233 for operand 281
+fallback batch axis 233 for operand 284
+fallback batch axis 233 for operand 325
+fallback batch axis 233 for operand 328
+fallback batch axis 233 for operand 369
+fallback batch axis 233 for operand 372
+fallback batch axis 233 for operand 413
+fallback batch axis 233 for operand 416
+fallback batch axis 233 for operand 457
+fallback batch axis 233 for operand 460
+fallback batch axis 233 for operand 501
+fallback batch axis 233 for operand 504
+fallback batch axis 233 for operand 545
+fallback batch axis 233 for operand 548
+fallback batch axis 233 for operand 589
+fallback batch axis 233 for operand 592
+fallback batch axis 233 for operand 633
+fallback batch axis 233 for operand 636
+fallback batch axis 233 for operand 677
+fallback batch axis 233 for operand 680
+fallback batch axis 233 for operand 721
+fallback batch axis 233 for operand 724
+fallback batch axis 233 for operand 765
+fallback batch axis 233 for operand 768
+fallback batch axis 233 for operand 809
+fallback batch axis 233 for operand 812
+fallback batch axis 233 for operand 853
+fallback batch axis 233 for operand 856
+fallback batch axis 233 for operand 897
+fallback batch axis 233 for operand 900
+fallback batch axis 233 for operand 941
+fallback batch axis 233 for operand 944
+fallback batch axis 233 for operand 985
+fallback batch axis 233 for operand 988
+fallback batch axis 233 for operand 1029
+fallback batch axis 233 for operand 1032
+fallback batch axis 233 for operand 1073
+fallback batch axis 233 for operand 1076
+fallback batch axis 233 for operand 1117
+fallback batch axis 233 for operand 1120
+fallback batch axis 233 for operand 1161
+fallback batch axis 233 for operand 1164
+fallback batch axis 233 for operand 1205
+fallback batch axis 233 for operand 1208
+fallback batch axis 233 for operand 1249
+fallback batch axis 233 for operand 1252
+fallback batch axis 233 for operand 1293
+fallback batch axis 233 for operand 1296
+fallback batch axis 233 for operand 1337
+fallback batch axis 233 for operand 1340
+fallback batch axis 233 for operand 1382
+fallback batch axis 233 for operand 1385
+fallback batch axis 233 for operand 1429
+fallback batch axis 233 for operand 1432
+fallback batch axis 233 for operand 1476
+fallback batch axis 233 for operand 1479
+fallback batch axis 233 for operand 1523
+fallback batch axis 233 for operand 1526
+fallback batch axis 233 for operand 1570
+fallback batch axis 233 for operand 1573
+pnnx tentativo 1/3 ok
+pnnx diretto su ONNX: ok
+[main d756a5c] ci: progress 4/5 pnnx ok
+ 1 file changed, 3 insertions(+)
+== controllo layer pnnx non convertiti nel param ==
+-- nafnet_fp32.ncnn.param --
+nessun layer pnnx: conversione pulita
+== [5/5] impacchettamento negli assets dell'app ==
+uso: nafnet_fp32.ncnn.param / nafnet_fp32.ncnn.bin
+-rw-r--r-- 1 runner runner 143363476 Dec 31 15:23 nafnet_fp32.ncnn.bin
+-rw-r--r-- 1 runner runner    207141 Dec 31 15:23 nafnet_fp32.ncnn.param
+== deblur pronto: 137M ==
+[main fb0fc43] ci: progress 5/5 assets ok
+ 1 file changed, 3 insertions(+)
+== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire nell'APK ==
+load_param ok: 2437 layer, 2946 blob
+load_model ok
+extract(out0) rifiutato
+find_blob_index_by_name output failed
+Try
+    ex.extract("out0", out0);
+extract(output) rifiutato
+find_blob_index_by_name data failed
+Try
+    ex.input("in0", in0);
+input(data) rifiutato
+find_blob_index_by_name input failed
+Try
+    ex.input("in0", in0);
+input(input) rifiutato
+VERIFICA FALLITA: nessuna coppia input/output accettata (in0/data/input -> out0/output)
+ERRORE: il modello deblur NON supera la verifica ncnn (load o inferenza)
 == contatori pnnx: todo=0 ignore_pnnx=0 ==
