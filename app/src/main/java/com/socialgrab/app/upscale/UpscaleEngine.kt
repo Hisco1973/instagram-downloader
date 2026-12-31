@@ -228,15 +228,15 @@ object UpscaleEngine {
         var deb: Bitmap? = null
         if (deblurReady) {
             onStatus("Deblur: recupero il dettaglio sfocato...")
-            deb = runCatching { Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888) }.getOrNull()
-            if (deb != null) {
-                val ok = runCatching { UpscaleNative.deblurBitmap(src, deb, TILE_DEBLUR, PREPAD_DEBLUR) }.getOrDefault(false)
+            val d = runCatching { Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888) }.getOrNull()
+            if (d != null) {
+                val ok = runCatching { UpscaleNative.deblurBitmap(src, d, TILE_DEBLUR, PREPAD_DEBLUR) }.getOrDefault(false)
                 if (ok) {
-                    work = deb
+                    work = d
+                    deb = d
                     AppLogger.log(TAG, "deblur completato")
                 } else {
-                    runCatching { deb.recycle() }
-                    deb = null
+                    runCatching { d.recycle() }
                     AppLogger.log(TAG, "deblur non riuscito: proseguo con la foto originale")
                 }
             }
@@ -249,16 +249,13 @@ object UpscaleEngine {
             Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
         }.getOrNull()
         if (out == null) {
-            if (deb != null) runCatching { deb.recycle() }
+            deb?.let { b -> runCatching { b.recycle() } }
             src.recycle()
             onStatus("Memoria insufficiente per il 4K di questa foto")
             return@withContext null
         }
         val ok = runCatching { UpscaleNative.upscaleBitmap(work, out, TILE, PREPAD) }.getOrDefault(false)
-        if (deb != null) {
-            runCatching { deb.recycle() }
-            deb = null
-        }
+        deb?.let { b -> runCatching { b.recycle() } }
         src.recycle()
         if (!ok) {
             out.recycle()

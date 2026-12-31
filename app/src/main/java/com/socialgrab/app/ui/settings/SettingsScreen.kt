@@ -361,13 +361,14 @@ fun SettingsScreen(
                 // scope di questa pagina, che viene smontata appena cambi tab:
                 // la coroutine moriva a meta' e il dialog non usciva piu'.
                 // Ora il check vive in UpdateBus e sopravvive al cambio tab
+                val upScope = rememberCoroutineScope()
                 TextButton(onClick = {
                     UpdateBus.checkNow(BuildConfig.VERSION_NAME) { result ->
                         when (result) {
                             is UpdateChecker.CheckResult.UpToDate ->
-                                scope2.launch { snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})") }
+                                upScope.launch { snackbar.showSnackbar("Sei gia' aggiornato (v${result.current}, versionCode ${BuildConfig.VERSION_CODE})") }
                             is UpdateChecker.CheckResult.Failed ->
-                                scope2.launch { snackbar.showSnackbar("Controllo non riuscito: ${result.reason}") }
+                                upScope.launch { snackbar.showSnackbar("Controllo non riuscito: ${result.reason}") }
                             else -> {}
                         }
                     }
