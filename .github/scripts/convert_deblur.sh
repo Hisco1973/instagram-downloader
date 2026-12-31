@@ -322,7 +322,7 @@ echo "== [6/6] verifica ncnn: il modello deve CARICARE e GIRARE prima di finire 
 # tile: se non passa, il modello NON finisce nell'APK (build senza deblur).
 sudo apt-get update -qq >/dev/null 2>&1 || true
 sudo apt-get install -y -qq libvulkan-dev >/dev/null 2>&1 || true
-curl -sSL -o /tmp/ncnnlinux.zip https://github.com/Tencent/ncnn/releases/download/20250503/ncnn-20250503-linux-vulkan.zip
+curl -sSL -o /tmp/ncnnlinux.zip https://github.com/Tencent/ncnn/releases/download/20250503/ncnn-20250503-ubuntu-2404.zip
 rm -rf /tmp/ncnnlinux && mkdir -p /tmp/ncnnlinux
 unzip -q -o /tmp/ncnnlinux.zip -d /tmp/ncnnlinux
 LINUX_LIB=$(find /tmp/ncnnlinux -type d -name lib | head -1)
