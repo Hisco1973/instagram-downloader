@@ -13,11 +13,13 @@ OUT="$(pwd)/app/src/main/assets/models/deblur"
 mkdir -p "$OUT"
 
 echo "== [1/5] installazione strumenti (torch CPU, onnx2torch, pnnx) =="
-pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install --quiet onnx onnx2torch
-# pnnx della STESSA versione della libreria ncnn dentro l'app (20250503):
-# un pnnx piu' nuovo potrebbe emettere layer che il runtime non conosce
-pip install --quiet "pnnx==20250503" || pip install --quiet pnnx
+# pnnx: la 20250503 NON ESISTE su PyPI (log CI: versions ...20250430, 20250530...).
+# Si usa la 20250430, l'ultima PRIMA del runtime ncnn 20250503 dentro l'app:
+# un pnnx piu' VECCHIO del runtime emette solo layer che il runtime conosce
+# SICURAMENTE (mai il contrario)
+pip install --quiet "pnnx==20250430" || pip install --quiet pnnx
 
 echo "== [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) =="
 curl -sSL -o /tmp/nafnet.onnx \
