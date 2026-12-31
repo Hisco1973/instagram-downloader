@@ -1,28 +1,4 @@
-== build 2026-12-31T15:27:45Z ==
-start 15:27:45Z
+== build 2026-12-31T15:34:22Z ==
+start 15:34:22Z
                total        used        free      shared  buff/cache   available
-Mem:           15983        1434       12963          46        1933       14548
-1/5 pip ok 15:28:21Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1437       11276          48        3662       14545
-2/5 modello scaricato 15:28:22Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1395       11228          48        3751       14587
-3/5 dequant ok 15:28:36Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1485       10784          48        4106       14497
-3f-A probe+assi ok 15:28:43Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1694       10307          48        4374       14288
-3f-B riferimento ok 15:28:48Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1820       10177          48        4377       14162
-3f-C conv-ones ok 15:28:51Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2109        9615          48        4651       13873
-3f-D verifica ok 15:28:57Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1781        9935          48        4659       14201
-4/5 pnnx ok 15:29:30Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1733       11489          48        3153       14249
+Mem:           15983         994       13399          47        1940       14988
