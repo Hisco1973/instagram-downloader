@@ -259,7 +259,7 @@ object UpscaleEngine {
         }
         runCatching { UpscaleNative.cleanupGpu() }
         AppLogger.log(TAG, "pulizia GPU di fine 4K (riuscito=" + (result != null) + "): memoria restituita al telefono")
-        result
+        return result
     }
 
     private suspend fun rendi4kBody(
