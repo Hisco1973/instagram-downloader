@@ -68,6 +68,21 @@ static volatile sig_atomic_t g_debLoadGuard = 0;
 static volatile sig_atomic_t g_debRunGuard = 0;
 static volatile int g_guardTid = 0;
 static bool g_debPoisoned = false;
+// v1.2.16 (LA LEZIONE dei due fallimenti): ncnn cacheggia i tensori
+// intermedi negli allocator BLOB A LIVELLO DEVICE, che NON si svuotano MAI
+// da soli: era quello che ammazzava l'upscale dopo il deblur (v1.2.13,
+// "inferenza negata" al tile 0,0). E la distruzione/ricreazione del device
+// Vulkan tra le due operazioni (v1.2.14/.15) ha creato la classe di bug
+// del ricaricamento (SIGSEGV della .14, "inferenza negata" al SECONDO tile
+// della .15: il device ricreato non e' affidabile). SOLUZIONE DEFINITIVA:
+// il device Vulkan resta VIVO per tutto il processo (come nell'era in cui
+// il 4K funzionava, v1.2.5-v1.2.12) e OGNI operazione ha i SUOI allocator
+// dedicati (blob + staging) che si BUTTANO insieme alla Net: la memoria
+// intermedia torna al telefono senza mai toccare il device.
+static ncnn::VkAllocator* g_upBlobAlloc = nullptr;
+static ncnn::VkAllocator* g_upStagingAlloc = nullptr;
+static ncnn::VkAllocator* g_debBlobAlloc = nullptr;
+static ncnn::VkAllocator* g_debStagingAlloc = nullptr;
 // v1.2.15: guardie anti-crash anche per il 4x e per la pulizia GPU (il
 // crash della v1.2.14 partiva proprio dal ricaricamento dopo la pulizia):
 // caricamento, inferenza e pulizia viaggiano sotto sigsetjmp/siglongjmp,
@@ -243,16 +258,34 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
         net->opt.use_fp16_arithmetic = false;
         net->opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
         net->opt.use_int8_arithmetic = false;
+        // v1.2.16: allocator DEDICATI del 4x (niente piu' cache condivisa a
+        // livello device): si buttano insieme alla Net in cleanupGpu
+        ncnn::VkAllocator* blobAlloc = nullptr;
+        ncnn::VkAllocator* stagingAlloc = nullptr;
+        ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+        if (vkdev != nullptr) {
+            blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+            stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+            net->opt.blob_vkallocator = blobAlloc;
+            net->opt.workspace_vkallocator = blobAlloc;
+            net->opt.staging_vkallocator = stagingAlloc;
+        }
         bool ok = net->load_param(p) == 0 && net->load_model(b) == 0;
         env->ReleaseStringUTFChars(jParam, p);
         env->ReleaseStringUTFChars(jBin, b);
         if (ok) {
             // la Net vecchia si butta SOLO adesso che la nuova e' gia'
-            // caricata e valida
+            // caricata e valida; PRIMA la Net, POI i suoi allocator
             delete g_upNet;
             g_upNet = net;
+            delete g_upBlobAlloc;
+            g_upBlobAlloc = blobAlloc;
+            delete g_upStagingAlloc;
+            g_upStagingAlloc = stagingAlloc;
         } else {
             delete net;
+            delete blobAlloc;
+            delete stagingAlloc;
         }
         g_upLoadGuard = 0;
         g_loaded = ok;
@@ -321,13 +354,33 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, j
         net->opt.use_fp16_arithmetic = false;
         net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
         net->opt.use_int8_arithmetic = false;
+        // v1.2.16: allocator DEDICATI anche per il deblur: i suoi tensori
+        // intermedi (centinaia di MB) si buttano con l'allocator DOPO la
+        // corsa, invece di restare appesi nella cache del device
+        ncnn::VkAllocator* blobAlloc = nullptr;
+        ncnn::VkAllocator* stagingAlloc = nullptr;
+        if (cfgs[i].vulkan) {
+            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+            if (vkdev != nullptr) {
+                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+                net->opt.blob_vkallocator = blobAlloc;
+                net->opt.workspace_vkallocator = blobAlloc;
+                net->opt.staging_vkallocator = stagingAlloc;
+            }
+        }
         g_guardTid = (int) syscall(SYS_gettid);
         if (sigsetjmp(g_debLoadJmp, 1) == 0) {
             g_debLoadGuard = 1;
             bool loaded = net->load_param(p) == 0 && net->load_model(b) == 0;
             g_debLoadGuard = 0;
             if (loaded) {
+                delete g_debNet;
                 g_debNet = net;
+                delete g_debBlobAlloc;
+                g_debBlobAlloc = blobAlloc;
+                delete g_debStagingAlloc;
+                g_debStagingAlloc = stagingAlloc;
                 g_debLoaded = true;
                 g_debFail[0] = '\0';
                 ok = true;
@@ -340,6 +393,8 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, j
                     LOGE("  blob: %s", blob.name.c_str());
                 }
                 delete net;
+                delete blobAlloc;
+                delete stagingAlloc;
             }
         } else {
             // crash dentro ncnn catturato dalla guardia: la Net avvelenata
@@ -409,10 +464,14 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateModel(JNIEnv*, job
 // la memoria torna al telefono per le altre operazioni e le altre app.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_nativeCleanupGpu(JNIEnv*, jobject) {
-    // v1.2.15: mutex A MANO e guardia anti-crash anche qui: la pulizia
-    // gira dopo OGNI operazione (riuscita o fallita) e un crash dentro
-    // ncnn::destroy_gpu_instance non deve ammazzare l'app. Il longjmp
-    // salta i distruttori: niente lock_guard, si rilascia a mano.
+    // v1.2.15: mutex A MANO e guardia anti-crash anche qui. Il longjmp salta
+    // i distruttori: niente lock_guard, si rilascia a mano.
+    // v1.2.16: NON SI DISTRUGGE PIU' IL DEVICE VULKAN. Con gli allocator
+    // dedicati per ogni operazione, buttare le Net + i loro allocator
+    // restituisce TUTTA la memoria (pesi + tensori intermedi) senza mai
+    // ricreare il device: la ricreazione era la fabbrica di guasti
+    // (SIGSEGV della v1.2.14, "inferenza negata" al secondo tile della
+    // v1.2.15). Il device resta caldo per l'operazione dopo.
     g_netMutex.lock();
     g_phase = "pulizia GPU";
     if (sigsetjmp(g_cleanJmp, 1) == 0) {
@@ -425,15 +484,22 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeCleanupGpu(JNIEnv*, jobject)
         }
         g_debNet = nullptr;
         g_debLoaded = false;
-        // v1.2.15: il 4x e' un PUNTATORE: si butta la Net INTERA. Ricaricare
-        // DENTRO la stessa Net era il crash della v1.2.14 (d->vkdev stale)
+        if (!g_debPoisoned) {
+            delete g_debBlobAlloc;
+            delete g_debStagingAlloc;
+        }
+        g_debBlobAlloc = nullptr;
+        g_debStagingAlloc = nullptr;
         delete g_upNet;
         g_upNet = nullptr;
+        delete g_upBlobAlloc;
+        g_upBlobAlloc = nullptr;
+        delete g_upStagingAlloc;
+        g_upStagingAlloc = nullptr;
         g_loaded = false;
-        ncnn::destroy_gpu_instance();
         g_cleanGuard = 0;
         g_netMutex.unlock();
-        LOGI("pulizia GPU: Net buttate, device Vulkan e cache ncnn restituiti al telefono");
+        LOGI("pulizia GPU: Net e allocator buttati, memoria restituita al telefono (device Vulkan caldo per la prossima)");
         return JNI_TRUE;
     }
     // crash durante la pulizia: l'app VIVE. Le Net possono essere a meta'
@@ -442,7 +508,11 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeCleanupGpu(JNIEnv*, jobject)
     // morta. Il 4x si ricarica dal pacchetto alla prossima richiesta.
     g_cleanGuard = 0;
     g_debNet = nullptr;
+    g_debBlobAlloc = nullptr;
+    g_debStagingAlloc = nullptr;
     g_upNet = nullptr;
+    g_upBlobAlloc = nullptr;
+    g_upStagingAlloc = nullptr;
     g_debLoaded = false;
     g_loaded = false;
     g_netMutex.unlock();
@@ -557,10 +627,16 @@ static jboolean upscaleBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, j
                 int inRc = ex.input("data", in);
                 int exRc = (inRc == 0) ? ex.extract("output", outm) : -1;
                 if (inRc != 0 || exRc != 0) {
-                    LOGE("extract fallito al tile %d,%d", tx, ty);
+                    // v1.2.16: il CODICE di ritorno esatto di ncnn finisce
+                    // nel log di Ale: -100 = allocazione Vulkan fallita,
+                    // -1 = blob mancante, numeri piccoli negativi = VkResult
+                    // del driver (-2 = memoria esaurita, -4 = device perso).
+                    // Col log di prima ("inferenza negata" senza codice) era
+                    // caccia alla cieca
+                    LOGE("extract fallito al tile %d,%d: inRc=%d exRc=%d", tx, ty, inRc, exRc);
                     snprintf(g_upFail, sizeof(g_upFail),
-                             "inferenza Vulkan del tile %d,%d fallita (%s): ncnn non e' riuscito a calcolare il pezzo di foto",
-                             tx, ty, (inRc != 0) ? "input rifiutato dal modello" : "inferenza negata");
+                             "inferenza Vulkan del tile %d,%d fallita (%s, rc=%d): ncnn non e' riuscito a calcolare il pezzo di foto",
+                             tx, ty, (inRc != 0) ? "input rifiutato dal modello" : "inferenza negata", exRc);
                     okAll = false;
                     break;
                 }
@@ -689,7 +765,18 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
             delete g_debNet;
             g_debNet = nullptr;
             g_debLoaded = false;
-            LOGI("deblur: pesi liberati dalla GPU prima dell'upscale (120 MB restituiti)");
+            // v1.2.16: si buttano anche gli allocator DEDICATI del deblur:
+            // e' QUI che i tensori intermedi (centinaia di MB nella cache
+            // blob) tornano al telefono, PRIMA che l'upscale parta. Il
+            // device Vulkan NON si tocca: resta caldo, l'upscale lo usa
+            // subito senza ricreare niente (era il giro vizioso della
+            // v1.2.14/.15: distruggere e ricreare il device creava piu'
+            // casini di quanti ne risolvesse)
+            delete g_debBlobAlloc;
+            g_debBlobAlloc = nullptr;
+            delete g_debStagingAlloc;
+            g_debStagingAlloc = nullptr;
+            LOGI("deblur: pesi e allocator liberati dalla GPU prima dell'upscale (memoria intermedia restituita)");
         }
         g_debRunGuard = 0;
         g_runMutex.unlock();

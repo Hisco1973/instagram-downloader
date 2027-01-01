@@ -98,6 +98,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.socialgrab.app.core.AppLogger
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -767,6 +768,26 @@ fun MediaViewerDialog(
                                 }
                             }
                             .graphicsLayer {
+                                // v1.2.16 (Ale: "l'onda non parte non si
+                                // vede", ENNESIMA volta): due colpi d'ascia
+                                // sul layer che disegna l'onda.
+                                // 1) CompositingStrategy.Offscreen: il layer
+                                // vive in un buffer dedicato e il RenderEffect
+                                // AGSL non puo' essere scartato
+                                // dall'ottimizzatore di composizione.
+                                // 2) Il layer si ri-registra a OGNI tick:
+                                // le uniform dello shader mutano 30 volte al
+                                // secondo ma le proprieta' del layer restano
+                                // identiche, e Compose NON ridisegna un layer
+                                // le cui proprieta' non cambiano: l'onda
+                                // restava congelata al primo fotogramma (e
+                                // il primo fotogramma era spesso VUOTO, la
+                                // foto non era ancora caricata: per questo
+                                // non si vedeva MAI NIENTE). Il micro-toggle
+                                // di rotationX (0.0001 gradi, invisibile)
+                                // forza il re-record del layer a ogni tick
+                                // e la shader riparte con le uniform fresche.
+                                compositingStrategy = CompositingStrategy.Offscreen
                                 scaleX = cmpScale
                                 scaleY = cmpScale
                                 translationX = cmpOffX
@@ -786,6 +807,10 @@ fun MediaViewerDialog(
                                     waveShader.setFloatUniform("amp", amp)
                                     waveShader.setFloatUniform("w", size.width.coerceAtLeast(1f))
                                     waveShader.setFloatUniform("h", size.height.coerceAtLeast(1f))
+                                    // v1.2.16: re-record forzato del layer (il
+                                    // toggle invisibile di rotationX): senza
+                                    // questo la shader girava UNA volta sola
+                                    rotationX = if ((waveTime * 30f).toInt() % 2 == 0) 0.0001f else 0.0002f
                                     if (!waveLogged[0]) {
                                         waveLogged[0] = true
                                         AppLogger.log(
