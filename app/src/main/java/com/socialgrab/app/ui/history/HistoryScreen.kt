@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
@@ -97,6 +98,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.socialgrab.app.data.ContentEntity
 import com.socialgrab.app.data.ContentStatus
+import com.socialgrab.app.data.ContentType
 import com.socialgrab.app.data.Platform
 import com.socialgrab.app.ui.ManualSiteActivity
 import com.socialgrab.app.ui.components.AddLinksDialog
@@ -658,6 +660,10 @@ fun HistoryScreen(
                 viewModel.addMediaPathAfter(content.id, originale, newPath) { updated ->
                     detail = updated
                 }
+            },
+            onCheckUpdates = {
+                viewModel.checkProfileUpdates(content)
+                detail = null
             }
         )
     }
@@ -880,7 +886,9 @@ private fun DetailDialog(
     onRecoverName: () -> Unit,
     // v1.2.6: registra la foto 4K nel post aperto della Cronologia
     // v1.2.12: riceve anche l'originale: la 4K va SUBITO DOPO
-    onAddMediaPath: (originale: String, nuova: String) -> Unit
+    onAddMediaPath: (originale: String, nuova: String) -> Unit,
+    // v1.2.19 (richiesta di Ale): "Controlla aggiornamenti" sul profilo
+    onCheckUpdates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var viewer by remember { mutableStateOf<String?>(null) }
@@ -902,6 +910,9 @@ private fun DetailDialog(
     var showAddLinks by remember { mutableStateOf(false) }
     // v1.1.62 (richiesta di Ale): "Prova coi siti" dal post aperto senza file
     var showSites by remember { mutableStateOf(false) }
+    // v1.2.19 (richiesta di Ale): sezione del profilo aperta nel dettaglio
+    // (chip Post/Storie/Evidenze/Profilo), come nel riquadro della Home
+    var profileSection by remember { mutableStateOf<String?>(null) }
 
     fun doSave(paths: List<String>, folder: String?) {
         onSaveToGallery(paths, { msg ->
@@ -925,6 +936,11 @@ private fun DetailDialog(
     val files = remember(content.localPaths) {
         content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }
     }
+    // v1.2.19: file della sezione del profilo aperta (la griglia mostra solo
+    // quelli; viewer e "Scarica tutto" continuano a vedere TUTTI i file)
+    val gridFiles = if (content.contentType == ContentType.PROFILE && profileSection != null) {
+        files.filter { it.contains("/" + profileSection + "/") }
+    } else files
     val thumbsDir = remember(content.id) {
         File(File(context.filesDir, "thumbs"), content.id.toString())
     }
@@ -1055,6 +1071,22 @@ private fun DetailDialog(
                         onClick = onReload,
                         label = { Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)) }
                     )
+                    // v1.2.19 (richiesta di Ale): "Controlla aggiornamenti"
+                    // sul profilo gia' salvato: ri-scan, i file gia' presenti
+                    // non si riscaricano e la notifica dice quanti sono NUOVI
+                    if (content.contentType == ContentType.PROFILE &&
+                        content.status == ContentStatus.SAVED_LOCALLY
+                    ) {
+                        AssistChip(
+                            onClick = onCheckUpdates,
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.CloudDownload, null, Modifier.size(16.dp))
+                                    Text(" Controlla aggiornamenti")
+                                }
+                            }
+                        )
+                    }
                     // FIX v1.1.23 (richiesta di Ale): pulsante con ETICHETTA
                     // per aprire il post nell'app corrispondente (Instagram,
                     // Threads, TikTok): prima era solo l'aeroplanino senza
@@ -1264,13 +1296,46 @@ private fun DetailDialog(
                         }
                     }
                 } else {
+                    // v1.2.19 (richiesta di Ale): divisione del profilo in
+                    // Post/Storie/Evidenze/Profilo anche nel DETTAGLIO
+                    if (content.contentType == ContentType.PROFILE) {
+                        val sezioni = listOf("posts", "stories", "highlights", "profile")
+                        val etichette = mapOf(
+                            "posts" to "Post", "stories" to "Storie",
+                            "highlights" to "Evidenze", "profile" to "Profilo"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = profileSection == null,
+                                onClick = { profileSection = null },
+                                label = {
+                                    Text("Tutti (" + files.size + ")", style = MaterialTheme.typography.labelSmall)
+                                }
+                            )
+                            sezioni.forEach { sec ->
+                                val n = files.count { it.contains("/" + sec + "/") }
+                                if (n > 0) {
+                                    FilterChip(
+                                        selected = profileSection == sec,
+                                        onClick = { profileSection = if (profileSection == sec) null else sec },
+                                        label = {
+                                            Text(etichette[sec] + " (" + n + ")", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(files, key = { it }) { path ->
+                        items(gridFiles, key = { it }) { path ->
                             val thumb = File(thumbsDir, File(path).nameWithoutExtension + ".jpg")
                             MediaGridItem(
                                 path = path,

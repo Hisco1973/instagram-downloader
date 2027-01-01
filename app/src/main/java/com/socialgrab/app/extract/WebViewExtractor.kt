@@ -2231,6 +2231,21 @@ class WebViewExtractor(private val context: Context) {
                         if (submitted.get()) {
                             val siteHost = try { java.net.URI(siteUrl).host?.lowercase() } catch (e: Exception) { null }
                             val navHost = try { java.net.URI(navUrl).host?.lowercase() } catch (e: Exception) { null }
+                            // v1.2.19 (log 16:55, storia @hitthedoll): il proxy dei media
+                            // di storysaver e' un SOTTOdominio del sito (scontent2.storysaver.net/
+                            // download-video/...): la navigazione non finiva nel ramo "altro
+                            // dominio" (l'endsWith scatta) e la pagina moriva sul proxy senza
+                            // catturare niente. Se naviga verso un sottodominio con un URL
+                            // che e' un risultato di download, si cattura e si blocca.
+                            if (siteHost != null && navHost != null && navHost != siteHost &&
+                                navHost.endsWith("." + siteHost) && isDownloaderResultUrl(navUrl)
+                            ) {
+                                AppLogger.log("SITI", "Media catturato dalla navigazione (proxy del sito): " + navUrl.take(140))
+                                downloadUrls.add(navUrl)
+                                lastCaptureAt.set(System.currentTimeMillis())
+                                if (!collectAll && done.compareAndSet(false, true)) latch.countDown()
+                                return true
+                            }
                             if (siteHost != null && navHost != null && navHost != siteHost && !navHost.endsWith("." + siteHost)) {
                                 // v1.1.62 (log 23:00:14): il click del bottone download
                                 // naviga verso il CDN del sito (dl.snapcdn.app): prima la
@@ -2465,7 +2480,10 @@ class WebViewExtractor(private val context: Context) {
             // con qualcosa DOPO il segmento o con un query param di contenuto.
             val path = noQuery.substringAfter("://", "").substringAfter('/', "")
             val segs = path.split('/').filter { it.isNotEmpty() }
-            val idx = segs.indexOfFirst { it == "download" || it == "dl" || it == "media" || it == "file" || it == "proxy" || it == "get" }
+            // v1.2.19 (log 16:55): il proxy di storysaver serve i media da
+            // /download-video/...: il segmento ESATTO "download" non matchava
+            // e il media veniva scartato dal filtro di rete
+            val idx = segs.indexOfFirst { it == "download" || it.startsWith("download-") || it == "dl" || it.startsWith("dl-") || it == "media" || it == "file" || it == "proxy" || it == "get" }
             if (idx >= 0) {
                 val hasAfter = idx < segs.size - 1
                 val q = lower.substringAfter('?', "")

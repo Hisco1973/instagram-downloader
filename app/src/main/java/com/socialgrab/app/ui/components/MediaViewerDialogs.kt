@@ -545,6 +545,11 @@ fun MediaViewerDialog(
         // Trascinamento verso il basso per chiudere (swipe-down dismiss)
         var dismissDrag by remember { mutableFloatStateOf(0f) }
         var dismissAlpha by remember { mutableFloatStateOf(1f) }
+        // v1.2.19 (richiesta di Ale): mentre il 2x del video e' TENUTO
+        // PREMUTO, il gesto swipe-down/up per chiudere non deve partire:
+        // il dito che si muove sopra/sotto mentre si tiene il 2x non deve
+        // trascinarsi dietro la foto per chiuderla
+        var videoHold2x by remember { mutableStateOf(false) }
 
         Box(
             modifier = Modifier
@@ -591,7 +596,7 @@ fun MediaViewerDialog(
                             // FIX v1.1.30 (Ale: trascinare la foto SOPRA
                             // deve chiudere come verso il basso): il gesto
                             // scatta in ENTRAMBE le direzioni verticali
-                            if (!isVertical && scale <= 1f && upResult == null && !upBusy &&
+                            if (!isVertical && scale <= 1f && upResult == null && !upBusy && !videoHold2x &&
                                 abs(dragY) > 20.dp.toPx() && abs(dragY) > abs(dragX)
                             ) {
                                 isVertical = true
@@ -633,7 +638,8 @@ fun MediaViewerDialog(
                     barTotalPx = barTotalPx,
                     controlsVisible = controlsVisible,
                     onToggleControls = { controlsVisible = !controlsVisible },
-                    onControlsAlive = { controlsAliveTick++ }
+                    onControlsAlive = { controlsAliveTick++ },
+                    onHold2x = { videoHold2x = it }
                 )
             }
 
@@ -1035,7 +1041,8 @@ private fun ViewerPage(
     barTotalPx: Float,
     controlsVisible: Boolean,
     onToggleControls: () -> Unit,
-    onControlsAlive: () -> Unit
+    onControlsAlive: () -> Unit,
+    onHold2x: (Boolean) -> Unit = {}
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -1166,6 +1173,7 @@ private fun ViewerPage(
                     } == null
                     if (!held || aborted) return@awaitEachGesture
                     holdSide = if (sideRight) 2 else 1
+                    onHold2x(true)
                     // v1.1.73 (richiesta di Ale): una volta partito, il 2x e'
                     // ATTACCATO al dito finche' non lo alzi: muovere il dito
                     // NON lo stacca e NON sposta il video (i movimenti li
@@ -1181,6 +1189,7 @@ private fun ViewerPage(
                         e.changes.forEach { it.consume() }
                     }
                     holdSide = 0
+                    onHold2x(false)
                 }
             }
             .pointerInput(path) {

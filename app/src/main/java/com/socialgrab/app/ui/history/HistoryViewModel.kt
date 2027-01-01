@@ -314,6 +314,32 @@ class HistoryViewModel : ViewModel() {
     }
 
     /**
+     * v1.2.19 (richiesta di Ale): "Controlla aggiornamenti" sul record di un
+     * profilo gia' salvato (dal dettaglio in Cronologia): ri-scan del profilo
+     * sullo STESSO record mantenendo i file che ci sono gia' (niente doppioni:
+     * il manifest li salta), e il worker notifica quanti file NUOVI sono
+     * arrivati (o "niente di nuovo").
+     */
+    fun checkProfileUpdates(content: ContentEntity) {
+        viewModelScope.launch {
+            val giaInCorso = contents.value.any {
+                it.id == content.id && (
+                    it.status == ContentStatus.QUEUED ||
+                        it.status == ContentStatus.EXTRACTING ||
+                        it.status == ContentStatus.DOWNLOADING
+                    )
+            }
+            if (giaInCorso) return@launch
+            repo.updateExtraction(
+                content.id, ContentStatus.QUEUED, null, content.localPaths, content.thumbnailPath,
+                content.contentType, content.caption, content.author,
+                content.postedAt, content.likes, false
+            )
+            DownloadScheduler.enqueue(SocialGrabApp.get(), content.id, content.originalUrl)
+        }
+    }
+
+    /**
      * v1.1.51 (richiesta di Ale): pulsante "RIPROVA TUTTI" nella sezione dei
      * non scaricati: rimette in coda TUTTI i post in errore in un colpo, il
      * primo parte subito e gli altri dietro in coda, come il singolo Riprova.

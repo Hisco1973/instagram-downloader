@@ -67,7 +67,8 @@ data class ProfileScan(
  *    404 c'e' dal 29/12). Si usa la catena GraphQL WEB che fa il browser
  *    loggato (stessa di instaloader 4.16, attiva a ottobre 2026): token
  *    fb_dtsg/lsd/av dalla home -> ricerca utente (doc_id 26347858941511777)
- *    -> metadati profilo (doc_id 25980296051578533) -> feed post
+ *    -> metadati profilo (doc_id 27937681195819736, v1.2.19: il 25980296051578533 e' stato
+ *    chiuso da Meta a gennaio 2027, "GraphQL document not found") -> feed post
  *    (doc_id 29104886249145907, "after" come cursore). web_profile_info
  *    resta SOLO come fallback d'emergenza.
  *  - THREADS: il GraphQL anonimo vecchio (doc_id 6232751443445612, senza
@@ -222,7 +223,7 @@ object ProfileGrabber {
             put("__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider", false)
             put("__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider", false)
         }
-        val data = igGraphql(session, tokens, "25980296051578533", variables, "https://www.instagram.com/")
+        val data = igGraphql(session, tokens, "27937681195819736", variables, "https://www.instagram.com/")
             ?: return null
         return data.optJSONObject("data")?.optJSONObject("user")
     }
@@ -559,10 +560,16 @@ object ProfileGrabber {
         )
     }
 
-    /** og:image da una pagina Threads (i due ordini di attributi possibili). */
+    /**
+     * og:image da una pagina Threads (i due ordini di attributi possibili).
+     * v1.2.19: il valore va HTML-unescapato: gli URL dei CDN Instagram hanno
+     * le & entizzate (&amp;) e scaricarli cosi' com' fanno beccare un 403
+     * (log 01/01: FOTO_PROFILO caduta 3 volte su 3 per colpa dell'URL sporco).
+     */
     private fun findOgImage(html: String): String? {
-        return Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""").find(html)?.groupValues?.get(1)
+        val url = Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""").find(html)?.groupValues?.get(1)
             ?: Regex("""content=["']([^"']+)["'][^>]*property=["']og:image["']""").find(html)?.groupValues?.get(1)
+        return url?.let { unescapeHtml(it) }
     }
 
     private fun fetchThreadsPage(client: OkHttpClient, pageUrl: String, googlebot: Boolean = false): String {
@@ -592,8 +599,13 @@ object ProfileGrabber {
             .forEach { m ->
                 val raw = m.groupValues[1]
                 if (!raw.contains("like_count")) return@forEach
-                runCatching { JSONObject(JsonUtil.unescape(raw)) }.getOrNull()
-                    ?.let { collectThreadCodes(it, username, out) }
+                // v1.2.19: il blob puo' essere OGGETTO o ARRAY a livello radice
+                // (log 01/01: pagina googlebot piena ma 0 post incorporati perche'
+                // JSONObject() falliva in silenzio sugli array). Decodifico entrambi.
+                val unesc = JsonUtil.unescape(raw)
+                val node: Any? = runCatching { JSONObject(unesc) }.getOrNull()
+                    ?: runCatching { JSONArray(unesc) }.getOrNull()
+                node?.let { collectThreadCodes(it, username, out) }
             }
     }
 
@@ -735,25 +747,34 @@ object ProfileGrabber {
         return null
     }
 
-    /** Raccoglie i codici dei post di QUESTO utente dentro i blob JSON di Threads. */
-    private fun collectThreadCodes(node: Any, username: String, out: MutableList<String>) {
+    /**
+     * Raccoglie i codici dei post dentro i blob JSON di Threads.
+     * v1.2.19: i post dentro "thread_items" sono i post del profilo (repost
+     * inclusi, come fa threads-cli in parsePostsSSR): NON si filtra per
+     * proprietario, altrimenti un blob che struttura "user" diverso butta
+     * via tutto (log 01/01: 934KB di pagina e 0 post). Fuori dai
+     * thread_items resta il filtro per proprietario.
+     */
+    private fun collectThreadCodes(node: Any, username: String, out: MutableList<String>, inThreadItems: Boolean = false) {
         when (node) {
             is JSONObject -> {
                 val code = node.optString("code").takeIf { it.isNotBlank() && it != "null" }
                 val owner = node.optJSONObject("user")?.optString("username")
                     ?.takeIf { it.isNotBlank() && it != "null" }
-                if (code != null && owner == username) {
+                if (code != null && (owner == username || inThreadItems)) {
                     out.add("https://www.threads.com/@$username/post/$code")
                 }
                 node.keys().asSequence().forEach { k ->
                     val child = node.opt(k) ?: return@forEach
-                    if (child is JSONObject || child is JSONArray) collectThreadCodes(child, username, out)
+                    if (child is JSONObject || child is JSONArray) {
+                        collectThreadCodes(child, username, out, inThreadItems || k == "thread_items")
+                    }
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
                     val child = node.opt(i) ?: continue
-                    if (child is JSONObject || child is JSONArray) collectThreadCodes(child, username, out)
+                    if (child is JSONObject || child is JSONArray) collectThreadCodes(child, username, out, inThreadItems)
                 }
             }
         }
@@ -870,6 +891,11 @@ object ProfileGrabber {
 
         data class Lavoro(val url: String, val sezione: String)
         val lavori = mutableListOf<Lavoro>()
+        // v1.2.19 (richiesta di Ale): la FOTO PROFILO e' il PRIMO file del
+        // giro, non l'ultima della coda
+        if (!scan.profilePicUrl.isNullOrBlank()) {
+            lavori.add(Lavoro("FOTO_PROFILO", "profile"))
+        }
         postUrls.forEach { lavori.add(Lavoro(it, "posts")) }
         // v1.2.18: il conteggio storie via API e' morto (reels_media risponde
         // 500 da mesi): da loggati le storie si provano SEMPRE, se non ce ne
@@ -880,9 +906,6 @@ object ProfileGrabber {
         }
         scan.highlights.forEach { h ->
             lavori.add(Lavoro("https://www.instagram.com/stories/highlights/" + h.id + "/", "highlights"))
-        }
-        if (!scan.profilePicUrl.isNullOrBlank()) {
-            lavori.add(Lavoro("FOTO_PROFILO", "profile"))
         }
 
         val failures = mutableListOf<String>()

@@ -505,6 +505,12 @@ class DownloadWorker(
      */
     private suspend fun runProfileJob(recordId: Long, url: String): Result {
         val repo = ContentRepository(applicationContext)
+        // v1.2.19 (richiesta di Ale): per il report "N file nuovi / niente di
+        // nuovo" quando si ri-scarica un profilo (Controlla aggiornamenti):
+        // si fotografano i file GIA' salvati nel record prima di partire
+        val pathsPrima = runCatching {
+            (repo.getById(recordId)?.localPaths ?: emptyList()).filter { File(it).exists() }.toSet()
+        }.getOrDefault(emptySet())
         showProgressNotification(recordId.toInt(), "Lettura del profilo in corso...")
         val scan = try {
             com.socialgrab.app.extract.ProfileGrabber.scan(applicationContext, url)
@@ -561,6 +567,9 @@ class DownloadWorker(
         }
         val paths = esito.first
         val failures = esito.second
+        // v1.2.19: quanti file sono ARRIVATI rispetto a quelli che c'erano gia'
+        val nuovi = paths.count { it !in pathsPrima }
+        val deltaInfo = if (pathsPrima.isEmpty()) "" else if (nuovi > 0) " (+" + nuovi + " nuovi)" else " (niente di nuovo)"
         // v1.1.74 (richiesta di Ale): anche per il profilo intero: il record
         // dice se lo scarico ha usato il SUO account (sessione IG per la
         // lettura, o estrazioni dei singoli post coi suoi cookie)
@@ -594,7 +603,7 @@ class DownloadWorker(
             repo.updateFailedItems(recordId, emptyList())
             showDoneNotification(
                 recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
-                "Profilo @" + scan.username + " completo: " + paths.size + " file"
+                "Profilo @" + scan.username + " completo: " + paths.size + " file" + deltaInfo
             )
         } else {
             repo.updateExtraction(
@@ -606,7 +615,7 @@ class DownloadWorker(
             repo.updateFailedItems(recordId, failures)
             showDoneNotification(
                 recordId, SocialGrabApp.NOTIF_DOWNLOAD + recordId.toInt(),
-                "Profilo @" + scan.username + ": " + paths.size + " file (" + failures.size + " non scaricati)"
+                "Profilo @" + scan.username + ": " + paths.size + " file (" + failures.size + " non scaricati)" + deltaInfo
             )
         }
         return Result.success()

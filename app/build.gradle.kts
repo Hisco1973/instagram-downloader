@@ -14,8 +14,8 @@ android {
         applicationId = "com.socialgrab.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 97
-        versionName = "1.2.18"
+        versionCode = 98
+        versionName = "1.2.19"
         // v1.2.0: il motore 4K nativo esiste solo per arm64-v8a
         ndk {
             abiFilters.add("arm64-v8a")
@@ -70,6 +70,14 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        // v1.2.18 (ristampa): le lib native si ESTRAGGONO su disco
+        // all'installazione: il processo deblur e' un esecutivo vero
+        // (libsg_deblur_worker.so) e il padre lo lancia con exec dalla
+        // cartella lib dell'app. Senza questo flag le .so restano solo
+        // dentro l'APK e la exec fallirebbe.
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     lint {

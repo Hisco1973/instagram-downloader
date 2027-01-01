@@ -29,3 +29,20 @@ target_link_libraries(sg_upscale PRIVATE -Wl,--end-group)
 target_link_libraries(sg_upscale PRIVATE vulkan android jnigraphics log)
 # ncnn e' compilata con OpenMP: runtime OpenMP statica del NDK
 target_link_options(sg_upscale PRIVATE -fopenmp -static-openmp)
+
+# v1.2.18 (ristampa): WORKER DEL DEBLUR, esecutivo nativo separato. Il
+# padre (libsg_upscale.so) lo lancia con fork+execv: un processo NUOVO
+# di zecca, perche' il figlio da fork nudo ereditava binder/ART/thread
+# dell'app e il driver Adreno si impallava caricando NAFNet (log
+# 01/01/2027 ore 14:52/14:54). Il nome lib*.so e' obbligatorio: solo
+# cosi' l'APK lo impacchetta e lo estrae nella cartella lib dell'app,
+# l'unico posto da cui un'app puo' fare exec (regola Android 10+).
+add_executable(libsg_deblur_worker.so sg_deblur_worker.cpp)
+target_include_directories(libsg_deblur_worker.so PRIVATE ${NCNN_DIR}/include)
+target_link_libraries(libsg_deblur_worker.so PRIVATE -Wl,--start-group)
+foreach(NCNN_LIB ${NCNN_STATIC_LIBS})
+  target_link_libraries(libsg_deblur_worker.so PRIVATE ${NCNN_LIB})
+endforeach()
+target_link_libraries(libsg_deblur_worker.so PRIVATE -Wl,--end-group)
+target_link_libraries(libsg_deblur_worker.so PRIVATE vulkan android jnigraphics log)
+target_link_options(libsg_deblur_worker.so PRIVATE -fopenmp -static-openmp)

@@ -14,10 +14,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -823,6 +825,21 @@ private fun RecentCard(
                                 }
                             )
                         }
+                    }
+                }
+                // v1.2.19 (richiesta di Ale): "Controlla aggiornamenti" sul
+                // profilo gia' salvato: ri-scan del profilo, i file che ci
+                // sono gia' NON si riscaricano (manifest di dedup) e il
+                // worker notifica quanti file NUOVI sono arrivati (o "niente
+                // di nuovo")
+                if (content.status == ContentStatus.SAVED_LOCALLY) {
+                    TextButton(
+                        onClick = onRetryProfile,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Controlla aggiornamenti", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

@@ -94,6 +94,30 @@ class InstagramExtractor(
         val steps = StringBuilder()
         com.socialgrab.app.core.AppLogger.log("IG", "Estrazione shortcode=$shortcode url=$url")
 
+        // v1.2.19 (decisione di Ale: "anonimo prima, il mio account dopo, ma
+        // senza tornare ai 10 minuti"): UN tentativo anonimo VELOCE con la
+        // pagina del post servita al crawler Google (la SSR contiene i media
+        // completi, e' la stessa pagina che Meta serve per le anteprime dei
+        // link). Se dà i media il download e' ANONIMO e l'account di Ale non
+        // viene toccato; se non dà niente si passa SUBITO al percorso veloce
+        // con la sessione. Niente roulette lenta da 10 minuti.
+        runCatching {
+            val isReel = url.contains("/reel")
+            val botHtml = (if (isReel) fetchPostPageWithUa(shortcode, UA_GOOGLEBOT, "reel") else null)
+                ?: fetchPostPageWithUa(shortcode, UA_GOOGLEBOT)
+            if (!botHtml.isNullOrBlank()) {
+                val botParsed = parsePolarisInHtml(botHtml)
+                    ?: parseSjsBlobs(botHtml, shortcode)
+                    ?: parseGlobalRegex(botHtml, shortcode)
+                if (botParsed != null && botParsed.media.isNotEmpty()) {
+                    com.socialgrab.app.core.AppLogger.log(
+                        "IG", "Anonimo (Googlebot) OK: ${botParsed.media.size} media, l'account di Ale NON usato"
+                    )
+                    return botParsed.copy(usedAccount = false)
+                }
+            }
+            com.socialgrab.app.core.AppLogger.log("IG", "Anonimo (Googlebot): nessun media, passo oltre")
+        }
         // FIX v1.1.21 (richiesta di Ale: "10 minuti con estrazione"): se Ale
         // e' LOGGATO, il percorso veloce e' mediaInfo con la sessione (1-2
         // richieste) e SUBITO la WebView: i metodi anonimi (pagina, graphql,
@@ -1061,24 +1085,29 @@ class InstagramExtractor(
         //   2) reels_media del profilo risolvendo il pk dallo username
         //      (e' quello che fa storysaver: elenca le storie attive)
         //   3) WebView come ultima spiaggia
-        if (!session.isLoggedIn()) {
-            // 1) id del media della storia direttamente dall'URL
-            val storyMediaId = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
-            if (storyMediaId != null) {
-                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: provo API info del media $storyMediaId (come i siti di download)")
-                val viaInfo = runCatching { tryMediaInfo(storyMediaId, withSession = false) }.getOrNull()
-                if (viaInfo != null && viaInfo.media.isNotEmpty()) {
-                    com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login via API info: ${viaInfo.media.size} media")
-                    return ExtractedContent(
-                        viaInfo.media, viaInfo.caption, viaInfo.author, viaInfo.postedAt,
-                        viaInfo.likes, ContentType.STORY
-                    )
-                }
-                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: API info non riuscita")
-            } else {
-                com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login: nell'URL non c'e' l'id del media")
+        // v1.2.19 (log 01/01, storia @hitthedoll persa dalla roulette da 100s
+        // mentre storysaver la aveva): se nell'URL c'e' l'ID del media della
+        // storia (/stories/{user}/{mediaId}) lo chiedo DIRETTAMENTE a mediaInfo,
+        // PRIMA di ogni altra cosa e da loggato COME da sloggato: una richiesta
+        // da ~1s al posto della roulette (reels_media -> pagina -> WebView ->
+        // 3 siti). Il flag usedAccount resta onesto: senza login e' anonimo.
+        val storyIdDirect = Regex("""/stories/[A-Za-z0-9._]+/(\d+)""").find(url)?.groupValues?.get(1)
+        if (storyIdDirect != null) {
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia: id del media nell'URL ($storyIdDirect), provo mediaInfo diretta")
+            val viaId = runCatching {
+                tryMediaInfo(storyIdDirect, withSession = session.isLoggedIn())
+            }.getOrNull()
+            if (viaId != null && viaId.media.isNotEmpty()) {
+                com.socialgrab.app.core.AppLogger.log("IG", "Storia via mediaInfo diretta: ${viaId.media.size} media")
+                return ExtractedContent(
+                    viaId.media, viaId.caption, viaId.author, viaId.postedAt,
+                    viaId.likes, ContentType.STORY, usedAccount = session.isLoggedIn()
+                )
             }
-            // 2) reels_media anonimo del profilo (pk dallo username pubblico)
+            com.socialgrab.app.core.AppLogger.log("IG", "Storia: mediaInfo diretta non riuscita, proseguo coi metodi lunghi")
+        }
+        if (!session.isLoggedIn()) {
+            // 1) reels_media anonimo del profilo (pk dallo username pubblico)
             val viaReels = runCatching { extractStoryViaReelsMedia(url) }.getOrNull()
             if (viaReels != null && viaReels.media.isNotEmpty()) {
                 com.socialgrab.app.core.AppLogger.log("IG", "Storia senza login via reels_media: ${viaReels.media.size} media")
