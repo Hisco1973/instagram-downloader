@@ -186,7 +186,11 @@ fun SettingsScreen(
             }
 
             // v1.2.0 (richiesta di Ale): quadratino della compatibilita' 4K
-            SettingsCard("Rendi 4K e deblur (catena completa)") {
+            // v1.2.14 (richiesta di Ale, 01/01/2027): dentro SOLO i due
+            // modelli col loro dettaglio tecnico, i limiti e le info
+            // telefono. Via la telecronaca (catena, dialog, dove finisce la
+            // foto, ripasso, confronto e onda)
+            SettingsCard("Rendi 4K: i modelli") {
                 val ctx4k = LocalContext.current
                 // FIX v1.2.2: check su thread in background (mai sulla UI)
                 var rep4k by remember { mutableStateOf<UpscaleEngine.CompatReport?>(null) }
@@ -194,51 +198,23 @@ fun SettingsScreen(
                     rep4k = withContext(Dispatchers.Default) { UpscaleEngine.compat(ctx4k) }
                 }
                 Text(
-                    "Il pulsante \"Rendi 4K\" nel viewer porta le foto a 4x di risoluzione col motore ncnn (modello 4x-UltraSharp), tutto sul telefono senza server. Il modello (33 MB) è già DENTRO l'app: il 4K funziona subito, anche senza internet.",
+                    "Il pulsante \"Rendi 4K\" nel viewer elabora le foto col motore ncnn, tutto su GPU (Vulkan), zero download: i modelli sono DENTRO l'app.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("La catena in 3 fasi", style = MaterialTheme.typography.titleSmall)
+                Text("I due modelli", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "1. Deblur: il modello NAFNet (~120 MB, dentro l'app) toglie la sfocatura dalla foto. La prima volta i modelli vengono copiati dal pacchetto dell'app: richiede circa 1 minuto.\n" +
-                        "2. Upscale 4x: la foto sale a 4 volte la risoluzione (es. 1080x1440 diventa 4320x5760).\n" +
-                        "3. Microcontrasto: rifinisce i dettagli. Poi la foto viene salvata.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("Il dialog del deblur", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Al primo \"Rendi 4K\" esce il dialog \"Deblur pronto\" con due scelte: \"Tutto compreso\" (deblur + 4K + microcontrasto) o \"Solo 4K\" (niente deblur). Se il deblur non parte, il dialog dice il perché.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("Dove finisce la foto 4K", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "La foto 4K finisce nell'archivio PRIVATO dell'app e compare come SECONDA foto nel post, subito dopo l'originale (sia in Home che in Cronologia). In Galleria arriva solo se premi \"Scarica\". Durante l'elaborazione il viewer non si chiude (né col tasto indietro né trascinando): la catena dura qualche minuto e va lasciata arrivare in fondo, altrimenti la foto non viene salvata.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("Rifare il 4K su una foto già 4K", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Su una foto già 4K il pulsante \"Rendi 4K\" ricompare: il motore la riconosce e fa il RIPASSO (deblur + microcontrasto alla STESSA grandezza, niente altro 4x). La nuova foto si salva come nome_d.png accanto alla _4k.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("Confronto e onda", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "A fine catena parte il confronto prima/dopo: la barra verticale si trascina con UN dito anche con lo zoom attivo; con DUE dita zoomi e sposti la foto; doppio tap = zoom 2,5x. \"Fine confronto\" salta alla foto 4K nel post. Durante l'elaborazione la foto ondeggia (effetto onda marcato, con banda luminosa che attraversa la foto).",
+                    "UPSCALE: 4x-UltraSharp, ~33 MB. Porta la foto a 4 volte la risoluzione (es. 1080x810 diventa 4320x3240). Gira su GPU in fp32 (niente fp16: i colori restano fedeli alla foto) ed elabora a tile da 128 px.\n" +
+                        "DEBLUR: NAFNet, ~120 MB. Toglie la sfocatura dalla foto prima dell'upscale. Gira su GPU in fp32 ed elabora a tile da 192 px. Viene convertito in formato ncnn dalla CI a ogni build e verificato (prova 6/6) prima della release.\n" +
+                        "Tutti e due dentro l'APK: il 4K funziona anche senza internet. A ogni aggiornamento si ricaricano freschi dal pacchetto nuovo.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("Limiti", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Foto fino a 4 MP per il 4K (oltre non parte), ripasso fino a 24 MP. Termoguardia: se la CPU supera i 43 gradi il 4K si ferma da solo per non cuocere il telefono.",
+                    "Foto fino a 4 MP per il 4K. Termoguardia: se il telefono supera i 43 gradi il 4K si ferma da solo per non cuocersi.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

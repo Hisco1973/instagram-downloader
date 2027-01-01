@@ -235,11 +235,11 @@ fun MediaViewerDialog(
                     AppLogger.log("VIEWER", "onda AGSL: shader compilata, deformazione attiva")
                     s
                 } catch (t: Throwable) {
-                    AppLogger.log("VIEWER", "onda AGSL: compilazione FALLITA (" + t.message + "), resta lo shimmer")
+                    AppLogger.log("VIEWER", "onda AGSL: compilazione FALLITA (" + t.message + "), resta la pulsazione di scala")
                     null
                 }
             } else {
-                AppLogger.log("VIEWER", "onda AGSL: API < 33, resta lo shimmer")
+                AppLogger.log("VIEWER", "onda AGSL: API < 33, resta la pulsazione di scala")
                 null
             }
         }
@@ -253,7 +253,7 @@ fun MediaViewerDialog(
                         .createRuntimeShaderEffect(waveShader, "content")
                         .asComposeRenderEffect()
                 }.onFailure {
-                    AppLogger.log("VIEWER", "onda AGSL: RenderEffect FALLITO (" + it.message + "), resta lo shimmer")
+                    AppLogger.log("VIEWER", "onda AGSL: RenderEffect FALLITO (" + it.message + "), resta la pulsazione di scala")
                 }.getOrNull()
             } else {
                 null
@@ -773,16 +773,14 @@ fun MediaViewerDialog(
                                 translationY = cmpOffY
                                 alpha = if (upBusy) 1f else revealT
                                 if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
-                                    // v1.2.12 (Ale: "si deve vedere MOLTO piu'
-                                    // marcato"): ampiezza proporzionata alla
-                                    // FOTO (5% della sua larghezza) invece di
-                                    // 20px fissi, e la shader riceve w/h per
-                                    // la banda luminosa che la attraversa
-                                    // v1.2.13: w/h mai a zero (la shader e'
-                                    // a prova di NaN) e UNA riga di log la
-                                    // prima volta che l'onda si accende: il
-                                    // prossimo log dice se ha davvero girato
-                                    val ampBase = size.width * 0.05f
+                                    // v1.2.14 (Ale, 01/01/2027: "la foto si deve
+                                    // DEFORMARE, NON 1 onda sola"): ampiezza al
+                                    // 7% della larghezza FOTO, la shader muove i
+                                    // pixel con 5 ONDE SOVRAPPOSTE (niente piu'
+                                    // banda bianca: la deformazione si vede da
+                                    // sola). Il costo resta a 30fps gia' dal
+                                    // driver qui sopra: la GPU del 4K non si tocca
+                                    val ampBase = size.width * 0.07f
                                     val amp = if (upBusy) ampBase else ampBase * (1f - revealT)
                                     waveShader.setFloatUniform("time", waveTime)
                                     waveShader.setFloatUniform("amp", amp)
@@ -792,8 +790,8 @@ fun MediaViewerDialog(
                                         waveLogged[0] = true
                                         AppLogger.log(
                                             "VIEWER",
-                                            "onda AGSL ACCESA: amp=" + amp.toInt() + "px sulla foto " +
-                                                size.width.toInt() + "x" + size.height.toInt() + " (se non si vede, la shader non disegna)"
+                                            "onda AGSL ACCESA: 5 onde deformanti, amp=" + amp.toInt() + "px sulla foto " +
+                                                size.width.toInt() + "x" + size.height.toInt()
                                         )
                                     }
                                     renderEffect = if (amp > 0.5f) waveRenderEffect else null
@@ -805,41 +803,12 @@ fun MediaViewerDialog(
                                 }
                             }
                     )
-                    // v1.2.10 (richiesta di Ale: onda E shimmer INSIEME):
-                    // banda luminosa che attraversa la foto mentre elabora.
-                    // Va su QUALSIASI telefono senza shader: se l'AGSL parte
-                    // si somma all'onda, se non parte la foto non resta mai
-                    // ferma comunque
-                    // v1.2.13 (Ale: "fammi partire sto effetto onda"): lo
-                    // shimmer torna SEMPRE attivo durante il 4K (non solo
-                    // come fallback): se la AGSL non disegna per qualsiasi
-                    // motivo, la foto si MUOVE comunque, garantito
-                    if (upBusy) {
-                        Canvas(
-                            Modifier
-                                .then(
-                                    if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
-                                    else Modifier.fillMaxSize()
-                                )
-                                .align(Alignment.Center)
-                        ) {
-                            val w = size.width
-                            val h = size.height
-                            val t = (waveTime * 0.30f) % 1.8f
-                            val cx = (t - 0.4f) * 1.6f * w
-                            val band = Brush.linearGradient(
-                                colorStops = arrayOf(
-                                    0f to Color.Transparent,
-                                    0.45f to Color.White.copy(alpha = 0.25f),
-                                    0.55f to Color.White.copy(alpha = 0.25f),
-                                    1f to Color.Transparent
-                                ),
-                                start = Offset(cx - w * 0.35f, 0f),
-                                end = Offset(cx + w * 0.35f, h)
-                            )
-                            drawRect(brush = band)
-                        }
-                    }
+                    // v1.2.14 (ordine di Ale, 01/01/2027: "NON una cosa
+                    // bianca che passa in diagonale sopra la foto"): lo
+                    // shimmer a banda bianca e' CANCELLATO per sempre.
+                    // Resta SOLO la deformazione AGSL della foto (e la
+                    // pulsazione di scala come fallback su API < 33): la
+                    // foto si muove da sola, niente piu' veli bianchi sopra.
                     // stato durante l'elaborazione
                     if (upBusy) {
                         Column(
@@ -1632,31 +1601,49 @@ uniform float amp;
 uniform float w;
 uniform float h;
 half4 main(float2 coord) {
-    // v1.2.13 (fix "l'onda non parte non si vede un cazzo"): tutto e'
-    // a prova di NaN. Se w o h valgono 0 anche per un solo frame la
-    // vecchia shader produceva mod(x, 0) = NaN, rendeva la foto
-    // trasparente e sotto si vedeva la foto STATICA del viewer: sembrava
-    // che l'onda non partisse mai. Ora: mai divisioni per zero e i pixel
-    // campionati restano DENTRO la foto (clamp): niente trasparenza, mai.
+    // v1.2.14 (Ale, 01/01/2027: "NON una cosa bianca che passa in
+    // diagonale sopra la foto... si deve vedere la FOTO che si deforma...
+    // NON 1 onda sola"): NIENTE banda luminosa, NIENTE sheen, NIENTE
+    // shimmer: solo lo SPOSTAMENTO dei pixel della foto. 5 ONDE
+    // SOVRAPPOSTE che la deformano contemporaneamente in piu'
+    // direzioni: sembra liquida che prende vita. A prova di NaN: mai
+    // divisioni per zero, i pixel campionati restano DENTRO la foto.
     float wv = max(w, 1.0);
     float hv = max(h, 1.0);
-    float bw = wv * 0.35;
-    float travel = wv + bw * 2.0;
-    float bandX = mod(time * wv * 0.35, travel) - bw;
-    float d = (coord.x - bandX) / bw;
-    float band = exp(-d * d * 3.0);
-    float dx = sin(coord.y * 0.045 + time * 3.2) * amp * (0.45 + band * 2.4);
-    float dy = sin(coord.x * 0.038 - time * 2.6) * amp * (0.35 + band * 1.9);
-    dx += sin(coord.y * 0.013 + time * 1.1) * amp * 0.55;
-    dy += cos(coord.x * 0.011 - time * 0.9) * amp * 0.45;
-    dx += sin(coord.y * 0.09 + time * 5.0) * amp * band * 0.9;
-    dy += cos(coord.x * 0.08 - time * 4.2) * amp * band * 0.7;
+    float2 uv = coord / float2(wv, hv);
+    float t = time;
+
+    float dx = 0.0;
+    float dy = 0.0;
+
+    // ONDA 1: orizzontale ampia, attraversa la foto in verticale
+    dx += sin(uv.y * 6.2831 * 1.5 + t * 2.4) * amp;
+    dy += cos(uv.y * 6.2831 * 1.0 + t * 1.8) * amp * 0.35;
+
+    // ONDA 2: verticale ampia, attraversa la foto in orizzontale
+    dy += sin(uv.x * 6.2831 * 1.8 + t * 2.1 + 1.3) * amp * 0.85;
+    dx += cos(uv.x * 6.2831 * 1.2 + t * 2.7 + 0.6) * amp * 0.30;
+
+    // ONDA 3: diagonale, incrocia le prime due
+    float d = (uv.x + uv.y) * 0.7071;
+    dx += sin(d * 6.2831 * 1.6 + t * 1.9 + 2.8) * amp * 0.65;
+    dy += sin(d * 6.2831 * 1.4 + t * 2.3 + 0.4) * amp * 0.65;
+
+    // ONDA 4: radiale dal centro, la foto RESPIRA
+    float2 c = uv - float2(0.5, 0.5);
+    float r = max(length(c), 0.0001);
+    float ripple = sin(r * 6.2831 * 2.5 - t * 3.2) * amp * 0.55;
+    dx += ripple * (c.x / r);
+    dy += ripple * (c.y / r);
+
+    // ONDA 5: turbolenza fine, il materiale sembra vivo
+    dx += sin(uv.y * 6.2831 * 5.0 + t * 4.6 + uv.x * 3.0) * amp * 0.30;
+    dy += sin(uv.x * 6.2831 * 4.2 + t * 3.9 + uv.y * 2.4) * amp * 0.30;
+
+    // i pixel campionati restano DENTRO la foto: mai trasparenza
     float2 p = coord + float2(dx, dy);
     p.x = clamp(p.x, 0.0, wv - 1.0);
     p.y = clamp(p.y, 0.0, hv - 1.0);
-    half4 c = content.eval(p);
-    float sheen = band * (0.55 + 0.45 * sin(coord.y * 0.02 + time * 3.5));
-    c.rgb = c.rgb * (1.0 + sheen * 0.55) + half3(sheen * 0.20);
-    return c;
+    return content.eval(p);
 }
 """

@@ -332,6 +332,33 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateModel(JNIEnv*, job
     LOGI("4k: stato in memoria invalidato, alla prossima si ricarica davvero");
 }
 
+// v1.2.14 (ordine di Ale, 01/01/2027: "ad ogni operazione PULISCE tutto
+// quello che mette in memoria, riuscita o fallita"): PULIZIA TOTALE.
+// La corsa del deblur lascia nella CACHE dei blob allocator di ncnn
+// centinaia di MB di tensori intermedi fp32 che ncnn NON restituisce MAI
+// a Vulkan: era questo che faceva morire l'upscale al primo tile
+// ("inferenza negata", log di Ale ore 01:42, build 92) e rifiutare ogni
+// loadModel successivo. Qui si butta TUTTO: le due Net, il device Vulkan
+// intero e le sue cache; la prossima operazione riparte con un device
+// VERGINE. Costa 2-3 secondi di ricarica del modello: prezzo giusto,
+// la memoria torna al telefono per le altre operazioni e le altre app.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeCleanupGpu(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lk(g_netMutex);
+    // il deblur avvelenato da un crash NON si tocca (leak di proposito):
+    // si butta solo il puntatore, la Net morta non si distrugge mai
+    if (g_debNet != nullptr && !g_debPoisoned) {
+        delete g_debNet;
+    }
+    g_debNet = nullptr;
+    g_debLoaded = false;
+    g_net.clear();
+    g_loaded = false;
+    ncnn::destroy_gpu_instance();
+    LOGI("pulizia GPU: Net buttate, device Vulkan e cache ncnn restituiti al telefono");
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {

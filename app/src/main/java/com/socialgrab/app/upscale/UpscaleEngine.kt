@@ -50,10 +50,6 @@ object UpscaleEngine {
     // diventerebbe 192 MP = 768 MB di bitmap = OutOfMemory sicuro. Le foto
     // IG/Threads sono tutte sotto 4 MP, quindi non si perde niente
     private const val MAX_MP = 4_000_000L
-    // v1.2.12 (richiesta di Ale): il RIPASSO su una foto gia' 4K non upscala
-    // (stessa grandezza), quindi il limite e' solo la memoria per due bitmap
-    // lato 23 MP: 24 MP e' il tetto (una 4K uscita da una foto IG da 1.5 MP)
-    private const val MAX_MP_RIPASSO = 24_000_000L
 
     /** Esito del controllo compatibilita' del telefono (per il pulsante e per le Impostazioni). */
     data class CompatReport(
@@ -249,6 +245,29 @@ object UpscaleEngine {
         // anche quando CARICA. true = tutto compreso (deblur + upscale +
         // micro-contrasto), false = solo 4K senza deblur
         chiediConDeblur: suspend () -> Boolean = { true }
+    ): File? {
+        // v1.2.14 (ordine di Ale, 01/01/2027: "ad ogni operazione pulisce
+        // tutto quello che mette in memoria, se fallisce pulisce lo
+        // stesso, se riesce pulisce LO STESSO"): OGNI uscita dal 4K, buona
+        // o cattiva, restituisce TUTTA la memoria GPU al telefono: le Net,
+        // il device Vulkan intero e le cache di ncnn (che da sole NON
+        // restituiscono mai niente: era questo che ammazzava l'upscale al
+        // primo tile nel log dell'01/01). La prossima operazione, l'altra
+        // foto e le altre app trovano il telefono pulito.
+        val result = withContext(Dispatchers.Default) {
+            rendi4kBody(context, photoPath, onStatus, chiediSenzaDeblur, chiediConDeblur)
+        }
+        runCatching { UpscaleNative.cleanupGpu() }
+        AppLogger.log(TAG, "pulizia GPU di fine 4K (riuscito=" + (result != null) + "): memoria restituita al telefono")
+        result
+    }
+
+    private suspend fun rendi4kBody(
+        context: Context,
+        photoPath: String,
+        onStatus: (String) -> Unit,
+        chiediSenzaDeblur: suspend (String) -> Boolean,
+        chiediConDeblur: suspend () -> Boolean
     ): File? = withContext(Dispatchers.Default) {
         val report = compat(context)
         if (!report.compatible) {
@@ -261,33 +280,30 @@ object UpscaleEngine {
             onStatus("Telefono troppo caldo (${temp.toInt()} gradi): riprova tra un po'")
             return@withContext null
         }
-        // v1.2.12 (richiesta di Ale, URLATA: "se voglio rifarlo su quella
-        // foto devo poterlo rifare"): se la foto e' GIA' un _4k non si rifà
-        // il 4x (23 MP x 4 = 373 MP = OutOfMemory sicuro): si fa il RIPASSO,
-        // deblur + micro-contrasto alla STESSA grandezza
-        val ripasso = File(photoPath).nameWithoutExtension.contains("_4k")
-        if (ripasso) {
-            AppLogger.log(TAG, "foto gia' 4K: RIPASSO deblur + micro-contrasto, niente upscale")
-            onStatus("Ripasso sulla foto 4K: deblur + micro-contrasto...")
+        // v1.2.14 (ordine di Ale: "l'ho tolto perche' era troppo lento"):
+        // il RIPASSO e' CANCELLATO. Rifare il deblur su una foto gia' 4K
+        // (16x i pixel della foto originale) durava decine di minuti: su
+        // una _4k non si rifà NIENTE, si dice solo che e' gia' 4K
+        if (File(photoPath).nameWithoutExtension.contains("_4k")) {
+            AppLogger.log(TAG, "foto gia' 4K: niente da rifare (ripasso tolto, ordine di Ale)")
+            onStatus("Questa foto e' gia' 4K")
+            return@withContext null
         }
-        onStatus(if (ripasso) "Preparo il modello deblur..." else "Preparo i modelli...")
-        // il modello 4x serve SOLO se non e' un ripasso
-        if (!ripasso) {
-            val param = withContext(Dispatchers.IO) { ensureModel(context) }
-            if (param == null) {
-                onStatus("Modello 4K non pronto (vedi log)")
-                return@withContext null
-            }
-            val bin = File(param.parentFile, BIN_FILE)
-            if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
-                // v1.2.13: il motivo ESATTO del nativo finisce nel log e a
-                // schermo: il "modello non caricato" delle riprove del log
-                // di Capodanno non diceva un cazzo di cosa fosse successo
-                val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
-                AppLogger.log(TAG, "loadModel fallita: $motivoLoad")
-                onStatus("Modello 4K non caricato: $motivoLoad")
-                return@withContext null
-            }
+        onStatus("Preparo i modelli...")
+        val param = withContext(Dispatchers.IO) { ensureModel(context) }
+        if (param == null) {
+            onStatus("Modello 4K non pronto (vedi log)")
+            return@withContext null
+        }
+        val bin = File(param.parentFile, BIN_FILE)
+        if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
+            // v1.2.13: il motivo ESATTO del nativo finisce nel log e a
+            // schermo: il "modello non caricato" delle riprove del log
+            // di Capodanno non diceva un cazzo di cosa fosse successo
+            val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
+            AppLogger.log(TAG, "loadModel fallita: $motivoLoad")
+            onStatus("Modello 4K non caricato: $motivoLoad")
+            return@withContext null
         }
         // v1.2.10 (richiesta di Ale: "se il deblur non parte deve dirmelo,
         // decido io se continuare"): il deblur morto NON si salta in
@@ -307,23 +323,16 @@ object UpscaleEngine {
         }
         // v1.2.12 (richiesta di Ale): la dialog esce SEMPRE, anche quando il
         // deblur CARICA: "Deblur pronto" con Tutto compreso o Solo 4K.
-        // Nel RIPASSO la scelta non esiste: non c'è upscale da saltare, il
-        // ripasso È la passata di deblur
         var solo4kScelto = false
-        if (deblurReady && !ripasso && !chiediConDeblur()) {
+        if (deblurReady && !chiediConDeblur()) {
             deblurReady = false
             solo4kScelto = true
             AppLogger.log(TAG, "Ale ha scelto SOLO 4K: niente deblur in questa passata")
         }
-        // il pezzo di catena che resta se il deblur salta (nel ripasso non
-        // c'e' l'upscale: resta solo il micro-contrasto)
-        val restoCatena = if (ripasso) "il micro-contrasto" else "upscale 4x + micro-contrasto"
+        // il pezzo di catena che resta se il deblur salta
+        val restoCatena = "upscale 4x + micro-contrasto"
         if (deblurReady) {
-            AppLogger.log(
-                TAG,
-                if (ripasso) "deblur NAFNet attivo: RIPASSO deblur -> micro-contrasto (gia' 4K, niente upscale)"
-                else "deblur NAFNet attivo: catena completa deblur -> upscale -> micro-contrasto"
-            )
+            AppLogger.log(TAG, "deblur NAFNet attivo: catena completa deblur -> upscale -> micro-contrasto")
         } else if (solo4kScelto) {
             AppLogger.log(TAG, "catena senza deblur per scelta di Ale: upscale -> micro-contrasto")
         } else {
@@ -352,24 +361,12 @@ object UpscaleEngine {
             return@withContext null
         }
         val mp = src.width.toLong() * src.height.toLong()
-        if (ripasso) {
-            // v1.2.12: nel ripasso niente 4x, quindi il tetto e' solo la
-            // memoria per due bitmap a grandezza foto (24 MP)
-            if (mp > MAX_MP_RIPASSO) {
-                src.recycle()
-                onStatus("Foto troppo grande per il ripasso (${mp / 1_000_000} MP, max 24)")
-                return@withContext null
-            }
-        } else if (mp > MAX_MP) {
+        if (mp > MAX_MP) {
             src.recycle()
             onStatus("Foto troppo grande per il 4K (${mp / 1_000_000} MP, max 4)")
             return@withContext null
         }
-        AppLogger.log(
-            TAG,
-            if (ripasso) "ripasso: ${src.width}x${src.height} resta ${src.width}x${src.height} (deblur=$deblurReady)"
-            else "rendi4k: ${src.width}x${src.height} -> ${src.width * 4}x${src.height * 4} (deblur=$deblurReady)"
-        )
+        AppLogger.log(TAG, "rendi4k: ${src.width}x${src.height} -> ${src.width * 4}x${src.height * 4} (deblur=$deblurReady)")
         // FASE 1/3: deblur NAFNet (stessa dimensione)
         var work: Bitmap = src
         var deb: Bitmap? = null
@@ -404,46 +401,67 @@ object UpscaleEngine {
                 }
             }
         }
-        // FASE 2/3: upscale 4x. Nel RIPASSO si SALTA: la foto e' gia' 4K,
-        // l'output e' la bitmap lavorata dal deblur (o la src se il deblur
-        // e' stato saltato per scelta di Ale o per fallimento)
-        val out: Bitmap
-        if (ripasso) {
-            out = work
-            // se il deblur e' partito, work e' una bitmap NUOVA: la src
-            // non serve piu' e va liberata
-            if (work !== src) src.recycle()
-        } else {
-            onStatus("Upscale 4K (${src.width}x${src.height})...")
-            // FIX v1.2.2: la bitmap di uscita e' 16x i pixel della sorgente: se
-            // la memoria non basta, messaggio chiaro invece di un crash secco
-            val up = runCatching {
-                Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
-            }.getOrNull()
-            if (up == null) {
-                deb?.let { b -> runCatching { b.recycle() } }
-                src.recycle()
-                onStatus("Memoria insufficiente per il 4K di questa foto")
+        // v1.2.14 (ordine di Ale, 01/01/2027: "finisce una roba, PULISCO
+        // MEMORIA, poi parte l'altra"): dopo il deblur si BUTTA il device
+        // Vulkan di ncnn con TUTTE le sue cache (che da sole non
+        // restituiscono MAI la memoria: i tensori intermedi fp32 del deblur
+        // restavano appesi e l'upscale moriva al primo tile, "inferenza
+        // negata", log dell'01/01 ore 01:42), si AVVISA a schermo e nel
+        // log, e il modello 4x si RICARICA in un device PULITO. Costo: 2-3
+        // secondi. Tutto su GPU, stessa velocita', stessa qualita'.
+        // VALE ANCHE per il "Solo 4K" di Ale: i ~120 MB di pesi del deblur
+        // caricati resterebbero sulla GPU a guardare l'upscale (stesso
+        // avvelenamento), quindi si pulisce SEMPRE quando il deblur e'
+        // passato di qui, corso o solo caricato.
+        if (deblurReady || solo4kScelto) {
+            onStatus("Pulizia memoria dopo il deblur...")
+            runCatching { UpscaleNative.cleanupGpu() }
+            AppLogger.log(TAG, "pulizia GPU dopo il deblur: device Vulkan e cache ncnn restituiti al telefono")
+            onStatus("Ricarico il modello 4K (memoria pulita)...")
+            if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
+                val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
+                AppLogger.log(TAG, "loadModel dopo la pulizia fallita: $motivoLoad")
+                onStatus("Modello 4K non caricato dopo la pulizia: $motivoLoad")
                 return@withContext null
             }
-            val ok = runCatching { UpscaleNative.upscaleBitmap(work, up, TILE, PREPAD) }.getOrDefault(false)
+            AppLogger.log(TAG, "modello 4x ricaricato in un Vulkan pulito dopo il deblur")
+        }
+        // FASE 2/3: upscale 4x
+        onStatus("Upscale 4K (${src.width}x${src.height})...")
+        // FIX v1.2.2: la bitmap di uscita e' 16x i pixel della sorgente: se
+        // la memoria non basta, messaggio chiaro invece di un crash secco
+        val up = runCatching {
+            Bitmap.createBitmap(src.width * 4, src.height * 4, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+        if (up == null) {
             deb?.let { b -> runCatching { b.recycle() } }
             src.recycle()
-            if (!ok) {
-                up.recycle()
-                // v1.2.13: il motivo ESATTO che ha dato il nativo finisce
-                // nel log e a schermo: niente piu' "fallita" senza motivo
-                val motivoUp = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
-                AppLogger.log(TAG, "upscaleBitmap fallita: $motivoUp")
-                // v1.2.12 (fix del log di Capodanno): anche il modello 4x si
-                // INVALIDA dopo un fallimento: prima tutto il nativo restava
-                // morto in 20 ms finche' non riavviavi l'app
-                UpscaleNative.invalidateModel()
-                onStatus("Elaborazione 4K non riuscita: $motivoUp")
-                return@withContext null
-            }
-            out = up
+            onStatus("Memoria insufficiente per il 4K di questa foto")
+            return@withContext null
         }
+        val ok = runCatching { UpscaleNative.upscaleBitmap(work, up, TILE, PREPAD) }.getOrDefault(false)
+        deb?.let { b -> runCatching { b.recycle() } }
+        src.recycle()
+        if (!ok) {
+            up.recycle()
+            // v1.2.13: il motivo ESATTO che ha dato il nativo finisce
+            // nel log e a schermo: niente piu' "fallita" senza motivo
+            val motivoUp = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
+            AppLogger.log(TAG, "upscaleBitmap fallita: $motivoUp")
+            // v1.2.12 (fix del log di Capodanno): anche il modello 4x si
+            // INVALIDA dopo un fallimento: prima tutto il nativo restava
+            // morto in 20 ms finche' non riavviavi l'app
+            UpscaleNative.invalidateModel()
+            onStatus("Elaborazione 4K non riuscita: $motivoUp")
+            return@withContext null
+        }
+        val out: Bitmap = up
+        // v1.2.14 (ordine di Ale): finito l'upscale si PULISCE di nuovo:
+        // il device Vulkan e le cache tornano al telefono PRIMA del
+        // micro-contrasto (CPU) e del salvataggio
+        onStatus("Pulizia memoria dopo l'upscale...")
+        runCatching { UpscaleNative.cleanupGpu() }
+        AppLogger.log(TAG, "pulizia GPU dopo l'upscale: device Vulkan e cache ncnn restituiti al telefono")
         // FASE 3/3: micro-contrasto (unsharp + saturazione) sulla foto 4K
         onStatus("Micro-contrasto finale...")
         runCatching { UpscaleNative.microcontrastBitmap(out) }
@@ -451,13 +469,9 @@ object UpscaleEngine {
         // FIX v1.2.12 (bug di Ale: "arriva al 100% ma dov'è la foto?"): il
         // salvataggio di un PNG da 25 MP richiede tempo: lo STATUS lo dice
         // CHIARO, cosi' nessuno chiude il viewer credendo che sia finita
-        onStatus(if (ripasso) "Salvo la foto ripassata (foto grande: richiede un po')..."
-        else "Salvo la foto 4K (foto grande: richiede un po')...")
+        onStatus("Salvo la foto 4K (foto grande: richiede un po')...")
         val base = File(photoPath)
-        // v1.2.12: il ripasso salva come nome_d.png (es. pippo_4k.png ->
-        // pippo_4k_d.png): file NUOVO, cosi' il confronto prima/dopo e
-        // l'inserimento nel post funzionano come per il 4K
-        val suffix = if (ripasso) "_d" else "_4k"
+        val suffix = "_4k"
         var dest = File(base.parentFile, base.nameWithoutExtension + suffix + ".png")
         var i = 1
         while (dest.exists()) {

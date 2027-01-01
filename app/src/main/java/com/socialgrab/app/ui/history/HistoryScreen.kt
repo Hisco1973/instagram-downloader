@@ -620,7 +620,15 @@ fun HistoryScreen(
         )
     }
 
-    detail?.let { content ->
+    detail?.let { snap ->
+        // v1.2.14 (richiesta di Ale, 01/01/2027: "voglio che si carichi
+        // TUTTO in automatico, live"): il dettaglio non mostra piu' la
+        // FOTOGRAFIA dell'entity scattata all'apertura ma l'entity VIVA
+        // del DB, risolta ogni recomposizione dalla lista osservata: se
+        // il post cambia mentre il dialog e' aperto (download che
+        // aggiunge file, "aggiungi link" che ne scarica altri) il
+        // dettaglio si aggiorna DA SOLO, senza uscire e rientrare
+        val content = contents.firstOrNull { it.id == snap.id } ?: snap
         DetailDialog(
             content = content,
             allCategories = allCategories,

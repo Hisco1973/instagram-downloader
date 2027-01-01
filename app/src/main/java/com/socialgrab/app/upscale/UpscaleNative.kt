@@ -120,6 +120,18 @@ object UpscaleNative {
 
     private external fun nativeInvalidateModel()
 
+    /**
+     * v1.2.14 (ordine di Ale): pulizia memoria TOTALE della GPU: butta le
+     * due Net, il device Vulkan intero e le cache di ncnn (che da sole non
+     * restituiscono MAI la memoria). L'app la chiama dopo OGNI operazione
+     * del 4K (deblur, upscale, salvataggio), riuscita o fallita: la
+     * memoria torna al telefono, la prossima operazione riparte pulita.
+     */
+    fun cleanupGpu(): Boolean =
+        runCatching { load(); nativeCleanupGpu() }.getOrDefault(false)
+
+    private external fun nativeCleanupGpu(): Boolean
+
     /** Avanzamento 0..1 dell'upscale in corso. */
     external fun progress(): Float
 

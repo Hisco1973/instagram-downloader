@@ -569,8 +569,22 @@ fun HomeScreen(onOpenHistory: () -> Unit) {
     // e lo zoom con pizzico/doppio tap (richieste di Ale)
     // v1.1.26: swipe tra i file del post, swipe-down per chiudere, rotazione
     viewerPath?.let { _ ->
+        // v1.2.14 (richiesta di Ale, 01/01/2027): anche il viewer della
+        // Home osserva l'entity LIVE del post: i file che arrivano mentre
+        // la foto e' aperta (download in corso, "aggiungi link") si
+        // AGGIUNGONO al pager SUBITO, senza chiudere e riaprire. I file
+        // gia' aperti restano al loro posto: le nuove vanno in coda
+        val liveContent = viewerContent?.let { vc -> recent.firstOrNull { it.id == vc.id } ?: vc }
+        val livePaths = if (liveContent != null) {
+            val nuove = liveContent.localPaths.filter {
+                !it.endsWith("metadata.txt") && File(it).exists() && it !in viewerPaths
+            }
+            if (nuove.isEmpty()) viewerPaths else viewerPaths + nuove
+        } else {
+            viewerPaths
+        }
         MediaViewerDialog(
-            paths = viewerPaths,
+            paths = livePaths,
             initialIndex = viewerIndex,
             onDismiss = { viewerPath = null },
             onDownload = viewerContent?.let { c ->
