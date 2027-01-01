@@ -26,3 +26,6 @@ Mem:           15983        1495       10335          48        4544       14487
 3g simplify ok 22:13:07Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1397       10431          48        4547       14585
+4/5 pnnx ok 22:13:22Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1897        9132          49        5346       14085
