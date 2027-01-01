@@ -314,6 +314,14 @@ struct SgDeblurArena {
     char logPath[512];
     char crashPath[512];
     char reason[256];               // motivo del fallimento, in italiano
+    // v1.2.20: il processo isolato fa ANCHE l'upscale 4x. Il risultato 4x
+    // (fino a 256 MB RGBA) non sta nell'arena da 24 MB: il figlio lo
+    // scrive su un FILE (outPath) e il padre lo rilegge.
+    char upParamPath[512];
+    char upBinPath[512];
+    char outPath[512];
+    volatile uint32_t mode;         // 1 = deblur (come sempre), 2 = upscale 4x
+    volatile uint32_t outW, outH;  // dimensioni del file risultato (4x)
 };
 #define SG_DB_MAGIC   0x53444252u
 // input e output RGBA dell'arena: fino a 6 MP ciascuno (il Rendi 4K
@@ -333,6 +341,9 @@ static bool g_dbAmChild = false;       // true SOLO nella copia del figlio dopo 
 static bool g_parentVulkanTouched = false;
 static char g_debParamPath[512] = {'\0'};
 static char g_debBinPath[512] = {'\0'};
+// v1.2.20: path del modello 4x, passati al figlio per l'upscale isolato
+static char g_upParamPath[512] = {'\0'};
+static char g_upBinPath[512] = {'\0'};
 
 static uint64_t sg_monotonic_ms() {
     struct timespec ts;
@@ -342,6 +353,10 @@ static uint64_t sg_monotonic_ms() {
 
 static bool sg_deblur_load(const char* param, const char* bin);
 static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad);
+static bool sg_up_load(const char* param, const char* bin);
+static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int w, int h,
+                                   int tilesize, int prepad, const char* outPath,
+                                   uint32_t outW, uint32_t outH, SgDeblurArena* a);
 
 // v1.2.19: il loop del processo figlio. Parcheggiato su read() del
 // campanello: un byte = un job nell'arena. Per OGNI job: carica NAFNet
@@ -374,29 +389,58 @@ static void sg_deblur_child_loop(int doorbellFd) {
         __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
         __atomic_store_n(&a->status, 2, __ATOMIC_RELEASE);
-        LOGI("deblur isolato: job %u su %dx%d (%d px, prepad %d)", (unsigned) a->jobSeq, w, h, tilesize, prepad);
+        // v1.2.20: mode 2 = UPSCALE 4x qui dentro (il padre non tocca MAI
+        // piu' Vulkan per l'inferenza: il vkQueueSubmit -4 del log delle
+        // 17:31 era il device del PADRE morto per il reset del driver
+        // scatenato da QUESTO processo sotto carico NAFNet). Il device si
+        // ricrea PRIMA di caricare il 4x: il veleno di NAFNet (matrice
+        // v1.2.11-v1.2.17) non sopravvive alla ricreazione, e qui la
+        // ricreazione e' sicura perche' in questo processo non vive altro.
+        const uint32_t mode = __atomic_load_n(&a->mode, __ATOMIC_RELAXED);
         bool ok = false;
-        if (sg_deblur_load(a->paramPath, a->binPath)) {
-            ok = sg_deblur_pixels(g_dbArenaIn, (uint32_t) (w * 4), g_dbArenaOut, (uint32_t) (w * 4), w, h, tilesize, prepad);
-        }
-        // memoria restituita SUBITO dopo ogni job (ordine di Ale)
-        delete g_debNet;
-        g_debNet = nullptr;
-        delete g_debBlobAlloc;
-        g_debBlobAlloc = nullptr;
-        delete g_debStagingAlloc;
-        g_debStagingAlloc = nullptr;
-        g_debLoaded = false;
-        if (ok) {
-            a->reason[0] = '\0';
-            LOGI("deblur isolato completato");
-        } else {
-            // AUTOCURA: il prossimo job riparte con un device Vulkan
-            // fresco (nel figlio e' sicuro, il 4x non vive qui)
-            LOGE("deblur isolato fallito: %s, ricreo il mio device Vulkan per il prossimo job", g_debFail);
+        if (mode == 2) {
+            LOGI("4x isolato: job %u su %dx%d -> %ux%u (%d px, prepad %d)",
+                 (unsigned) a->jobSeq, w, h, (unsigned) a->outW, (unsigned) a->outH, tilesize, prepad);
             ncnn::destroy_gpu_instance();
             ncnn::create_gpu_instance();
-            strncpy(a->reason, g_debFail, sizeof(a->reason) - 1);
+            if (sg_up_load(a->upParamPath, a->upBinPath)) {
+                ok = sg_upscale_pixels_file(g_dbArenaIn, (uint32_t) (w * 4), w, h, tilesize, prepad,
+                                            a->outPath, a->outW, a->outH, a);
+            }
+            // memoria restituita SUBITO dopo ogni job (ordine di Ale)
+            delete g_upNet;
+            g_upNet = nullptr;
+            delete g_upBlobAlloc;
+            g_upBlobAlloc = nullptr;
+            delete g_upStagingAlloc;
+            g_upStagingAlloc = nullptr;
+            g_loaded = false;
+        } else {
+            LOGI("deblur isolato: job %u su %dx%d (%d px, prepad %d)", (unsigned) a->jobSeq, w, h, tilesize, prepad);
+            if (sg_deblur_load(a->paramPath, a->binPath)) {
+                ok = sg_deblur_pixels(g_dbArenaIn, (uint32_t) (w * 4), g_dbArenaOut, (uint32_t) (w * 4), w, h, tilesize, prepad);
+            }
+            // memoria restituita SUBITO dopo ogni job (ordine di Ale)
+            delete g_debNet;
+            g_debNet = nullptr;
+            delete g_debBlobAlloc;
+            g_debBlobAlloc = nullptr;
+            delete g_debStagingAlloc;
+            g_debStagingAlloc = nullptr;
+            g_debLoaded = false;
+        }
+        const char* fail = (mode == 2) ? g_upFail : g_debFail;
+        if (ok) {
+            a->reason[0] = '\0';
+            LOGI("%s isolato completato", (mode == 2) ? "upscale 4x" : "deblur");
+        } else {
+            // AUTOCURA: il prossimo job riparte con un device Vulkan
+            // fresco (nel figlio e' sicuro: qui non vive altro)
+            LOGE("%s isolato fallito: %s, ricreo il mio device Vulkan per il prossimo job",
+                 (mode == 2) ? "upscale 4x" : "deblur", fail);
+            ncnn::destroy_gpu_instance();
+            ncnn::create_gpu_instance();
+            strncpy(a->reason, fail, sizeof(a->reason) - 1);
             a->reason[sizeof(a->reason) - 1] = '\0';
         }
         __atomic_store_n(&a->status, ok ? 3 : 4, __ATOMIC_RELEASE);
@@ -570,89 +614,39 @@ Java_com_socialgrab_app_upscale_UpscaleNative_progress(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
-    // v1.2.19: il 4x gira nel padre: da qui Vulkan e' inizializzato qui
-    g_parentVulkanTouched = true;
-    // v1.2.15: il mutex si prende e si molla A MANO (niente lock_guard):
-    // la guardia anti-crash salta i distruttori e un RAII qui lascerebbe
-    // il mutex morto per sempre (lezione v1.2.10). Ogni via d'uscita
-    // rilascia a mano.
-    g_netMutex.lock();
-    if (g_loaded) { g_netMutex.unlock(); return JNI_TRUE; }
-    g_phase = "load 4x";
-    if (sigsetjmp(g_upLoadJmp, 1) == 0) {
-        g_guardTid = (int) syscall(SYS_gettid);
-        g_upLoadGuard = 1;
-        const char* p = env->GetStringUTFChars(jParam, nullptr);
-        const char* b = env->GetStringUTFChars(jBin, nullptr);
-        // v1.2.15: Net NUOVA a OGNI caricamento (vedi commento su g_upNet):
-        // e' il fix del SIGSEGV della v1.2.14, la Net vecchia riusava il
-        // device Vulkan freed dalla pulizia. La Net nuova ha d->vkdev NULL
-        // e load_param si aggancia al device VERGINE dell'istanza ricreata.
-        ncnn::Net* net = new ncnn::Net();
-        net->opt.use_vulkan_compute = true;
-        // v1.2.12 (richiesta di Ale: la pelle nel 4K veniva gialla e anemica):
-        // anche l'fp16 storage ricomponeva i pesi sulla GPU, stessa famiglia del
-        // bug int8 della v1.2.7. L'upscale gira in fp32: vulkan resta per la
-        // velocita', i pesi restano interi, i colori restano quelli della foto
-        net->opt.use_fp16_packed = false;
-        net->opt.use_fp16_storage = false;
-        net->opt.use_fp16_arithmetic = false;
-        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
-        net->opt.use_int8_arithmetic = false;
-        // v1.2.16: allocator DEDICATI del 4x (niente piu' cache condivisa a
-        // livello device): si buttano insieme alla Net in cleanupGpu
-        ncnn::VkAllocator* blobAlloc = nullptr;
-        ncnn::VkAllocator* stagingAlloc = nullptr;
-        ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
-        if (vkdev != nullptr) {
-            blobAlloc = new ncnn::VkBlobAllocator(vkdev);
-            stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
-            net->opt.blob_vkallocator = blobAlloc;
-            net->opt.workspace_vkallocator = blobAlloc;
-            net->opt.staging_vkallocator = stagingAlloc;
-        }
-        int rcParam = net->load_param(p);
-        int rcModel = (rcParam == 0) ? net->load_model(b) : -1;
-        bool ok = (rcParam == 0 && rcModel == 0);
-        env->ReleaseStringUTFChars(jParam, p);
-        env->ReleaseStringUTFChars(jBin, b);
-        if (ok) {
-            // la Net vecchia si butta SOLO adesso che la nuova e' gia'
-            // caricata e valida; PRIMA la Net, POI i suoi allocator
-            delete g_upNet;
-            g_upNet = net;
-            delete g_upBlobAlloc;
-            g_upBlobAlloc = blobAlloc;
-            delete g_upStagingAlloc;
-            g_upStagingAlloc = stagingAlloc;
-        } else {
-            delete net;
-            delete blobAlloc;
-            delete stagingAlloc;
-            // v1.2.17: il codice ESATTO del rifiuto finisce nel log
-            LOGE("loadModel rifiutato: load_param=%d load_model=%d", rcParam, rcModel);
-        }
-        g_upLoadGuard = 0;
-        g_loaded = ok;
-        g_netMutex.unlock();
-        if (ok) LOGI("modello 4x-UltraSharp caricato (vulkan, Net nuova)");
-        else {
-            LOGE("loadModel fallito");
-            // v1.2.13: il motivo finisce nel log di Ale (stesso trucco del deblur)
-            snprintf(g_upFail, sizeof(g_upFail),
-                     "caricamento del modello 4x rifiutato da ncnn (memoria Vulkan esaurita?)");
-        }
-        return ok ? JNI_TRUE : JNI_FALSE;
+    // v1.2.20 (IL FIX DECISIVO, log 01/01 ore 17:31: vkQueueSubmit -4 nel
+    // padre): il 4x NON si carica e NON gira piu' nel processo dell'app.
+    // Un reset del driver Adreno ammazza i device Vulkan di TUTTI i
+    // processi: finche' il padre aveva un device, il 4x poteva morire.
+    // Ora il padre non fa MAI inferenza Vulkan: qui si mettono da parte i
+    // path dei file del modello e si controlla che il processo isolato
+    // sia VIVO. Il caricamento vero lo fa il figlio, sul suo Vulkan
+    // (ricreato fresco), quando arriva il job dell'upscale.
+    const char* p = env->GetStringUTFChars(jParam, nullptr);
+    const char* b = env->GetStringUTFChars(jBin, nullptr);
+    if (p) {
+        strncpy(g_upParamPath, p, sizeof(g_upParamPath) - 1);
+        g_upParamPath[sizeof(g_upParamPath) - 1] = '\0';
     }
-    // crash di ncnn durante il caricamento del 4x: l'app VIVE, il 4K
-    // fallisce col motivo chiaro invece di ammazzare il telefono
-    g_upLoadGuard = 0;
-    // la Net nuova e' morta a meta': non si tocca mai piu' (leak di proposito)
-    g_upNet = nullptr;
-    g_netMutex.unlock();
-    LOGE("loadModel: CRASH di ncnn durante il caricamento del 4x, catturato dalla guardia");
-    snprintf(g_upFail, sizeof(g_upFail), "crash di ncnn durante il caricamento del modello 4x");
-    return JNI_FALSE;
+    if (b) {
+        strncpy(g_upBinPath, b, sizeof(g_upBinPath) - 1);
+        g_upBinPath[sizeof(g_upBinPath) - 1] = '\0';
+    }
+    env->ReleaseStringUTFChars(jParam, p);
+    env->ReleaseStringUTFChars(jBin, b);
+    if (g_upParamPath[0] == '\0' || g_upBinPath[0] == '\0') {
+        snprintf(g_upFail, sizeof(g_upFail), "percorso del modello 4x mancante");
+        LOGE("loadModel: %s", g_upFail);
+        return JNI_FALSE;
+    }
+    if (!g_dbSrvReady || (kill(g_dbSrvPid, 0) != 0 && errno == ESRCH)) {
+        g_dbSrvReady = false;
+        snprintf(g_upFail, sizeof(g_upFail), "il processo 4K non e' attivo (riavvia l'app per riaverlo)");
+        LOGE("loadModel: %s", g_upFail);
+        return JNI_FALSE;
+    }
+    LOGI("modello 4x pronto nel processo isolato (pid %d): il padre non tocchera' MAI Vulkan per il 4x", (int) g_dbSrvPid);
+    return JNI_TRUE;
 }
 
 // v1.2.19: il deblur NON si carica piu' nel processo padre (avvelenava
@@ -980,6 +974,214 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
     return JNI_FALSE;
 }
 
+// v1.2.20: UPSCALE 4x NEL PROCESSO ISOLATO (stesso schema del deblur): il
+// padre copia la foto nell'arena, suona il campanello e aspetta. Il figlio
+// ricrea il SUO device Vulkan, carica il 4x, elabora a tile e scrive il
+// risultato (fino a 256 MB RGBA) su un FILE: l'arena da 24 MB non lo puo'
+// contenere. Il padre rilegge il file riga per riga nel bitmap di uscita
+// e lo cancella. Qui il padre fa SOLO copie di memoria e attesa: NESSUN
+// Vulkan, MAI. Un reset del driver non puo' piu' uccidere il 4x perche'
+// in questo processo non c'e' piu' un device da uccidere.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmapIsolated(
+        JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad, jstring jOutPath) {
+    if (tilesize < 16) tilesize = 128;
+    if (prepad < 0) prepad = 0;
+    // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito
+    if (!g_runMutex.try_lock()) {
+        snprintf(g_upFail, sizeof(g_upFail),
+                 "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
+        LOGE("4x isolato: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        return JNI_FALSE;
+    }
+    jboolean result = JNI_FALSE;
+    AndroidBitmapInfo inInfo, outInfo;
+    uint8_t* inPix = nullptr;
+    uint8_t* outPix = nullptr;
+    bool inLocked = false;
+    bool outLocked = false;
+    do {
+        if (g_dbArena == nullptr || !g_dbSrvReady) {
+            snprintf(g_upFail, sizeof(g_upFail), "il processo 4K non e' attivo (riavvia l'app per riaverlo)");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        if (kill(g_dbSrvPid, 0) != 0 && errno == ESRCH) {
+            g_dbSrvReady = false;
+            snprintf(g_upFail, sizeof(g_upFail), "il processo 4K e' morto (riavvia l'app per riaverlo)");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        if (g_upParamPath[0] == '\0' || g_upBinPath[0] == '\0') {
+            snprintf(g_upFail, sizeof(g_upFail), "il modello 4x non e' stato preparato");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        if (AndroidBitmap_getInfo(env, bmpIn, &inInfo) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        if (AndroidBitmap_getInfo(env, bmpOut, &outInfo) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        if (inInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || outInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+            LOGE("bitmap non RGBA_8888");
+            break;
+        }
+        const int w = (int) inInfo.width;
+        const int h = (int) inInfo.height;
+        if ((int) outInfo.width != w * 4 || (int) outInfo.height != h * 4) {
+            LOGE("4x isolato: bitmap out %dx%d attesa %dx%d", (int) outInfo.width, (int) outInfo.height, w * 4, h * 4);
+            break;
+        }
+        if ((size_t) w * h * 4u > SG_DB_IN_BYTES) {
+            snprintf(g_upFail, sizeof(g_upFail), "foto troppo grande per il 4K isolato (%d x %d)", w, h);
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        char outPathLocal[512];
+        outPathLocal[0] = '\0';
+        {
+            const char* op = env->GetStringUTFChars(jOutPath, nullptr);
+            if (op == nullptr || op[0] == '\0') {
+                if (op != nullptr) env->ReleaseStringUTFChars(jOutPath, op);
+                snprintf(g_upFail, sizeof(g_upFail), "percorso del file risultato mancante");
+                LOGE("4x isolato: %s", g_upFail);
+                break;
+            }
+            strncpy(outPathLocal, op, sizeof(outPathLocal) - 1);
+            outPathLocal[sizeof(outPathLocal) - 1] = '\0';
+            env->ReleaseStringUTFChars(jOutPath, op);
+        }
+        if (AndroidBitmap_lockPixels(env, bmpIn, (void**) &inPix) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        inLocked = true;
+        if (AndroidBitmap_lockPixels(env, bmpOut, (void**) &outPix) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        outLocked = true;
+        // copia l'input nell'arena condivisa
+        for (int y = 0; y < h; y++) {
+            memcpy(g_dbArenaIn + (size_t) y * w * 4, inPix + (size_t) y * inInfo.stride, (size_t) w * 4);
+        }
+        SgDeblurArena* a = g_dbArena;
+        a->w = (uint32_t) w;
+        a->h = (uint32_t) h;
+        a->tilesize = (uint32_t) tilesize;
+        a->prepad = (uint32_t) prepad;
+        strncpy(a->paramPath, g_debParamPath, sizeof(a->paramPath) - 1);
+        a->paramPath[sizeof(a->paramPath) - 1] = '\0';
+        strncpy(a->binPath, g_debBinPath, sizeof(a->binPath) - 1);
+        a->binPath[sizeof(a->binPath) - 1] = '\0';
+        strncpy(a->upParamPath, g_upParamPath, sizeof(a->upParamPath) - 1);
+        a->upParamPath[sizeof(a->upParamPath) - 1] = '\0';
+        strncpy(a->upBinPath, g_upBinPath, sizeof(a->upBinPath) - 1);
+        a->upBinPath[sizeof(a->upBinPath) - 1] = '\0';
+        strncpy(a->outPath, outPathLocal, sizeof(a->outPath) - 1);
+        a->outPath[sizeof(a->outPath) - 1] = '\0';
+        strncpy(a->logPath, g_ncnnLogPath, sizeof(a->logPath) - 1);
+        a->logPath[sizeof(a->logPath) - 1] = '\0';
+        strncpy(a->crashPath, g_crashPath, sizeof(a->crashPath) - 1);
+        a->crashPath[sizeof(a->crashPath) - 1] = '\0';
+        a->outW = (uint32_t) (w * 4);
+        a->outH = (uint32_t) (h * 4);
+        a->reason[0] = '\0';
+        a->jobSeq = __atomic_load_n(&a->jobSeq, __ATOMIC_RELAXED) + 1;
+        __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
+        __atomic_store_n(&a->mode, 2, __ATOMIC_RELAXED);
+        __atomic_store_n(&a->status, 1, __ATOMIC_RELEASE);
+        int tilesTotal = 0;
+        for (int ty = 0; ty < h; ty += tilesize)
+            for (int tx = 0; tx < w; tx += tilesize) tilesTotal++;
+        g_tilesTotal = tilesTotal;
+        g_tilesDone = 0;
+        uint8_t bell = 1;
+        if (write(g_dbSrvFd, &bell, 1) != 1) {
+            g_dbSrvReady = false;
+            snprintf(g_upFail, sizeof(g_upFail), "il campanello del processo 4K e' rotto");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        LOGI("4x isolato: job spedito al processo isolato (pid %d, %dx%d -> %dx%d, %d tile)",
+             (int) g_dbSrvPid, w, h, w * 4, h * 4, tilesTotal);
+        const uint64_t startedMs = sg_monotonic_ms();
+        bool done = false;
+        while (!done) {
+            usleep(50000);   // 50 ms tra un check e l'altro
+            const uint32_t st = __atomic_load_n(&a->status, __ATOMIC_ACQUIRE);
+            g_tilesDone = (int) __atomic_load_n(&a->heartbeat, __ATOMIC_RELAXED);
+            if (st == 3 || st == 4) {
+                done = true;
+                break;
+            }
+            // il figlio e' morto? (crash nativo: il rapporto e' nel file crash)
+            int wl = 0;
+            const pid_t wp = waitpid(g_dbSrvPid, &wl, WNOHANG);
+            if (wp == g_dbSrvPid || (wp < 0 && errno == ECHILD)) {
+                g_dbSrvReady = false;
+                char why[96];
+                if (wp == g_dbSrvPid && WIFSIGNALED(wl)) snprintf(why, sizeof(why), "signal %d", WTERMSIG(wl));
+                else if (wp == g_dbSrvPid) snprintf(why, sizeof(why), "codice %d", WEXITSTATUS(wl));
+                else snprintf(why, sizeof(why), "processo scomparso");
+                snprintf(g_upFail, sizeof(g_upFail),
+                         "il processo 4K e' morto (%s): vedi il rapporto crash, riavvia l'app per riaverlo", why);
+                LOGE("4x isolato: %s", g_upFail);
+                break;
+            }
+            // heartbeat fermo da piu' di 3 minuti = figlio bloccato
+            const uint64_t hb = __atomic_load_n(&a->heartbeatMs, __ATOMIC_RELAXED);
+            if (sg_monotonic_ms() - hb > 180000ull) {
+                kill(g_dbSrvPid, SIGKILL);
+                int ignored = 0;
+                waitpid(g_dbSrvPid, &ignored, 0);
+                g_dbSrvReady = false;
+                snprintf(g_upFail, sizeof(g_upFail),
+                         "il processo 4K era bloccato (heartbeat fermo da %llu s): l'ho ammazzato, riavvia l'app",
+                         (unsigned long long) ((sg_monotonic_ms() - hb) / 1000ull));
+                LOGE("4x isolato: %s", g_upFail);
+                break;
+            }
+        }
+        if (!done) break;   // il motivo e' gia' in g_upFail
+        if (__atomic_load_n(&a->status, __ATOMIC_ACQUIRE) == 4) {
+            snprintf(g_upFail, sizeof(g_upFail), "%s",
+                     a->reason[0] != '\0' ? a->reason : "elaborazione 4x non riuscita nel processo isolato");
+            LOGE("4x isolato fallito: %s", g_upFail);
+            break;
+        }
+        // il risultato 4x sta nel file: lo si copia nel bitmap di uscita
+        const int fd = open(outPathLocal, O_RDONLY);
+        if (fd < 0) {
+            snprintf(g_upFail, sizeof(g_upFail), "il processo 4K non ha lasciato il risultato");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        bool readOk = true;
+        const int W = w * 4;
+        const int H = h * 4;
+        for (int y = 0; y < H && readOk; y++) {
+            uint8_t* dst = outPix + (size_t) y * outInfo.stride;
+            const size_t need = (size_t) W * 4;
+            size_t got = 0;
+            while (got < need) {
+                const ssize_t r = read(fd, dst + got, need - got);
+                if (r <= 0) { readOk = false; break; }
+                got += (size_t) r;
+            }
+        }
+        close(fd);
+        unlink(outPathLocal);
+        if (!readOk) {
+            snprintf(g_upFail, sizeof(g_upFail), "il file del risultato 4x e' incompleto");
+            LOGE("4x isolato: %s", g_upFail);
+            break;
+        }
+        madvise(g_dbArenaIn, SG_DB_IN_BYTES, MADV_DONTNEED);
+        madvise(g_dbArenaOut, SG_DB_OUT_BYTES, MADV_DONTNEED);
+        g_tilesDone = g_tilesTotal.load();
+        result = JNI_TRUE;
+        LOGI("upscale 4x completato nel processo isolato (%llu s)",
+             (unsigned long long) ((sg_monotonic_ms() - startedMs) / 1000ull));
+    } while (false);
+    if (outLocked) AndroidBitmap_unlockPixels(env, bmpOut);
+    if (inLocked) AndroidBitmap_unlockPixels(env, bmpIn);
+    g_runMutex.unlock();
+    return result;
+}
+
 // v1.2.6: DEBLUR NAFNet, stessa dimensione. Il modello vuole RGB in [0,1]
 // e restituisce [0,1] (verificato dal demo OpenCV: blobFromImage con scala
 // 0.00392 e swapRB, output rimoltiplicato per 255).
@@ -1208,6 +1410,199 @@ static bool sg_deblur_load(const char* param, const char* bin) {
     return false;
 }
 
+// v1.2.20: caricamento del 4x NEL PROCESSO FIGLIO (stesso schema di
+// sg_deblur_load: vulkan TUTTO fp32, allocator dedicati, cpu come ultima
+// spiaggia). Qui e' sicuro anche senza guardie: un crash ammazza solo il
+// figlio, il padre lo vede con waitpid e lo racconta nel log.
+static bool sg_up_load(const char* param, const char* bin) {
+    if (g_loaded && g_upNet != nullptr) return true;
+    struct Cfg { bool vulkan; const char* name; };
+    const Cfg cfgs[2] = {
+        { true,  "vulkan+fp32" },
+        { false, "cpu" },
+    };
+    for (int i = 0; i < 2; i++) {
+        g_phase = "load 4x";
+        LOGI("4x isolato: provo il caricamento %s", cfgs[i].name);
+        snprintf(g_upFail, sizeof(g_upFail), "caricamento %s non riuscito", cfgs[i].name);
+        ncnn::Net* net = new ncnn::Net();
+        net->opt.use_vulkan_compute = cfgs[i].vulkan;
+        net->opt.use_fp16_packed = false;   // mai fp16 (v1.2.12)
+        net->opt.use_fp16_storage = false;
+        net->opt.use_fp16_arithmetic = false;
+        net->opt.use_int8_storage = false;  // mai int8 (v1.2.7)
+        net->opt.use_int8_arithmetic = false;
+        ncnn::VkAllocator* blobAlloc = nullptr;
+        ncnn::VkAllocator* stagingAlloc = nullptr;
+        if (cfgs[i].vulkan) {
+            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+            if (vkdev != nullptr) {
+                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+                net->opt.blob_vkallocator = blobAlloc;
+                net->opt.workspace_vkallocator = blobAlloc;
+                net->opt.staging_vkallocator = stagingAlloc;
+            }
+        }
+        const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
+        if (loaded) {
+            delete g_upNet;
+            g_upNet = net;
+            delete g_upBlobAlloc;
+            g_upBlobAlloc = blobAlloc;
+            delete g_upStagingAlloc;
+            g_upStagingAlloc = stagingAlloc;
+            g_loaded = true;
+            g_upFail[0] = '\0';
+            LOGI("modello 4x-UltraSharp caricato nel processo isolato (%s)", cfgs[i].name);
+            return true;
+        }
+        LOGE("4x isolato: caricamento %s rifiutato da ncnn", cfgs[i].name);
+        int shown = 0;
+        for (const auto& blob : net->blobs()) {
+            if (shown++ >= 10) break;
+            LOGE("  blob: %s", blob.name.c_str());
+        }
+        delete net;
+        delete blobAlloc;
+        delete stagingAlloc;
+    }
+    LOGE("4x non caricabile in nessuna configurazione: %s", g_upFail);
+    return false;
+}
+
+// v1.2.20: UPSCALE 4x NEL PROCESSO FIGLIO. Identico all'upscale di sempre
+// (stessi tile, stesso prepad, stesso centro-scalato) ma l'uscita e' un
+// FILE mmap: il risultato 4x (fino a 256 MB RGBA) non sta nell'arena da
+// 24 MB. Il figlio batte il heartbeat nell'arena a OGNI tile.
+static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int w, int h,
+                                   int tilesize, int prepad, const char* outPath,
+                                   uint32_t outW, uint32_t outH, SgDeblurArena* a) {
+    g_phase = "upscale";
+    if (!g_loaded || g_upNet == nullptr) {
+        LOGE("modello 4x non caricato");
+        snprintf(g_upFail, sizeof(g_upFail), "il modello 4x non e' caricato");
+        return false;
+    }
+    if (tilesize < 16) tilesize = 128;
+    if (prepad < 0) prepad = 0;
+    const int p = prepad;
+    g_imgW = w;
+    g_imgH = h;
+    if ((int) outW != w * 4 || (int) outH != h * 4) {
+        LOGE("uscita 4x %ux%u attesa %dx%d", (unsigned) outW, (unsigned) outH, w * 4, h * 4);
+        snprintf(g_upFail, sizeof(g_upFail), "dimensioni del risultato 4x sbagliate");
+        return false;
+    }
+    const int fd = open(outPath, O_RDWR | O_CREAT, 0600);
+    if (fd < 0) {
+        LOGE("4x isolato: open del risultato fallita (%s)", strerror(errno));
+        snprintf(g_upFail, sizeof(g_upFail), "non riesco a creare il file del risultato (%s)", strerror(errno));
+        return false;
+    }
+    const size_t outBytes = (size_t) outW * outH * 4u;
+    if (ftruncate(fd, (off_t) outBytes) != 0) {
+        close(fd);
+        LOGE("4x isolato: ftruncate del risultato fallita (%s)", strerror(errno));
+        snprintf(g_upFail, sizeof(g_upFail), "non riesco a preparare il file del risultato (%s)", strerror(errno));
+        return false;
+    }
+    void* om = mmap(nullptr, outBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (om == MAP_FAILED) {
+        close(fd);
+        LOGE("4x isolato: mmap del risultato fallita (%s)", strerror(errno));
+        snprintf(g_upFail, sizeof(g_upFail), "non riesco a mappare il file del risultato (%s)", strerror(errno));
+        return false;
+    }
+    uint8_t* outPix = (uint8_t*) om;
+    const uint32_t outStride = outW * 4u;
+    // buffer RGB dell'immagine con bordo replicato di p pixel (come sempre)
+    const int PW = w + 2 * p;
+    const int PH = h + 2 * p;
+    std::vector<uint8_t> pad((size_t) PW * PH * 3);
+    for (int y = 0; y < PH; y++) {
+        int sy = y - p;
+        if (sy < 0) sy = 0;
+        if (sy > h - 1) sy = h - 1;
+        const uint8_t* src = inPix + (size_t) sy * inStride;
+        uint8_t* dst = pad.data() + (size_t) y * PW * 3;
+        for (int x = 0; x < PW; x++) {
+            int sx = x - p;
+            if (sx < 0) sx = 0;
+            if (sx > w - 1) sx = w - 1;
+            const uint8_t* px = src + (size_t) sx * 4;
+            dst[x * 3] = px[0];
+            dst[x * 3 + 1] = px[1];
+            dst[x * 3 + 2] = px[2];
+        }
+    }
+    int tilesTotal = 0;
+    for (int ty = 0; ty < h; ty += tilesize)
+        for (int tx = 0; tx < w; tx += tilesize) tilesTotal++;
+    LOGI("upscale isolato %dx%d -> %dx%d, %d tile da %d px", w, h, (int) outW, (int) outH, tilesTotal, tilesize);
+    bool okAll = true;
+    int tilesDone = 0;
+    for (int ty = 0; ty < h && okAll; ty += tilesize) {
+        const int th = (ty + tilesize <= h) ? tilesize : (h - ty);
+        for (int tx = 0; tx < w && okAll; tx += tilesize) {
+            const int tw = (tx + tilesize <= w) ? tilesize : (w - tx);
+            g_tileX = tx;
+            g_tileY = ty;
+            ncnn::Mat in = ncnn::Mat::from_pixels_roi(
+                pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx, ty, tw + 2 * p, th + 2 * p);
+            ncnn::Mat outm;
+            {
+                if (g_upNet == nullptr) {
+                    LOGE("Net 4x vuota al tile %d,%d", tx, ty);
+                    snprintf(g_upFail, sizeof(g_upFail), "la Net del 4x e' stata buttata a meta' lavoro");
+                    okAll = false;
+                    break;
+                }
+                ncnn::Extractor ex = g_upNet->create_extractor();
+                int inRc = ex.input("data", in);
+                int exRc = (inRc == 0) ? ex.extract("output", outm) : -1;
+                if (inRc != 0 || exRc != 0) {
+                    LOGE("extract fallito al tile %d,%d: inRc=%d exRc=%d", tx, ty, inRc, exRc);
+                    snprintf(g_upFail, sizeof(g_upFail),
+                             "inferenza del tile %d,%d fallita (rc=%d): ncnn non e' riuscito a calcolare il pezzo di foto",
+                             tx, ty, exRc);
+                    okAll = false;
+                    break;
+                }
+            }
+            const int ow = tw * 4;
+            const int oh = th * 4;
+            if (outm.w != (tw + 2 * p) * 4 || outm.h != (th + 2 * p) * 4 || outm.c != 3) {
+                LOGE("output inatteso %dx%dx%d", outm.w, outm.h, outm.c);
+                snprintf(g_upFail, sizeof(g_upFail), "il modello 4x ha risposto con un tile di forma sbagliata");
+                okAll = false;
+                break;
+            }
+            ncnn::Mat center(ow, oh, 3, (size_t) 4);
+            for (int c = 0; c < 3; c++) {
+                const float* srow = outm.channel(c).row(p * 4) + (size_t) p * 4;
+                float* drow = center.channel(c).row(0);
+                for (int y = 0; y < oh; y++) {
+                    memcpy(drow + (size_t) y * ow, srow + (size_t) y * outm.w, (size_t) ow * sizeof(float));
+                }
+            }
+            std::vector<uint8_t> rgba((size_t) ow * oh * 4);
+            center.to_pixels(rgba.data(), ncnn::Mat::PIXEL_RGB2RGBA);
+            for (int y = 0; y < oh; y++) {
+                memcpy(outPix + (size_t) (ty * 4 + y) * outStride + (size_t) tx * 16,
+                       rgba.data() + (size_t) y * ow * 4, (size_t) ow * 4);
+            }
+            tilesDone++;
+            __atomic_store_n(&a->heartbeat, (uint32_t) tilesDone, __ATOMIC_RELAXED);
+            __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
+        }
+    }
+    munmap(om, outBytes);
+    close(fd);
+    if (okAll) LOGI("upscale isolato completato (%d tile)", tilesDone);
+    return okAll;
+}
+
 static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad) {
     g_phase = "deblur";
     if (!g_debLoaded || g_debNet == nullptr) {
@@ -1336,7 +1731,10 @@ static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* o
             g_tilesDone++;
             if (g_dbAmChild && g_dbArena != nullptr) {
                 __atomic_store_n(&g_dbArena->heartbeat, (uint32_t) g_tilesDone.load(), __ATOMIC_RELAXED);
-                __atomic_store_n(&g_dbArena->heartbeatMs, (uint32_t) (sg_monotonic_ms() & 0xFFFFFFFFULL), __ATOMIC_RELAXED);
+                // v1.2.20: niente troncamento a 32 bit: con l'uptime oltre
+                // 49 giorni il watchdog del padre vedeva un heartbeat
+                // "vecchio di settimane" e ammazzava il figlio sano
+                __atomic_store_n(&g_dbArena->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
             }
         }
     }

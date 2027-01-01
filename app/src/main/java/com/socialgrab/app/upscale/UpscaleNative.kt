@@ -67,6 +67,23 @@ object UpscaleNative {
         prepadding: Int
     ): Boolean
 
+    /**
+     * v1.2.20 (IL FIX DECISIVO del 4K che moriva con vkQueueSubmit -4):
+     * l'upscale 4x gira NEL PROCESSO ISOLATO, come il deblur. Il padre non
+     * tocca MAI Vulkan per l'inferenza: un reset del driver Adreno (che
+     * ammazza i device di TUTTI i processi) non puo' piu' uccidere il 4x
+     * perche' nel padre non c'e' piu' un device. Il risultato 4x (fino a
+     * 256 MB RGBA) non sta nell'arena condivisa: il processo isolato lo
+     * scrive su [outPath] e il padre lo copia nel bitmap e cancella il file.
+     */
+    external fun upscaleBitmapIsolated(
+        bitmapIn: Bitmap,
+        bitmapOut: Bitmap,
+        tilesize: Int,
+        prepadding: Int,
+        outPath: String
+    ): Boolean
+
     /** v1.2.6: modello deblur NAFNet (param + bin), se la CI l'ha impacchettato. */
     external fun loadDeblur(paramPath: String, binPath: String): Boolean
 

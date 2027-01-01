@@ -6,6 +6,7 @@ import com.socialgrab.app.extract.ExtractedContent
 import com.socialgrab.app.extract.MediaKind
 import com.socialgrab.app.net.StealthHttpClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.Response
@@ -62,6 +63,15 @@ object MediaDownloader {
         var goodMime: String? = null
         var lastError: Exception? = null
         var ok = false
+        // v1.2.20 (richiesta di Ale, URLATA a ragione): se la RETE cade
+        // (wifi che salta, cambio wifi<->dati del telefono, buco di
+        // copertura) il download NON muore piu' all'istante: si riprova
+        // fino a 5 volte con attese crescenti (2s, 5s, 10s, 20s, 30s),
+        // il tempo che la nuova linea si riallinei, e POI continua da dove
+        // era rimasto. Vale per TUTTO: foto, video, post, profili, storie.
+        // Solo errori di TRASPORTO (connessione caduta, timeout, DNS): un
+        // 404 resta un 404 e non si aspetta niente.
+        val netDelaysMs = longArrayOf(2000L, 5000L, 10000L, 20000L, 30000L)
         for ((index, attemptUrl) in attempts.withIndex()) {
             if (index > 0) {
                 AppLogger.log(
@@ -69,21 +79,37 @@ object MediaDownloader {
                     "CDN ha rifiutato la foto con gli header standard: riprovo con header da browser <img> (tentativo ${index + 1}/${attempts.size})"
                 )
             }
-            try {
-                goodMime = downloadOnce(attemptUrl, destFile, kind, index > 0, onProgress)
-                if (destFile.length() >= 100) {
-                    ok = true
-                    break
+            var netTry = 0
+            var attemptDone = false
+            while (!attemptDone) {
+                try {
+                    goodMime = downloadOnce(attemptUrl, destFile, kind, index > 0, onProgress)
+                    attemptDone = true
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isTransportError(e) && netTry < netDelaysMs.size) {
+                        val wait = netDelaysMs[netTry]
+                        netTry++
+                        AppLogger.log(
+                            "DL",
+                            "RETE CADUTA (${e.javaClass.simpleName}: ${e.message}): aspetto ${wait / 1000} s e ci riprovo (tentativo di rete $netTry/${netDelaysMs.size})"
+                        )
+                        delay(wait)
+                    } else {
+                        if (lastError == null) lastError = e
+                        Log.w(TAG, "Tentativo ${index + 1}/${attempts.size} fallito: ${e.javaClass.simpleName}: ${e.message}")
+                        attemptDone = true
+                    }
                 }
-                Log.w(TAG, "Risposta 200 con corpo vuoto (${destFile.length()} byte) da ${hostOf(attemptUrl)}")
-                if (index == 0) {
-                    AppLogger.log("DL", "CDN vuoto: 200 senza contenuti da ${hostOf(url)} (${destFile.length()} byte)")
-                }
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (lastError == null) lastError = e
-                Log.w(TAG, "Tentativo ${index + 1}/${attempts.size} fallito: ${e.javaClass.simpleName}: ${e.message}")
+            }
+            if (destFile.length() >= 100) {
+                ok = true
+                break
+            }
+            Log.w(TAG, "Risposta 200 con corpo vuoto (${destFile.length()} byte) da ${hostOf(attemptUrl)}")
+            if (index == 0) {
+                AppLogger.log("DL", "CDN vuoto: 200 senza contenuti da ${hostOf(url)} (${destFile.length()} byte)")
             }
         }
         if (!ok) {
@@ -190,6 +216,25 @@ object MediaDownloader {
             )
         }
         return mime
+    }
+
+    /**
+     * v1.2.20: errori di TRASPORTO (rete caduta, cambio rete, timeout, DNS):
+     * SOLO questi si riprovano con attesa, perche' la linea puo' TORNARE.
+     * Un HTTP 4xx/5xx o un placeholder del server non e' un problema di
+     * linea: ritentare servirebbe solo a perdere tempo.
+     */
+    private fun isTransportError(e: Exception): Boolean {
+        if (e is BadMediaException) return false
+        if (e is java.net.UnknownHostException) return true
+        if (e is java.net.SocketTimeoutException) return true
+        if (e is java.net.ConnectException) return true
+        if (e is java.net.SocketException) return true
+        if (e is javax.net.ssl.SSLException) return true
+        val m = (e.message ?: "").lowercase()
+        return m.contains("failed to connect") || m.contains("connection reset") || m.contains("broken pipe") ||
+            m.contains("econnreset") || m.contains("econnrefused") || m.contains("enetunreach") ||
+            m.contains("etimedout") || m.contains("software caused connection abort")
     }
 
     private fun refererFor(url: String): String {

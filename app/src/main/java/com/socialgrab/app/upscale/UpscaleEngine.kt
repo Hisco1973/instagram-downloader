@@ -301,8 +301,8 @@ object UpscaleEngine {
             // schermo: il "modello non caricato" delle riprove del log
             // di Capodanno non diceva un cazzo di cosa fosse successo
             val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
-            AppLogger.log(TAG, "loadModel fallita: $motivoLoad")
-            onStatus("Modello 4K non caricato: $motivoLoad")
+            AppLogger.log(TAG, "motore 4K non pronto: $motivoLoad")
+            onStatus("Motore 4K non pronto: $motivoLoad")
             return@withContext null
         }
         // v1.2.10 (richiesta di Ale: "se il deblur non parte deve dirmelo,
@@ -438,7 +438,16 @@ object UpscaleEngine {
             onStatus("Memoria insufficiente per il 4K di questa foto")
             return@withContext null
         }
-        val ok = runCatching { UpscaleNative.upscaleBitmap(work, up, TILE, PREPAD) }.getOrDefault(false)
+        // v1.2.20 (IL FIX DECISIVO): l'upscale 4x gira NEL PROCESSO
+        // ISOLATO, come il deblur. Il padre non tocca MAI Vulkan per
+        // l'inferenza: il vkQueueSubmit -4 del log delle 17:31 era il
+        // device del padre ammazzato dal reset del driver, e un reset non
+        // si puo' impedire da software: l'unica difesa e' non avere un
+        // device da ammazzare. Il risultato passa da un file temporaneo
+        // (il 4x di una foto da 1 MP fa 16 MB, l'arena da 24 MB non basta).
+        val outRaw = File(context.cacheDir, "sg4k_" + System.currentTimeMillis() + ".raw")
+        val ok = runCatching { UpscaleNative.upscaleBitmapIsolated(work, up, TILE, PREPAD, outRaw.absolutePath) }.getOrDefault(false)
+        runCatching { outRaw.delete() }
         deb?.let { b -> runCatching { b.recycle() } }
         src.recycle()
         if (!ok) {

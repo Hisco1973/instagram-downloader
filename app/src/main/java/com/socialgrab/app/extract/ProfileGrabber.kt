@@ -222,6 +222,11 @@ object ProfileGrabber {
             put("__relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider", true)
             put("__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider", false)
             put("__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider", false)
+            // v1.2.20 (il "missing_required_variable_value" del log 01/01
+            // 17:33): instaloader PR#2795 mostra che la query vuole ANCHE
+            // queste due, altrimenti il server rifiuta
+            put("__relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider", false)
+            put("enable_integrity_filters", true)
         }
         val data = igGraphql(session, tokens, "27937681195819736", variables, "https://www.instagram.com/")
             ?: return null
@@ -365,11 +370,11 @@ object ProfileGrabber {
             )
         }
         // 5) storie + evidenze (conteggio best-effort: reels_media e' instabile)
-        val storyCount = countStories(session, pk)
+        val storyCount = countStories(session, tokens, pk)
         if (storyCount < 0) {
             notes.add("Le storie non si contano da qui (le provo comunque durante lo scarico)")
         }
-        val highlights = fetchHighlights(session, pk)
+        val highlights = fetchHighlights(session, tokens, pk)
         return ProfileScan(
             Platform.INSTAGRAM, username, profilePicUrl, postUrls.distinct(),
             totalPosts, storyCount, highlights, notes,
@@ -405,64 +410,94 @@ object ProfileGrabber {
         }.getOrNull()
     }
 
-    /** Quante storie attive ha il profilo (serve il login; -1 = non si sa). */
-    private fun countStories(session: InstagramSession, pk: String): Int {
-        return runCatching {
-            val request = Request.Builder()
-                .url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$pk")
-                .header("Sec-Fetch-Site", "same-origin")
-                .header("Sec-Fetch-Mode", "cors")
-                .header("Sec-Fetch-Dest", "empty")
-                .header("User-Agent", StealthHttpClient.ua())
-                .header("Accept", "*/*")
-                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-                .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Referer", "https://www.instagram.com/")
-                .build()
-            session.client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                log("reels_media (conteggio storie): HTTP ${response.code}, ${body.length} byte")
-                if (!response.isSuccessful || !body.trimStart().startsWith("{")) return@runCatching -1
-                val reels = JSONObject(body).optJSONObject("reels") ?: return@runCatching -1
-                val reel = reels.optJSONObject(pk)
-                    ?: reels.keys().asSequence().firstOrNull()?.let { reels.optJSONObject(it) }
-                reel?.optJSONArray("items")?.length() ?: -1
-            }
-        }.getOrNull() ?: -1
+    /**
+     * v1.2.20: gli item di un reel (storie del profilo o di una evidenza)
+     * via GraphQL (PolarisStoriesV3ReelPageStandaloneQuery, ricetta
+     * instaloader PR#2801): reels_media REST e' MORTO (500 da mesi) e la
+     * pagina /stories/ non si lascia piu' leggere. [reelId] e' il pk
+     * dell'utente per le storie attive, o "highlight:<id>" per le
+     * evidenze. Ritorna gli item (anche VUOTO = nessuna storia attiva) o
+     * null se la query non ha risposto.
+     */
+    private fun fetchStoryItems(session: InstagramSession, tokens: IgWebTokens, reelId: String): JSONArray? {
+        val variables = JSONObject().apply {
+            put("media_id", JSONObject.NULL)
+            put("reel_ids_arr", JSONArray().put(reelId))
+            put("__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider", true)
+        }
+        val data = igGraphql(session, tokens, "29341065465524437", variables, "https://www.instagram.com/")
+            ?: return null
+        val reels = data.optJSONObject("data")
+            ?.optJSONObject("xdt_api__v1__feed__reels_media")
+            ?.optJSONArray("reels_media")
+        if (reels == null) {
+            log("Storie GraphQL: risposta senza reels_media, chiavi data=" + data.optJSONObject("data")?.keys()?.asSequence()?.joinToString(","))
+            return null
+        }
+        for (i in 0 until reels.length()) {
+            val reel = reels.optJSONObject(i) ?: continue
+            val items = reel.optJSONArray("items")
+            if (items != null) return items
+        }
+        return JSONArray()
     }
 
-    /** Le cartelle di evidenze del profilo (highlights tray). */
-    private fun fetchHighlights(session: InstagramSession, pk: String): List<ProfileHighlightInfo> {
-        return runCatching {
-            val request = Request.Builder()
-                .url("https://www.instagram.com/api/v1/highlights/$pk/highlights_tray/")
-                .header("Sec-Fetch-Site", "same-origin")
-                .header("Sec-Fetch-Mode", "cors")
-                .header("Sec-Fetch-Dest", "empty")
-                .header("User-Agent", StealthHttpClient.ua())
-                .header("Accept", "*/*")
-                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
-                .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Referer", "https://www.instagram.com/")
-                .build()
-            session.client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                log("highlights_tray: HTTP ${response.code}, ${body.length} byte")
-                if (!response.isSuccessful || !body.trimStart().startsWith("{")) return@runCatching emptyList()
-                val tray = JSONObject(body).optJSONArray("tray") ?: return@runCatching emptyList()
-                val out = mutableListOf<ProfileHighlightInfo>()
-                for (i in 0 until tray.length()) {
-                    val t = tray.optJSONObject(i) ?: continue
-                    val id = t.optString("id").takeIf { it.isNotBlank() && it != "null" } ?: continue
-                    val title = t.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: "Evidenza"
-                    val n = t.optJSONArray("items")?.length() ?: 0
-                    out.add(ProfileHighlightInfo(id, title, n))
-                }
-                out
+    /** L'URL DIRETTO del CDN per una storia: la versione con la larghezza maggiore. */
+    private fun storyMediaUrl(item: JSONObject): Pair<String, MediaKind>? {
+        val mediaType = item.optInt("media_type", 1)
+        return if (mediaType == 2) {
+            val vids = item.optJSONArray("video_versions") ?: return null
+            var best: String? = null
+            var bestW = -1
+            for (i in 0 until vids.length()) {
+                val v = vids.optJSONObject(i) ?: continue
+                val w = v.optInt("width", 0)
+                val url = v.optString("url").takeIf { it.startsWith("http") }
+                if (w > bestW && url != null) { bestW = w; best = url }
             }
-        }.getOrNull() ?: emptyList()
+            best?.let { it to MediaKind.VIDEO }
+        } else {
+            val cands = item.optJSONObject("image_versions2")?.optJSONArray("candidates") ?: return null
+            var best: String? = null
+            var bestW = -1
+            for (i in 0 until cands.length()) {
+                val c = cands.optJSONObject(i) ?: continue
+                val w = c.optInt("width", 0)
+                val url = c.optString("url").takeIf { it.startsWith("http") }
+                if (w > bestW && url != null) { bestW = w; best = url }
+            }
+            best?.let { it to MediaKind.PHOTO }
+        }
+    }
+
+    /** Quante storie attive ha il profilo (via GraphQL; -1 = non si sa). */
+    private fun countStories(session: InstagramSession, tokens: IgWebTokens, pk: String): Int {
+        return fetchStoryItems(session, tokens, pk)?.length() ?: -1
+    }
+
+    /**
+     * v1.2.20: le evidenze via GraphQL (ProfileStoryHighlightsTrayContentQuery,
+     * ricetta instaloader PR#2801): highlights_tray REST e' MORTO (404 da
+     * mesi). Gli id arrivano col prefisso "highlight:" e servono COSI'
+     * nella query degli item (reel_ids_arr).
+     */
+    private fun fetchHighlights(session: InstagramSession, tokens: IgWebTokens, pk: String): List<ProfileHighlightInfo> {
+        val variables = JSONObject().apply { put("user_id", pk) }
+        val data = igGraphql(session, tokens, "38168009559465141", variables, "https://www.instagram.com/")
+            ?: return emptyList()
+        val edges = data.optJSONObject("data")?.optJSONObject("highlights")?.optJSONArray("edges")
+        if (edges == null) {
+            log("Evidenze GraphQL: risposta senza highlights, chiavi data=" + data.optJSONObject("data")?.keys()?.asSequence()?.joinToString(","))
+            return emptyList()
+        }
+        val out = mutableListOf<ProfileHighlightInfo>()
+        for (i in 0 until edges.length()) {
+            val node = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
+            val id = node.optString("id").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val title = node.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: "Evidenza"
+            out.add(ProfileHighlightInfo(id, title, 0))
+        }
+        return out
     }
 
     // ================ Threads ================
@@ -814,7 +849,9 @@ object ProfileGrabber {
         sections.values.forEach { runCatching { it.mkdirs() } }
         val manifest = File(mediaDir, "done.txt")
         val doneUrls = (if (manifest.exists()) manifest.readLines() else emptyList())
-            .filter { it.startsWith("http") }.toMutableSet()
+            // v1.2.20: le storie/evidenze dirette si deduplicano per PK
+            // (l'URL del CDN cambia ogni giorno, il pk no)
+            .filter { it.startsWith("http") || it.startsWith("IGSTORY:") || it.startsWith("IGHIGHLIGHT:") }.toMutableSet()
         val paths = mutableListOf<String>()
         // i file di un giro precedente dello stesso riquadro restano
         sections.values.forEach { dir ->
@@ -889,23 +926,79 @@ object ProfileGrabber {
             log("Paginazione Threads finita: ${postUrls.size} post da scaricare")
         }
 
-        data class Lavoro(val url: String, val sezione: String)
+        // v1.2.20: un lavoro puo' essere un URL da estrarre (come sempre)
+        // oppure un file DIRETTO del CDN (storie/evidenze via GraphQL:
+        // URL gia' in mano, niente estrazione). La chiave del manifest e'
+        // sempre lavoro.url.
+        data class Lavoro(
+            val url: String,
+            val sezione: String,
+            val directUrl: String? = null,
+            val directKind: MediaKind? = null,
+            val directName: String? = null
+        )
         val lavori = mutableListOf<Lavoro>()
+        // v1.2.20: STORIE ED EVIDENZE DIRETTE via GraphQL (niente piu'
+        // roulette /stories/...: reels_media e' morto e la pagina delle
+        // storie non si lascia leggere). Per ogni item: URL del CDN gia'
+        // in mano. Se una query non risponde, il lavoro vecchio resta
+        // come fallback.
+        val lavoriDiretti = mutableListOf<Lavoro>()
+        if (scan.platform == Platform.INSTAGRAM && !scan.userId.isNullOrBlank()) {
+            val session = InstagramSession.get(app)
+            val tokens = fetchIgWebTokens(session)
+            if (tokens == null) {
+                log("Storie via GraphQL impossibili (token web mancanti): resto sulla via vecchia")
+            } else {
+                val storie = fetchStoryItems(session, tokens, scan.userId!!)
+                if (storie == null) {
+                    log("Storie via GraphQL senza risposta: provo la via vecchia durante lo scarico")
+                } else {
+                    for (i in 0 until storie.length()) {
+                        val item = storie.optJSONObject(i) ?: continue
+                        val pkItem = item.optString("pk").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                        val pair = storyMediaUrl(item) ?: continue
+                        lavoriDiretti.add(Lavoro("IGSTORY:" + pkItem, "stories", pair.first, pair.second, "storia_" + pkItem))
+                    }
+                    log("Storie via GraphQL: " + storie.length() + " item, " + lavoriDiretti.size + " con URL diretto")
+                }
+                for (h in scan.highlights) {
+                    val hItems = fetchStoryItems(session, tokens, h.id)
+                    if (hItems == null) {
+                        log("Evidenza '" + h.title + "' non leggibile via GraphQL: provo la via vecchia")
+                        lavoriDiretti.add(Lavoro("https://www.instagram.com/stories/highlights/" + h.id.removePrefix("highlight:") + "/", "highlights"))
+                    } else {
+                        var aggiunti = 0
+                        for (i in 0 until hItems.length()) {
+                            val item = hItems.optJSONObject(i) ?: continue
+                            val pkItem = item.optString("pk").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                            val pair = storyMediaUrl(item) ?: continue
+                            val nome = (h.title + "_" + pkItem).replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                            lavoriDiretti.add(Lavoro("IGHIGHLIGHT:" + h.id + ":" + pkItem, "highlights", pair.first, pair.second, nome))
+                            aggiunti++
+                        }
+                        log("Evidenza '" + h.title + "' via GraphQL: " + hItems.length() + " item, " + aggiunti + " con URL diretto")
+                    }
+                }
+            }
+        }
         // v1.2.19 (richiesta di Ale): la FOTO PROFILO e' il PRIMO file del
         // giro, non l'ultima della coda
         if (!scan.profilePicUrl.isNullOrBlank()) {
             lavori.add(Lavoro("FOTO_PROFILO", "profile"))
         }
         postUrls.forEach { lavori.add(Lavoro(it, "posts")) }
-        // v1.2.18: il conteggio storie via API e' morto (reels_media risponde
-        // 500 da mesi): da loggati le storie si provano SEMPRE, se non ce ne
-        // sono non conta come fallimento
+        // v1.2.18: il conteggio storie via API e' morto: da loggati le
+        // storie si provano SEMPRE, se non ce ne sono non conta come fallimento
         val storieBestEffort = scan.storyCount < 0
-        if (scan.storyCount > 0 || (storieBestEffort && accountUsato && scan.platform == Platform.INSTAGRAM)) {
-            lavori.add(Lavoro("https://www.instagram.com/stories/" + scan.username + "/", "stories"))
-        }
-        scan.highlights.forEach { h ->
-            lavori.add(Lavoro("https://www.instagram.com/stories/highlights/" + h.id + "/", "highlights"))
+        val storieDirette = lavoriDiretti.any { it.sezione == "stories" && it.directUrl != null }
+        if (storieDirette) {
+            lavori.addAll(lavoriDiretti)
+        } else {
+            if (scan.storyCount > 0 || (storieBestEffort && accountUsato && scan.platform == Platform.INSTAGRAM)) {
+                lavori.add(Lavoro("https://www.instagram.com/stories/" + scan.username + "/", "stories"))
+            }
+            lavori.addAll(lavoriDiretti)
         }
 
         val failures = mutableListOf<String>()
@@ -918,6 +1011,10 @@ object ProfileGrabber {
             try {
                 val files = if (lavoro.url == "FOTO_PROFILO") {
                     scaricaFotoProfilo(app, scan.profilePicUrl!!, sections.getValue("profile"))
+                } else if (lavoro.directUrl != null) {
+                    // v1.2.20: URL del CDN gia' in mano (storia/evidenza via
+                    // GraphQL): scarico diretto, niente estrazione
+                    scaricaDiretto(app, recordId, lavoro.directUrl!!, lavoro.directKind, lavoro.directName, sections.getValue(lavoro.sezione))
                 } else {
                     val extracted = engine.extractDirect(lavoro.url)
                     if (extracted.usedAccount) accountUsato = true
@@ -960,9 +1057,14 @@ object ProfileGrabber {
                 val url = entry.substringBefore("|")
                 if (url == "FOTO_PROFILO" || url in doneUrls) continue
                 try {
-                    val extracted = engine.extractDirect(url)
-                    if (extracted.usedAccount) accountUsato = true
-                    val files = scaricaEstratti(app, recordId, extracted, sections.getValue(sezioneDi(url)))
+                    val lav = lavoriDiretti.firstOrNull { it.url == url }
+                    val files = if (lav?.directUrl != null) {
+                        scaricaDiretto(app, recordId, lav!!.directUrl!!, lav.directKind, lav.directName, sections.getValue(lav.sezione))
+                    } else {
+                        val extracted = engine.extractDirect(url)
+                        if (extracted.usedAccount) accountUsato = true
+                        scaricaEstratti(app, recordId, extracted, sections.getValue(sezioneDi(url)))
+                    }
                     if (files.isEmpty()) throw IllegalStateException("nessun file dal metodo di estrazione")
                     paths.addAll(files)
                     runCatching { manifest.appendText(url + "\n") }
@@ -1015,6 +1117,35 @@ object ProfileGrabber {
             runCatching { saved.delete() }
             emptyList()
         }
+    }
+
+    /**
+     * v1.2.20: scarico DIRETTO di un URL del CDN (storie/evidenze via
+     * GraphQL): il file esce gia' col nome giusto nella sezione giusta,
+     * con la miniatura per i video.
+     */
+    private suspend fun scaricaDiretto(
+        app: android.content.Context,
+        recordId: Long,
+        url: String,
+        kind: MediaKind?,
+        nome: String?,
+        dir: File
+    ): List<String> {
+        val dest = File(dir, nome ?: System.currentTimeMillis().toString())
+        val saved = MediaDownloader.download(url, dest, kind = kind) { }
+        if (saved.length() < 100) {
+            runCatching { saved.delete() }
+            return emptyList()
+        }
+        if (kind == MediaKind.VIDEO) {
+            val thumb = File(
+                File(File(app.filesDir, "thumbs"), recordId.toString()),
+                saved.nameWithoutExtension + ".jpg"
+            )
+            runCatching { ThumbnailGenerator.generate(saved, thumb, true) }
+        }
+        return listOf(saved.absolutePath)
     }
 
     private suspend fun scaricaEstratti(

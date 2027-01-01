@@ -424,6 +424,30 @@ fun MediaViewerDialog(
         val currentPath = pagePaths[pagerState.currentPage]
         val currentIsVideo = currentPath.endsWith(".mp4", true) || currentPath.endsWith(".webm", true) ||
             currentPath.endsWith(".mkv", true) || currentPath.endsWith(".3gp", true)
+        // v1.2.20 (IL FIX DELL'ONDA E DELLA PATINA BIANCA, log 01/01 ore
+        // 17:31: "onda ACCESA ... sulla foto 1439x2909" = TUTTO LO SCHERMO,
+        // e la foto vera era 928x1152): photoRatio veniva settato SOLO
+        // quando Coil finiva di disegnare. Ale cliccava 4K dopo un secondo
+        // e mezzo, la foto non era ancora a schermo, photoRatio restava 0 e
+        // il layer dell'onda si stendeva su TUTTO lo schermo VUOTO: il
+        // RenderEffect AGSL deformava il vuoto e il driver lo dipingeva
+        // come patina bianca. FIX DOPPIO:
+        // 1) le dimensioni si leggono dal FILE (solo i bounds, veloce)
+        //    APPENA cambia pagina: il layer dell'onda ha la forma della
+        //    FOTO dal primo fotogramma, anche se Coil non ha ancora disegnato
+        // 2) l'onda si accende SOLO quando l'overlay ha DAVVERO disegnato
+        //    (overlayDrawn): mai un RenderEffect su un layer vuoto
+        LaunchedEffect(currentPath) {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(currentPath, o)
+                    if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toFloat() / o.outHeight.toFloat() else 0f
+                }.getOrDefault(0f)
+            }
+            if (r > 0f) photoRatio = r
+        }
+        var overlayDrawn by remember(currentPath, upResult) { mutableStateOf(false) }
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
         // v1.2.12 (richiesta di Ale): su una foto gia' 4K il bottone
@@ -748,6 +772,9 @@ fun MediaViewerDialog(
                                     photoRatio = d.intrinsicWidth.toFloat() /
                                         d.intrinsicHeight.toFloat()
                                 }
+                                // v1.2.20: la foto e' DAVVERO nel layer:
+                                // da adesso l'onda si puo' accendere
+                                overlayDrawn = true
                             }
                         },
                         modifier = Modifier
@@ -825,7 +852,7 @@ fun MediaViewerDialog(
                                                 size.width.toInt() + "x" + size.height.toInt()
                                         )
                                     }
-                                    renderEffect = if (amp > 0.5f) waveRenderEffect else null
+                                    renderEffect = if (amp > 0.5f && overlayDrawn) waveRenderEffect else null
                                 } else {
                                     // fallback (API < 33): pulsazione di scala
                                     val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
@@ -1179,8 +1206,17 @@ private fun ViewerPage(
                     // NON lo stacca e NON sposta il video (i movimenti li
                     // consumo io, il pan non vede niente). Si stacca solo col
                     // dito alzato o col secondo dito (pizzico).
+                    // v1.2.20 (fix di Ale, URLATO e giusto): QUI c'era un
+                    // withTimeoutOrNull(3000L): col dito FERMO non arrivano
+                    // eventi, dopo 3 secondi il timeout spegneva il 2x e
+                    // RIARMAVA il dismiss mentre il dito era ancora giu':
+                    // il minimo movimento verticale e la foto si chiudeva.
+                    // Ora il loop aspetta il prossimo evento SENZA limite:
+                    // il 2x resta attaccato al dito finche' non lo alzi o
+                    // non arriva il secondo dito (pizzico). Nessun evento =
+                    // nessun problema: resta sospeso e il 2x NON si stacca.
                     while (true) {
-                        val e = withTimeoutOrNull(3000L) { awaitPointerEvent() } ?: break
+                        val e = awaitPointerEvent()
                         // FIX v1.1.64 (Ale): se arriva il secondo dito il 2x
                         // si ferma subito (si sta zoomando)
                         if (e.changes.count { it.pressed } > 1) break
