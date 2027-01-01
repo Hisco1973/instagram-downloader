@@ -695,7 +695,7 @@ fun MediaViewerDialog(
             // se e' il risultato 4K mostra il nome del file 4K, altrimenti
             // quello della foto originale
             Text(
-                (if (upResult != null) upResult else currentPath).substringAfterLast('/'),
+                (upResult ?: currentPath).substringAfterLast('/'),
                 color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
