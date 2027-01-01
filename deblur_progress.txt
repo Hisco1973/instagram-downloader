@@ -32,3 +32,6 @@ Mem:           15983        1652        9882          49        4841       14330
 5/5 assets ok 13:27:32Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1614        9783          49        4979       14368
+6/6 verifica ncnn SUPERATA 13:27:55Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1204        9614          49        5557       14778
