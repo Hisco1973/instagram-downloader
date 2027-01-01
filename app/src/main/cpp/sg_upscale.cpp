@@ -9,7 +9,7 @@
  * - deblur NAFNet (stessa dimensione, RGB in [0,1], tile 192 + prepad 32;
  *   il modello viene convertito in ncnn dalla CI, se manca si salta)
  * - upscale 4x 4x-UltraSharp (tile 128 + prepad 10)
- * - micro-contrasto finale: unsharp mask a due raggi + saturazione leggera
+ * - micro-contrasto finale: unsharp mask a due raggi (v1.2.23: senza saturazione)
  *
  * v1.2.19 (LA RADICE FINALE della saga 4K, dai log di Ale dell'01/01 ore
  * 03:29/03:32/11:00): dopo UNA inferenza NAFNet nel processo, la prima
@@ -313,11 +313,18 @@ struct SgDeblurArena {
     volatile uint32_t w, h, tilesize, prepad;
     volatile uint32_t heartbeat;    // tile fatti dal figlio (specchiati da progress())
     volatile uint64_t heartbeatMs;  // ultimo segno di vita (CLOCK_MONOTONIC in ms)
+    // v1.2.23 (bug del 400% di Ale): il figlio scrive qui QUANTI tile ha
+    // la config che gira ADESSO. Il padre contava i tile col size della
+    // PRIMA config (128): 221 fatti su 63 totali = 351%, e Ale ha visto
+    // pure il 400. Ora il padre rilegge questo totale a ogni polling e la
+    // percentuale e' VERA, riparte da 0 a ogni config della cascata.
+    volatile uint32_t heartbeatTot;  // tile TOTALI della config in corso (li scrive il figlio)
     char paramPath[512];
     char binPath[512];
     char logPath[512];
     char crashPath[512];
     char reason[256];               // motivo del fallimento, in italiano
+    char cfgName[96];                // v1.2.23: config Vulkan in corso (la UI la mostra)
     // v1.2.20: il processo isolato fa ANCHE l'upscale 4x. Il risultato 4x
     // (fino a 256 MB RGBA) non sta nell'arena da 24 MB: il figlio lo
     // scrive su un FILE (outPath) e il padre lo rilegge.
@@ -458,6 +465,11 @@ static void sg_deblur_child_loop(int doorbellFd) {
                 if (c.fp16) snprintf(cfgName, sizeof(cfgName), "vulkan+fp16 tile %d prepad %d", c.tile, c.prepad);
                 else if (c.storageFp16) snprintf(cfgName, sizeof(cfgName), "vulkan+fp32aritm(storage fp16) tile %d prepad %d", c.tile, c.prepad);
                 else snprintf(cfgName, sizeof(cfgName), "vulkan+fp32 tile %d prepad %d", c.tile, c.prepad);
+                // v1.2.23: il nome della config finisce nell'arena: la UI
+                // lo mostra sotto la percentuale del 4K (Ale vuole vedere
+                // SEMPRE quale config gira, non solo "Elaboro in 4K...")
+                strncpy(a->cfgName, cfgName, sizeof(a->cfgName) - 1);
+                a->cfgName[sizeof(a->cfgName) - 1] = '\0';
                 LOGI("4x isolato: provo %s", cfgName);
                 ncnn::destroy_gpu_instance();
                 ncnn::create_gpu_instance();
@@ -817,6 +829,16 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeDeblurFailReason(JNIEnv* env
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_nativeUpscaleFailReason(JNIEnv* env, jobject) {
     return env->NewStringUTF(g_upFail[0] != '\0' ? g_upFail : "motivo sconosciuto");
+}
+
+// v1.2.23 (richiesta di Ale): il nome della config Vulkan che il processo
+// isolato sta provando ADESSO nella cascata del 4x (es. "vulkan+fp32 tile
+// 64 prepad 10"). La UI lo mostra sotto la percentuale del 4K: Ale vuole
+// vedere SEMPRE quale config gira. Stringa vuota se non c'e' niente in corso.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeUpscaleConfigName(JNIEnv* env, jobject) {
+    if (g_dbArena == nullptr || g_dbArena->cfgName[0] == '\0') return env->NewStringUTF("");
+    return env->NewStringUTF(g_dbArena->cfgName);
 }
 
 // v1.2.12 (fix del log di Capodanno: "dalla seconda volta dice pronto ma
@@ -1205,6 +1227,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmapIsolated(
         a->outW = (uint32_t) (w * 4);
         a->outH = (uint32_t) (h * 4);
         a->reason[0] = '\0';
+        a->cfgName[0] = '\0';   // v1.2.23: niente nome vecchio durante il job nuovo
         a->jobSeq = __atomic_load_n(&a->jobSeq, __ATOMIC_RELAXED) + 1;
         __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
@@ -1230,6 +1253,10 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmapIsolated(
             usleep(50000);   // 50 ms tra un check e l'altro
             const uint32_t st = __atomic_load_n(&a->status, __ATOMIC_ACQUIRE);
             g_tilesDone = (int) __atomic_load_n(&a->heartbeat, __ATOMIC_RELAXED);
+            // v1.2.23: il totale del figlio (config in CORSO) vince sul
+            // conteggio del padre (fatto col tile della prima config)
+            const uint32_t ct = __atomic_load_n(&a->heartbeatTot, __ATOMIC_RELAXED);
+            if (ct > 0) g_tilesTotal = (int) ct;
             if (st == 3 || st == 4) {
                 done = true;
                 break;
@@ -1425,6 +1452,9 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
             usleep(50000);   // 50 ms di attesa tra un check e l'altro
             const uint32_t st = __atomic_load_n(&a->status, __ATOMIC_ACQUIRE);
             g_tilesDone = (int) __atomic_load_n(&a->heartbeat, __ATOMIC_RELAXED);
+            // v1.2.23: totale del figlio, come nel 4x
+            const uint32_t ct = __atomic_load_n(&a->heartbeatTot, __ATOMIC_RELAXED);
+            if (ct > 0) g_tilesTotal = (int) ct;
             if (st == 3 || st == 4) {
                 done = true;
                 break;
@@ -1688,6 +1718,12 @@ static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int 
     for (int ty = 0; ty < h; ty += tilesize)
         for (int tx = 0; tx < w; tx += tilesize) tilesTotal++;
     LOGI("upscale isolato %dx%d -> %dx%d, %d tile da %d px", w, h, (int) outW, (int) outH, tilesTotal, tilesize);
+    // v1.2.23 (bug del 400%): il totale VERO di QUESTA config finisce
+    // nell'arena e l'heartbeat riparte da 0: prima il padre divideva i
+    // tile della config in corso per il totale della prima (221/63 =
+    // 351%). Ora OGNI config riparte da 0% e arriva al SUO 100%.
+    __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&a->heartbeatTot, (uint32_t) tilesTotal, __ATOMIC_RELAXED);
     bool okAll = true;
     int tilesDone = 0;
     for (int ty = 0; ty < h && okAll; ty += tilesize) {
@@ -1795,6 +1831,11 @@ static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* o
     g_tilesDone = 0;
     g_tilesTotal = tilesTotal;
     LOGI("deblur %dx%d, %d tile da %d px (prepad %d)", w, h, tilesTotal, tilesize, p);
+    // v1.2.23: anche il deblur scrive il suo totale nell'arena (stessa
+    // logica del 4x: il padre non deve fidarsi del suo conteggio)
+    if (g_dbAmChild && g_dbArena != nullptr) {
+        __atomic_store_n(&g_dbArena->heartbeatTot, (uint32_t) tilesTotal, __ATOMIC_RELAXED);
+    }
 
     // v1.2.7: tile fisso TS x TS prelevato dal buffer pad con replicazione
     // dei bordi (sui tile di bordo le coordinate possono uscire dal buffer)
@@ -1890,6 +1931,30 @@ static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* o
         }
     }
 
+    // v1.2.23 (richiesta di Ale, URLATA: "la pelle e' ROSA, non GIALLA"):
+    // NAFNet sposta i colori (la pelle veniva fuori gialla). BLINDATURA:
+    // per OGNI pixel tengo la CROMA dell'ORIGINALE e prendo SOLO la
+    // LUMINANZA dal risultato del deblur: out = orig + (luma(deblur) -
+    // luma(orig)). Lo sfocato se ne va con la luminanza, ma il COLORE
+    // resta quello della foto di partenza, garantito per costruzione.
+    if (okAll) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t* orow = inPix + (size_t) y * inStride;
+            uint8_t* drow = outPix + (size_t) y * outStride;
+            for (int x = 0; x < w; x++) {
+                const int r = orow[x * 4];
+                const int g = orow[x * 4 + 1];
+                const int b = orow[x * 4 + 2];
+                const int d = ((drow[x * 4] * 30 + drow[x * 4 + 1] * 59 + drow[x * 4 + 2] * 11) / 100)
+                            - ((r * 30 + g * 59 + b * 11) / 100);
+                for (int c = 0; c < 3; c++) {
+                    int v = orow[x * 4 + c] + d;
+                    drow[x * 4 + c] = v < 0 ? 0 : (v > 255 ? 255 : (uint8_t) v);
+                }
+            }
+        }
+        LOGI("deblur: colore riportato all'origine (croma dell'originale + luminanza del deblur)");
+    }
     if (okAll) LOGI("deblur completato");
     return okAll;
 }
@@ -1934,9 +1999,10 @@ static void sg_blur_v(const uint8_t* src, uint8_t* dst, int w, int h, int r) {
 
 // v1.2.6: MICRO-CONTRASTO finale (la terza fase promessa della catena):
 // unsharp mask a due raggi (fine raggio 2 = dettaglio, grossolano raggio 12
-// = "clarity" sui solchi/tacchetti) + saturazione leggera del 8% (Ale
-// diceva che i colori sembravano peggiorati: il piatto' della sfocatura si
-// compensa cosi'). Lavora in-place sul bitmap 4X gia' pronto.
+// = "clarity" sui solchi/tacchetti). v1.2.23: la saturazione +8% e'
+// ANDATA VIA (spingeva la pelle al giallo) e il raggio fine e' dimezzato
+// (0.55 -> 0.25: niente piu' effetto plastica). Lavora in-place sul
+// bitmap 4X gia' pronto.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_microcontrastBitmap(JNIEnv* env, jobject, jobject bmp) {
     // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito
@@ -1962,7 +2028,9 @@ Java_com_socialgrab_app_upscale_UpscaleNative_microcontrastBitmap(JNIEnv* env, j
     if (AndroidBitmap_lockPixels(env, bmp, (void**) &pix) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
     const size_t n = (size_t) w * h;
     std::vector<uint8_t> orig(n), blur(n), tmp(n);
-    const float AMOUNT_FINE = 0.55f;
+    // v1.2.23 (richiesta di Ale: "effetto PLASTICA"): il raggio fine a
+    // 0.55 sovra-nitidiva TUTTO e le facce venivano di plastica: dimezzato
+    const float AMOUNT_FINE = 0.25f;
     const float AMOUNT_COARSE = 0.18f;
     for (int c = 0; c < 3; c++) {
         // estrae il canale
@@ -2001,22 +2069,11 @@ Java_com_socialgrab_app_upscale_UpscaleNative_microcontrastBitmap(JNIEnv* env, j
             }
         }
     }
-    // saturazione leggera (+8%): i colori tornano vividi dopo il deblur
-    for (int y = 0; y < h; y++) {
-        uint8_t* row = pix + (size_t) y * stride;
-        for (int x = 0; x < w; x++) {
-            int r = row[x * 4];
-            int g = row[x * 4 + 1];
-            int b = row[x * 4 + 2];
-            int gray = (r * 30 + g * 59 + b * 11) / 100;
-            int nr = gray + ((r - gray) * 108) / 100;
-            int ng = gray + ((g - gray) * 108) / 100;
-            int nb = gray + ((b - gray) * 108) / 100;
-            row[x * 4] = nr < 0 ? 0 : (nr > 255 ? 255 : (uint8_t) nr);
-            row[x * 4 + 1] = ng < 0 ? 0 : (ng > 255 ? 255 : (uint8_t) ng);
-            row[x * 4 + 2] = nb < 0 ? 0 : (nb > 255 ? 255 : (uint8_t) nb);
-        }
-    }
+    // v1.2.23 (richiesta di Ale, URLATA: "la pelle e' ROSA non GIALLA"):
+    // il boost di saturazione +8% e' ANDATO VIA: spingeva la pelle al
+    // giallo. Il colore ora e' garantito dalla blindatura del deblur
+    // (croma dell'origine + luminanza del deblur): il micro-contrasto non
+    // tocca i colori, solo il dettaglio.
     AndroidBitmap_unlockPixels(env, bmp);
     LOGI("micro-contrasto completato");
     return JNI_TRUE;

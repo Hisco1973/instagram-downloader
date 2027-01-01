@@ -204,10 +204,16 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("I due modelli", style = MaterialTheme.typography.titleSmall)
+                // v1.2.23 (richiesta di Ale, URLATA: "VOGLIO I DETTAGLI
+                // DEI MODELLI"): dimensioni REALI lette dai file installati
+                val upFile = File(ctx4k.filesDir, "models/4k/ultrasharp-4x.bin")
+                val upModelMb = if (upFile.exists()) "%.0f MB".format(upFile.length() / 1048576.0) else "nel pacchetto"
+                val debFile = File(ctx4k.filesDir, "models/deblur/deblur.bin")
+                val debModelMb = if (debFile.exists()) "%.0f MB".format(debFile.length() / 1048576.0) else "nel pacchetto"
                 Text(
-                    "UPSCALE: 4x-UltraSharp, ~33 MB. Porta la foto a 4 volte la risoluzione (es. 1080x810 diventa 4320x3240). Gira su GPU in fp32 (niente fp16: i colori restano fedeli alla foto) ed elabora a tile da 128 px.\n" +
-                        "DEBLUR: NAFNet, ~120 MB. Toglie la sfocatura dalla foto prima dell'upscale. Gira su GPU in fp32 ed elabora a tile da 192 px. Viene convertito in formato ncnn dalla CI a ogni build e verificato (prova 6/6) prima della release.\n" +
-                        "Tutti e due dentro l'APK: il 4K funziona anche senza internet. A ogni aggiornamento si ricaricano freschi dal pacchetto nuovo.",
+                    "UPSCALE: 4x-UltraSharp (RRDB/ESRGAN, 64 blocchi residuali in densita'). Porta la foto a 4 volte la risoluzione (es. 1080x810 diventa 4320x3240), tutto su GPU (Vulkan). Cascata di configurazioni in ordine: fp32 tile 128 -> fp32 tile 64 -> fp16 tile 128 -> fp16 tile 64 -> ibrida (memoria fp16, aritmetica fp32): vince la PRIMA che gira sul telefono e il suo nome appare sotto la percentuale mentre elabora.\n" +
+                        "DEBLUR: NAFNet-GoPro-width64 (megvii-research, ECCV 2022, pesi ufficiali del dataset GoPro), convertito in formato ncnn dalla CI a ogni build. Toglie la sfocatura dalla foto PRIMA dell'upscale, gira su GPU in fp32 a tile da 256 px con prepad 64, e il COLORE finale e' garantito uguale all'originale (croma dell'origine + luminanza del deblur).\n" +
+                        "Dimensioni reali dei modelli installati: upscale " + upModelMb + ", deblur " + debModelMb + ". Tutti e due dentro l'APK: il 4K funziona anche senza internet. A ogni aggiornamento si ricaricano freschi dal pacchetto nuovo.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -96,6 +96,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalView
 import com.socialgrab.app.upscale.UpscaleEngine
 import com.socialgrab.app.upscale.UpscaleNative
@@ -169,6 +170,9 @@ fun MediaViewerDialog(
         // ===== v1.2.0 (richiesta di Ale): RENDI 4K =====
         var upStatus by remember { mutableStateOf("") }
         var upFraction by remember { mutableFloatStateOf(0f) }
+        // v1.2.23: nome della config Vulkan in corso (es. "vulkan+fp32
+        // tile 64 prepad 10"), mostrato sotto la percentuale del 4K
+        var upCfgName by remember { mutableStateOf("") }
         var compareFraction by remember { mutableFloatStateOf(0.5f) }
         // v1.2.6 (richiesta di Ale): zoom DENTRO il confronto (pizzico e
         // doppio tap), per vedere da vicino cosa ha migliorato il 4K
@@ -250,6 +254,7 @@ fun MediaViewerDialog(
         LaunchedEffect(upBusy) {
             while (upBusy) {
                 upFraction = runCatching { UpscaleNative.progress() }.getOrDefault(0f)
+                upCfgName = runCatching { UpscaleNative.upscaleConfigName() }.getOrDefault("")
                 delay(200)
             }
         }
@@ -684,6 +689,21 @@ fun MediaViewerDialog(
                 }
             }
 
+            // v1.2.23 (richiesta di Ale: "non ricordo piu' quale
+            // versione della foto ho gia' fatto col 4K"): il NOME DEL FILE
+            // in basso a sinistra, SEMPRE visibile (non in fade col tap):
+            // se e' il risultato 4K mostra il nome del file 4K, altrimenti
+            // quello della foto originale
+            Text(
+                (if (upResult != null) upResult else currentPath).substringAfterLast('/'),
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .background(Color(0x66000000), RoundedCornerShape(8.dp))
+                    .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
+            )
+
             // FIX v1.1.64 (richiesta di Ale): misuro lo spazio che occupa
             // dal fondo la barra Scarica/Chiudi (altezza + padding): la
             // foto non scende mai sotto quella riga
@@ -811,38 +831,45 @@ fun MediaViewerDialog(
                             .drawWithContent {
                                 drawContent()
                                 drawFit(showBmp)
-                                // v1.2.22: le 3 ONDE BIANCHE di Ale: bande
-                                // verticali luminose che attraversano la foto
-                                // in ORIZZONTALE (da sinistra a destra),
-                                // sfalsate di 1/3, MOLTO MARCATE, visibili
-                                // dall'inizio dell'elaborazione fino a quando
-                                // parte il confronto (fade col reveal)
+                                // v1.2.23 (richiesta di Ale): le bande
+                                // tornano DIAGONALI (25 gradi, come
+                                // all'inizio), piu' LARGHE (un quarto della
+                                // larghezza dello schermo) e con i bordi
+                                // SFOCATI (gradiente a 5 fermate), sfalsate
+                                // di 1/3, visibili dall'inizio del 4K fino
+                                // a quando parte il confronto (fade col reveal)
                                 if (upBusy || (upResult != null && revealT < 0.999f)) {
                                     val bandAlpha = if (upBusy) 0.45f else 0.45f * (1f - revealT)
                                     val w = size.width
-                                    val bw = w * 0.16f
+                                    val hh = size.height
+                                    val bw = w * 0.25f
+                                    val span = (w + hh) * 1.5f + bw
                                     for (i in 0 until 3) {
                                         val phase = (((waveTime * 0.35f + i / 3f) % 1f) + 1f) % 1f
-                                        val bx = phase * (w + bw) - bw
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    Color.White.copy(alpha = 0f),
-                                                    Color.White.copy(alpha = bandAlpha),
-                                                    Color.White.copy(alpha = 0f)
+                                        val bx = phase * span - bw
+                                        rotate(25f, pivot = Offset(w / 2f, hh / 2f)) {
+                                            drawRect(
+                                                brush = Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        Color.White.copy(alpha = 0f),
+                                                        Color.White.copy(alpha = bandAlpha * 0.35f),
+                                                        Color.White.copy(alpha = bandAlpha),
+                                                        Color.White.copy(alpha = bandAlpha * 0.35f),
+                                                        Color.White.copy(alpha = 0f)
+                                                    ),
+                                                    startX = bx,
+                                                    endX = bx + bw
                                                 ),
-                                                startX = bx,
-                                                endX = bx + bw
-                                            ),
-                                            topLeft = Offset(bx, 0f),
-                                            size = Size(bw, size.height)
-                                        )
+                                                topLeft = Offset(bx, -w - hh),
+                                                size = Size(bw, hh + 2f * (w + hh))
+                                            )
+                                        }
                                     }
                                     if (!waveLogged[0]) {
                                         waveLogged[0] = true
                                         AppLogger.log(
                                             "VIEWER",
-                                            "onda: 3 bande bianche orizzontali ACCESSE su " +
+                                            "onda: 3 bande bianche DIAGONALI ACCESSE su " +
                                                 w.toInt() + "x" + size.height.toInt()
                                         )
                                     }
@@ -872,9 +899,23 @@ fun MediaViewerDialog(
                             )
                             if (upFraction > 0f) {
                                 Text(
-                                    "${(upFraction * 100).toInt()}%",
+                                    // v1.2.23 (bug del 400%): clamp a 100,
+                                    // il totale ora e' quello della config
+                                    // in corso (lo scrive il figlio)
+                                    "${(upFraction * 100).toInt().coerceAtMost(100)}%",
                                     color = Color.White.copy(alpha = 0.8f),
                                     style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            // v1.2.23 (richiesta di Ale: "VOGLIO SAPERE
+                            // QUALE CONFIGURAZIONE STA GIRANDO"): nome
+                            // della config Vulkan in corso, sotto la
+                            // percentuale
+                            if (upCfgName.isNotBlank()) {
+                                Text(
+                                    upCfgName,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                         }
@@ -894,19 +935,28 @@ fun MediaViewerDialog(
                                 )
                                 .align(Alignment.Center)
                                 .pointerInput(Unit) {
-                                    // v1.2.12 (richiesta di Ale, URLATA):
-                                    // UN dito muove la barra di confronto
-                                    // SEMPRE, anche con lo zoom attivo (se
-                                    // zoomma e' PER fare avanti e indietro
-                                    // con la barra). DUE dita = pizzico che
-                                    // zooma e sposta la foto.
+                                    // v1.2.23 (richiesta di Ale, URLATA:
+                                    // "un dito muove la FOTO, la barra si
+                                    // muove SOLO se la TOCCO"): HIT-TEST sul
+                                    // dito che scende. SULLA barra (48 dp
+                                    // attorno alla linea) = muove SOLO la
+                                    // barra. ALTROVE con zoom attivo = pan
+                                    // della foto zoommata. Senza zoom e fuori
+                                    // dalla barra il gesto NON si consuma:
+                                    // sale al viewer e la foto si sposta
+                                    // come sempre. DUE dita = pizzico che
+                                    // zooma e sposta.
                                     awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val barX = size.width * compareFraction
+                                        val onBar = abs(down.position.x - barX) <= 48.dp.toPx()
+                                        var wasMulti = false
                                         while (true) {
                                             val event = awaitPointerEvent()
                                             val pressed = event.changes.filter { it.pressed }
                                             if (pressed.isEmpty()) break
                                             if (pressed.size > 1) {
+                                                wasMulti = true
                                                 val zoomChange = event.calculateZoom()
                                                 val panChange = event.calculatePan()
                                                 if (zoomChange != 1f || panChange != Offset.Zero) {
@@ -923,7 +973,7 @@ fun MediaViewerDialog(
                                                     }
                                                     event.changes.forEach { it.consume() }
                                                 }
-                                            } else {
+                                            } else if (onBar) {
                                                 val change = pressed.first()
                                                 val delta = change.positionChange()
                                                 if (delta.x != 0f) {
@@ -931,14 +981,32 @@ fun MediaViewerDialog(
                                                         .coerceIn(0.03f, 0.97f)
                                                     change.consume()
                                                 }
+                                            } else if (!wasMulti && cmpScale > 1.001f) {
+                                                val change = pressed.first()
+                                                val delta = change.positionChange()
+                                                if (delta != Offset.Zero) {
+                                                    val maxX = size.width * (cmpScale - 1f) / 2f
+                                                    val maxY = size.height * (cmpScale - 1f) / 2f
+                                                    cmpOffX = (cmpOffX + delta.x).coerceIn(-maxX, maxX)
+                                                    cmpOffY = (cmpOffY + delta.y).coerceIn(-maxY, maxY)
+                                                    change.consume()
+                                                }
                                             }
+                                            // dito fuori dalla barra senza zoom:
+                                            // NON consumo niente, il gesto passa
+                                            // al viewer (pan della foto pagina)
                                         }
                                     }
                                 }
                                 .pointerInput(Unit) {
                                     detectTapGestures(
+                                        // v1.2.23: il tap sposta la barra
+                                        // SOLO se cade VICINO alla linea
+                                        // (48 dp): un tap altrove va al viewer
                                         onTap = { offset ->
-                                            if (cmpScale <= 1f) {
+                                            if (cmpScale <= 1f &&
+                                                abs(offset.x - size.width * compareFraction) <= 48.dp.toPx()
+                                            ) {
                                                 compareFraction = (offset.x / size.width.toFloat())
                                                     .coerceIn(0.03f, 0.97f)
                                             }

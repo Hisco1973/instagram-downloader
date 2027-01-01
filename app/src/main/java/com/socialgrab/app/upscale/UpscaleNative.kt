@@ -210,4 +210,16 @@ object UpscaleNative {
     }
 
     private external fun nativeFreeDeblur()
+
+    /**
+     * v1.2.23 (richiesta di Ale): il nome della configurazione Vulkan che
+     * il processo isolato sta provando ADESSO nella cascata del 4x (es.
+     * "vulkan+fp32 tile 64 prepad 10"). Finisce sotto la percentuale nel
+     * viewer: Ale vuole vedere SEMPRE quale config gira. Stringa vuota se
+     * non c'e' niente in corso.
+     */
+    fun upscaleConfigName(): String =
+        runCatching { load(); nativeUpscaleConfigName() }.getOrDefault("")
+
+    private external fun nativeUpscaleConfigName(): String
 }
