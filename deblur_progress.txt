@@ -17,3 +17,6 @@ Mem:           15983        2004       10096          48        4275       13978
 3f-B riferimento ok 20:47:25Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1838       10258          48        4278       14144
+3f-C conv-ones ok 20:47:27Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1807       10023          48        4545       14175
