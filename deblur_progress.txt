@@ -14,3 +14,6 @@ Mem:           15983        1090       11099          48        4186       14892
 3f-A probe+assi ok 10:55:51Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1515       10406          48        4454       14467
+3f-B riferimento ok 10:55:57Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1343       10575          48        4457       14639
