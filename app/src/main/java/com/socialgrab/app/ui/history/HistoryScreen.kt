@@ -933,8 +933,11 @@ private fun DetailDialog(
     // cambia quando si cancellano file singoli: le miniature cancellate
     // restavano "fantasma" finche' il dettaglio non si riapriva. La chiave
     // e' la lista dei file: cancellare un file rinfresca la griglia subito.
+    // v1.2.21: distinct() perche' i record profilo avvelenati dalle versioni
+    // precedenti possono avere lo stesso file 2 volte in localPaths (il
+    // crash "Key already used" della griglia): qui si cura anche il passato.
     val files = remember(content.localPaths) {
-        content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }
+        content.localPaths.filter { !it.endsWith("metadata.txt") && File(it).exists() }.distinct()
     }
     // v1.2.19: file della sezione del profilo aperta (la griglia mostra solo
     // quelli; viewer e "Scarica tutto" continuano a vedere TUTTI i file)

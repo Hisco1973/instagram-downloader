@@ -252,6 +252,17 @@ class HomeViewModel : ViewModel() {
      * STESSO record: il manifest salta i gia' scaricati e riprova i falliti.
      */
     fun retryProfile(content: ContentEntity) {
+        scanProfilePerDialog("Riprova i falliti", content)
+    }
+
+    /**
+     * v1.2.21 (richiesta di Ale): Riprova/Controlla aggiornamenti su un
+     * riquadro PROFILO non rilanciano il grabber alla cieca: prima
+     * RISCANSIONANO il profilo (conteggi freschi di post/storie/evidenze)
+     * e mostrano il dialog con l'id del riquadro: al "Si', aggiorna" si
+     * aggiorna QUEL riquadro, al No/non succede niente.
+     */
+    fun scanProfilePerDialog(titolo: String, content: ContentEntity) {
         viewModelScope.launch {
             val giaInCorso = recent.value.any {
                 it.id == content.id && (
@@ -264,14 +275,52 @@ class HomeViewModel : ViewModel() {
                 _events.emit(HomeEvent.Message("Questo profilo e' gia' in corso: aspetta che finisca"))
                 return@launch
             }
-            com.socialgrab.app.core.AppLogger.log("HOME", "Riprovo i falliti del profilo #${content.id}")
+            if (!profileScanning.compareAndSet(false, true)) {
+                _events.emit(HomeEvent.Message("Sto gia' leggendo il profilo, aspetta che finisca"))
+                return@launch
+            }
+            try {
+                _events.emit(HomeEvent.Message(titolo + ": leggo il profilo, un attimo..."))
+                val scan = try {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        com.socialgrab.app.extract.ProfileGrabber.scan(app, content.originalUrl)
+                    }
+                } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _events.emit(
+                        HomeEvent.Message("Profilo non leggibile: " + (e.message ?: e.javaClass.simpleName))
+                    )
+                    return@launch
+                }
+                com.socialgrab.app.ui.home.ContentFocusBus.requestProfileAsk(scan, content.originalUrl, content.id)
+            } finally {
+                profileScanning.set(false)
+            }
+        }
+    }
+
+    /**
+     * v1.2.21: "Si', aggiorna" del dialog su un riquadro profilo esistente:
+     * il riquadro NON si resetta (i file gia' scaricati restano nel DB),
+     * si rimette in coda lo STESSO record: il manifest salta i gia'
+     * scaricati e l'avatar si riscarica SOLO se e' cambiato.
+     */
+    fun confirmProfileRetry(recordId: Long, url: String) {
+        viewModelScope.launch {
+            val content = repo.getById(recordId) ?: run {
+                _events.emit(HomeEvent.Message("Riquadro non trovato: scarico il profilo da zero"))
+                doStart(url)
+                return@launch
+            }
+            com.socialgrab.app.core.AppLogger.log("HOME", "Aggiorno il profilo #${content.id} nello stesso riquadro")
             repo.updateExtraction(
                 content.id, ContentStatus.QUEUED, null, content.localPaths, content.thumbnailPath,
                 content.contentType, content.caption, content.author,
                 content.postedAt, content.likes, false
             )
-            DownloadScheduler.enqueue(app, content.id, content.originalUrl)
-            _events.emit(HomeEvent.Message("Riprova dei falliti avviata nello stesso riquadro"))
+            DownloadScheduler.enqueue(app, content.id, url)
+            _events.emit(HomeEvent.Message("Aggiornamento avviato nello stesso riquadro"))
         }
     }
 
@@ -292,6 +341,13 @@ class HomeViewModel : ViewModel() {
             }
             if (giaInCorso) {
                 _events.emit(HomeEvent.Message("Questo link e' gia' in corso: aspetta che finisca"))
+                return@launch
+            }
+            // v1.2.21: per i PROFILI il Riprova NON resetta il riquadro:
+            // prima riscansiona e chiede (il grabber da solo deciderebbe lui
+            // cosa e' nuovo); il reset resta per post/reel/storie/evidenze
+            if (content.contentType == com.socialgrab.app.data.ContentType.PROFILE) {
+                scanProfilePerDialog("Riprova", content)
                 return@launch
             }
             com.socialgrab.app.core.AppLogger.log(

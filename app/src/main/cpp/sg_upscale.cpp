@@ -120,6 +120,10 @@ static char g_debFail[256] = {'\0'};
 // deblur): quando l'upscale muore, il log di Ale dice COSA ha risposto
 // ncnn, non piu' "fallita" e basta
 static char g_upFail[256] = {'\0'};
+// v1.2.21: rc dell'ULTIMA inferenza 4x fallita nel processo figlio. Serve
+// alla DIAGNOSI della cascata: -4 = VK_ERROR_DEVICE_LOST (il driver resetta
+// la GPU sotto il carico di quella config), -2/-100 = memoria esaurita.
+static int g_upLastRc = 0;
 // v1.2.6: fase corrente, scritta nel rapporto di crash (dice se era
 // deblur, upscale o micro-contrasto quando e' morto)
 static const char* g_phase = "upscale";
@@ -353,7 +357,8 @@ static uint64_t sg_monotonic_ms() {
 
 static bool sg_deblur_load(const char* param, const char* bin);
 static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad);
-static bool sg_up_load(const char* param, const char* bin);
+static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16);
+static void sg_up_unload();
 static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int w, int h,
                                    int tilesize, int prepad, const char* outPath,
                                    uint32_t outW, uint32_t outH, SgDeblurArena* a);
@@ -401,20 +406,103 @@ static void sg_deblur_child_loop(int doorbellFd) {
         if (mode == 2) {
             LOGI("4x isolato: job %u su %dx%d -> %ux%u (%d px, prepad %d)",
                  (unsigned) a->jobSeq, w, h, (unsigned) a->outW, (unsigned) a->outH, tilesize, prepad);
-            ncnn::destroy_gpu_instance();
-            ncnn::create_gpu_instance();
-            if (sg_up_load(a->upParamPath, a->upBinPath)) {
-                ok = sg_upscale_pixels_file(g_dbArenaIn, (uint32_t) (w * 4), w, h, tilesize, prepad,
+            // v1.2.21 (log 01/01: il 4x su Adreno 740 muore al PRIMO tile in
+            // vulkan+fp32, col device ricreato fresco e il processo isolato
+            // pulito: vkQueueSubmit -4 DETERMINISTICO, 5 volte su 5, mentre
+            // il deblur NAFNet sullo stesso device gira che e' una meraviglia).
+            // Non e' il device, e' la combinazione modello+configurazione.
+            // REGOLE DI ALE (31/12 + 02/01): (1) TUTTO su GPU, MAI la CPU come
+            // via d'uscita; (2) la config vincente si ricorda SOLO finche'
+            // l'app e' APERTA (questo static vive nel figlio, che nasce
+            // all'avvio dell'app e muore con lei): alla PROSSIMA apertura la
+            // cascata riparte dal fp32 di sempre, per rivedere se nel
+            // frattempo il driver ha cambiato umore; (3) la config che vince
+            // NON si da' per buona: il motivo per cui le altre muoiono
+            // finisce nel log (DIAGNOSI qui sotto), perche' Ale vuole SAPERE
+            // perche' il fp32 non funziona, non solo che il fp16 gira.
+            struct UpCfg { bool fp16; int tile; int prepad; };
+            const UpCfg cfgs[] = {
+                { false, tilesize, prepad },   // 0: fp32, tile richiesto (128/10)
+                { true,  tilesize, prepad },   // 1: fp16, tile richiesto
+                { false, 64, 10 },             // 2: fp32, tile piccolo
+                { true,  64, 10 },             // 3: fp16, tile piccolo
+            };
+            const int nCfg = (int) (sizeof(cfgs) / sizeof(cfgs[0]));
+            static int cfgOk = -1;   // vive nel FIGLIO: muore con l'app
+            static bool primaVolta = true;
+            if (primaVolta) {
+                primaVolta = false;
+                LOGI("4x isolato: app appena aperta, la cascata riparte dal fp32 tile %d di sempre", tilesize);
+            }
+            int ordine[8];
+            int nOrdine = 0;
+            if (cfgOk >= 0) ordine[nOrdine++] = cfgOk;   // la vincente della SESSIONE prima
+            for (int i = 0; i < nCfg; i++) if (i != cfgOk) ordine[nOrdine++] = i;
+            char perche[4][256];
+            memset(perche, 0, sizeof(perche));
+            for (int oi = 0; oi < nOrdine && !ok; oi++) {
+                const int ci = ordine[oi];
+                const UpCfg c = cfgs[ci];
+                char cfgName[96];
+                snprintf(cfgName, sizeof(cfgName), "vulkan+%s tile %d prepad %d",
+                         c.fp16 ? "fp16" : "fp32", c.tile, c.prepad);
+                LOGI("4x isolato: provo %s", cfgName);
+                ncnn::destroy_gpu_instance();
+                ncnn::create_gpu_instance();
+                if (!sg_up_load_cfg(a->upParamPath, a->upBinPath, true, c.fp16)) {
+                    LOGE("4x isolato: caricamento %s rifiutato, passo alla prossima", cfgName);
+                    snprintf(perche[ci], sizeof(perche[0]), "caricamento rifiutato da ncnn");
+                    sg_up_unload();
+                    continue;
+                }
+                g_upLastRc = 0;
+                ok = sg_upscale_pixels_file(g_dbArenaIn, (uint32_t) (w * 4), w, h, c.tile, c.prepad,
                                             a->outPath, a->outW, a->outH, a);
+                if (ok) {
+                    cfgOk = ci;
+                    LOGI("4x isolato: RIUSCITO con %s (me la ricordo SOLO per questa sessione: alla prossima apertura dell'app si riparte dal fp32)", cfgName);
+                } else {
+                    LOGE("4x isolato: %s fallito (%s, rc=%d), passo alla prossima", cfgName, g_upFail, g_upLastRc);
+                    snprintf(perche[ci], sizeof(perche[0]), "%s (rc=%d)", g_upFail, g_upLastRc);
+                    sg_up_unload();
+                }
+            }
+            // DIAGNOSI (Ale, 02/01: "DEVI CAPIRE PERCHE' QUELLA 32 NON
+            // FUNZIONA, NON DARE PER BUONA LA 16"): la matrice dei tentativi
+            // dice la CAUSA, e il rc dice il modo:
+            //   rc=-4  = VK_ERROR_DEVICE_LOST: il driver ha RESETTATO la GPU
+            //            sotto il carico di quella configurazione
+            //   rc=-2 / -100 = memoria Vulkan esaurita per quel tile
+            //   fp32/128 morta ma fp32/64 viva  -> PICCO DI MEMORIA del tile grande
+            //   fp32/128 e fp32/64 morte, una fp16 viva -> la VIA FP32 del driver
+            //            e' rotta su questo telefono (shader fp32), non e' la memoria
+            LOGI("4x isolato DIAGNOSI della cascata (perche' il fp32 non va?):");
+            for (int i = 0; i < nCfg; i++) {
+                char nome[96];
+                snprintf(nome, sizeof(nome), "vulkan+%s tile %d", cfgs[i].fp16 ? "fp16" : "fp32", cfgs[i].tile);
+                if (i == cfgOk) {
+                    LOGI("  %s: VA (config vincente di questa sessione)", nome);
+                } else if (perche[i][0] != '\0') {
+                    LOGI("  %s: MORTA: %s", nome, perche[i]);
+                } else {
+                    LOGI("  %s: non provata (la cascata si e' fermata prima)", nome);
+                }
+            }
+            if (ok && cfgOk == 2) {
+                LOGI("4x isolato DIAGNOSI: il fp32 col tile PICCOLO va e quello col tile %d muore: il problema e' il PICCO DI MEMORIA del tile grande, non la via fp32", tilesize);
+            } else if (ok && (cfgOk == 1 || cfgOk == 3)) {
+                LOGI("4x isolato DIAGNOSI: il fp16 va e OGNI fp32 e' morta: la via fp32 del driver e' ROTTA su questo telefono (guarda il rc del fp32 qui sopra: -4 = il driver resetta la GPU sotto il carico fp32). Da indagare coi log di ncnn");
+            }
+            if (!ok) {
+                char prev[192];
+                strncpy(prev, g_upFail, sizeof(prev) - 1);
+                prev[sizeof(prev) - 1] = '\0';
+                snprintf(g_upFail, sizeof(g_upFail),
+                         "il 4x non gira su nessuna configurazione Vulkan di questo telefono (fp32/fp16, tile %d e 64): %s",
+                         tilesize, prev);
             }
             // memoria restituita SUBITO dopo ogni job (ordine di Ale)
-            delete g_upNet;
-            g_upNet = nullptr;
-            delete g_upBlobAlloc;
-            g_upBlobAlloc = nullptr;
-            delete g_upStagingAlloc;
-            g_upStagingAlloc = nullptr;
-            g_loaded = false;
+            sg_up_unload();
         } else {
             LOGI("deblur isolato: job %u su %dx%d (%d px, prepad %d)", (unsigned) a->jobSeq, w, h, tilesize, prepad);
             if (sg_deblur_load(a->paramPath, a->binPath)) {
@@ -1256,6 +1344,15 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         a->h = (uint32_t) h;
         a->tilesize = (uint32_t) tilesize;
         a->prepad = (uint32_t) prepad;
+        // v1.2.21 (IL VERME del log 01/01): qui NON si scriveva MAI a->mode.
+        // Il primo deblur andava bene perche' l'arena nasceva con mode=0
+        // (il figlio lo smistava sul ramo else), ma dopo il PRIMO job 4x
+        // (mode=2) OGNI deblur finiva smistato come UPSCALE: modello 4x
+        // caricato coi tile del deblur e outW/outH di un lavoro vecchio.
+        // Adesso il deblur si FIRMA sempre, prima del campanello.
+        __atomic_store_n(&a->mode, 1, __ATOMIC_RELAXED);
+        a->outW = (uint32_t) w;
+        a->outH = (uint32_t) h;
         strncpy(a->paramPath, g_debParamPath, sizeof(a->paramPath) - 1);
         a->paramPath[sizeof(a->paramPath) - 1] = '\0';
         strncpy(a->binPath, g_debBinPath, sizeof(a->binPath) - 1);
@@ -1410,64 +1507,68 @@ static bool sg_deblur_load(const char* param, const char* bin) {
     return false;
 }
 
-// v1.2.20: caricamento del 4x NEL PROCESSO FIGLIO (stesso schema di
-// sg_deblur_load: vulkan TUTTO fp32, allocator dedicati, cpu come ultima
-// spiaggia). Qui e' sicuro anche senza guardie: un crash ammazza solo il
-// figlio, il padre lo vede con waitpid e lo racconta nel log.
-static bool sg_up_load(const char* param, const char* bin) {
-    if (g_loaded && g_upNet != nullptr) return true;
-    struct Cfg { bool vulkan; const char* name; };
-    const Cfg cfgs[2] = {
-        { true,  "vulkan+fp32" },
-        { false, "cpu" },
-    };
-    for (int i = 0; i < 2; i++) {
-        g_phase = "load 4x";
-        LOGI("4x isolato: provo il caricamento %s", cfgs[i].name);
-        snprintf(g_upFail, sizeof(g_upFail), "caricamento %s non riuscito", cfgs[i].name);
-        ncnn::Net* net = new ncnn::Net();
-        net->opt.use_vulkan_compute = cfgs[i].vulkan;
-        net->opt.use_fp16_packed = false;   // mai fp16 (v1.2.12)
-        net->opt.use_fp16_storage = false;
-        net->opt.use_fp16_arithmetic = false;
-        net->opt.use_int8_storage = false;  // mai int8 (v1.2.7)
-        net->opt.use_int8_arithmetic = false;
-        ncnn::VkAllocator* blobAlloc = nullptr;
-        ncnn::VkAllocator* stagingAlloc = nullptr;
-        if (cfgs[i].vulkan) {
-            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
-            if (vkdev != nullptr) {
-                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
-                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
-                net->opt.blob_vkallocator = blobAlloc;
-                net->opt.workspace_vkallocator = blobAlloc;
-                net->opt.staging_vkallocator = stagingAlloc;
-            }
+// v1.2.21: scarico della Net 4x e dei suoi allocator DEDICATI. Si usa tra
+// un tentativo della cascata e l'altro e a fine job (ordine di Ale: la
+// memoria torna al telefono SUBITO).
+static void sg_up_unload() {
+    delete g_upNet;
+    g_upNet = nullptr;
+    delete g_upBlobAlloc;
+    g_upBlobAlloc = nullptr;
+    delete g_upStagingAlloc;
+    g_upStagingAlloc = nullptr;
+    g_loaded = false;
+}
+
+// v1.2.21: caricamento del 4x NEL PROCESSO FIGLIO a configurazione ESPLICITA
+// (la cascata decide fp32/fp16, qui dentro e' SEMPRE vulkan: REGOLA DI ALE,
+// niente CPU). Allocator dedicati come sempre. Qui e' sicuro anche senza
+// guardie: un crash ammazza solo il figlio, il padre lo vede con waitpid e
+// lo racconta nel log.
+static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16) {
+    g_phase = "load 4x";
+    const char* nome = vulkan ? (fp16 ? "vulkan+fp16" : "vulkan+fp32") : "cpu";
+    LOGI("4x isolato: provo il caricamento %s", nome);
+    snprintf(g_upFail, sizeof(g_upFail), "caricamento %s non riuscito", nome);
+    ncnn::Net* net = new ncnn::Net();
+    net->opt.use_vulkan_compute = vulkan;
+    net->opt.use_fp16_packed = fp16;      // v1.2.12 diceva "mai fp16": resta
+    net->opt.use_fp16_storage = fp16;     // una config della cascata, non
+    net->opt.use_fp16_arithmetic = fp16;  // la prima ne l'ultima spiaggia
+    net->opt.use_int8_storage = false;    // mai int8 (v1.2.7: colori sfasati)
+    net->opt.use_int8_arithmetic = false;
+    ncnn::VkAllocator* blobAlloc = nullptr;
+    ncnn::VkAllocator* stagingAlloc = nullptr;
+    if (vulkan) {
+        ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+        if (vkdev != nullptr) {
+            blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+            stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+            net->opt.blob_vkallocator = blobAlloc;
+            net->opt.workspace_vkallocator = blobAlloc;
+            net->opt.staging_vkallocator = stagingAlloc;
         }
-        const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
-        if (loaded) {
-            delete g_upNet;
-            g_upNet = net;
-            delete g_upBlobAlloc;
-            g_upBlobAlloc = blobAlloc;
-            delete g_upStagingAlloc;
-            g_upStagingAlloc = stagingAlloc;
-            g_loaded = true;
-            g_upFail[0] = '\0';
-            LOGI("modello 4x-UltraSharp caricato nel processo isolato (%s)", cfgs[i].name);
-            return true;
-        }
-        LOGE("4x isolato: caricamento %s rifiutato da ncnn", cfgs[i].name);
-        int shown = 0;
-        for (const auto& blob : net->blobs()) {
-            if (shown++ >= 10) break;
-            LOGE("  blob: %s", blob.name.c_str());
-        }
-        delete net;
-        delete blobAlloc;
-        delete stagingAlloc;
     }
-    LOGE("4x non caricabile in nessuna configurazione: %s", g_upFail);
+    const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
+    if (loaded) {
+        sg_up_unload();   // butta la Net del tentativo precedente
+        g_upNet = net;
+        g_upBlobAlloc = blobAlloc;
+        g_upStagingAlloc = stagingAlloc;
+        g_loaded = true;
+        g_upFail[0] = '\0';
+        LOGI("modello 4x-UltraSharp caricato nel processo isolato (%s)", nome);
+        return true;
+    }
+    LOGE("4x isolato: caricamento %s rifiutato da ncnn", nome);
+    int shown = 0;
+    for (const auto& blob : net->blobs()) {
+        if (shown++ >= 10) break;
+        LOGE("  blob: %s", blob.name.c_str());
+    }
+    delete net;
+    delete blobAlloc;
+    delete stagingAlloc;
     return false;
 }
 
@@ -1563,6 +1664,9 @@ static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int 
                 int exRc = (inRc == 0) ? ex.extract("output", outm) : -1;
                 if (inRc != 0 || exRc != 0) {
                     LOGE("extract fallito al tile %d,%d: inRc=%d exRc=%d", tx, ty, inRc, exRc);
+                    // v1.2.21: il rc finisce nel globale per la DIAGNOSI
+                    // della cascata (-4 = il driver resetta la GPU)
+                    g_upLastRc = (inRc != 0) ? inRc : exRc;
                     snprintf(g_upFail, sizeof(g_upFail),
                              "inferenza del tile %d,%d fallita (rc=%d): ncnn non e' riuscito a calcolare il pezzo di foto",
                              tx, ty, exRc);

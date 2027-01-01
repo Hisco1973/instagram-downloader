@@ -304,6 +304,12 @@ class HistoryViewModel : ViewModel() {
                     )
             }
             if (giaInCorso) return@launch
+            // v1.2.21: per i PROFILI il Riprova NON resetta il riquadro:
+            // prima riscansiona e mostra il dialog (come in Home)
+            if (content.contentType == com.socialgrab.app.data.ContentType.PROFILE) {
+                scanProfilePerDialog("Riprova", content)
+                return@launch
+            }
             repo.updateExtraction(
                 content.id, ContentStatus.QUEUED, null, emptyList(), null,
                 content.contentType, content.caption, content.author,
@@ -321,6 +327,17 @@ class HistoryViewModel : ViewModel() {
      * arrivati (o "niente di nuovo").
      */
     fun checkProfileUpdates(content: ContentEntity) {
+        scanProfilePerDialog("Controlla aggiornamenti", content)
+    }
+
+    /**
+     * v1.2.21 (richiesta di Ale): come in Home, il Controlla aggiornamenti
+     * NON rilancia il grabber alla cieca: prima RISCANSIONA il profilo e
+     * mostra il dialog coi conteggi freschi (recordId del riquadro nel bus:
+     * MainActivity mette il bottone "Si', aggiorna" che chiama la
+     * confirmProfileRetry della HomeViewModel sullo stesso record).
+     */
+    fun scanProfilePerDialog(titolo: String, content: ContentEntity) {
         viewModelScope.launch {
             val giaInCorso = contents.value.any {
                 it.id == content.id && (
@@ -330,14 +347,34 @@ class HistoryViewModel : ViewModel() {
                     )
             }
             if (giaInCorso) return@launch
-            repo.updateExtraction(
-                content.id, ContentStatus.QUEUED, null, content.localPaths, content.thumbnailPath,
-                content.contentType, content.caption, content.author,
-                content.postedAt, content.likes, false
-            )
-            DownloadScheduler.enqueue(SocialGrabApp.get(), content.id, content.originalUrl)
+            if (!profileScanning.compareAndSet(false, true)) {
+                com.socialgrab.app.core.AppLogger.log("HISTORY", "Scansione profilo gia' in corso: aspetto")
+                return@launch
+            }
+            try {
+                com.socialgrab.app.core.AppLogger.log(
+                    "HISTORY",
+                    "${titolo}: riscansiono il profilo #${content.id} per il dialog"
+                )
+                val scan = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    com.socialgrab.app.extract.ProfileGrabber.scan(SocialGrabApp.get(), content.originalUrl)
+                }
+                com.socialgrab.app.ui.home.ContentFocusBus.requestProfileAsk(scan, content.originalUrl, content.id)
+            } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                com.socialgrab.app.core.AppLogger.log(
+                    "HISTORY",
+                    "Profilo non leggibile: ${e.message ?: e.javaClass.simpleName}"
+                )
+            } finally {
+                profileScanning.set(false)
+            }
         }
     }
+
+    // v1.2.21: anti-doppio per la scansione profilo dalla Cronologia
+    private val profileScanning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * v1.1.51 (richiesta di Ale): pulsante "RIPROVA TUTTI" nella sezione dei

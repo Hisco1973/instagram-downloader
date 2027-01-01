@@ -565,7 +565,7 @@ class DownloadWorker(
             cancelProgressNotification(recordId)
             return Result.failure()
         }
-        val paths = esito.first
+        val paths = esito.first.distinct()
         val failures = esito.second
         // v1.2.19: quanti file sono ARRIVATI rispetto a quelli che c'erano gia'
         val nuovi = paths.count { it !in pathsPrima }

@@ -13,7 +13,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 data class ProfileAsk(
     val scan: com.socialgrab.app.extract.ProfileScan,
-    val url: String
+    val url: String,
+    // v1.2.21: se il dialog nasce da Riprova/Controlla aggiornamenti su un
+    // riquadro PROFILO gia' in archivio, qui c'e' l'id di quel record: il
+    // bottone diventa "Si', aggiorna" e aggiorna QUEL riquadro invece di
+    // crearne uno nuovo.
+    val recordId: Long? = null
 )
 
 /**
@@ -64,8 +69,8 @@ object ContentFocusBus {
      */
     val profileAsk = MutableStateFlow<ProfileAsk?>(null)
 
-    fun requestProfileAsk(scan: com.socialgrab.app.extract.ProfileScan, url: String) {
-        profileAsk.value = ProfileAsk(scan, url)
+    fun requestProfileAsk(scan: com.socialgrab.app.extract.ProfileScan, url: String, recordId: Long? = null) {
+        profileAsk.value = ProfileAsk(scan, url, recordId)
     }
 
     fun consumedProfileAsk() {

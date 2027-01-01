@@ -89,6 +89,13 @@ object ProfileGrabber {
 
     private fun log(msg: String) = AppLogger.log("PROFILO", msg)
 
+    // v1.2.21 (log 02/01: "missing_required_variable_value"): il doc_id del
+    // GraphQL Threads RUOTA ogni pochi mesi e i numeri hardcodati muoiono.
+    // Questo e' quello letto A RUNTIME dai bundle JS della pagina: cached
+    // in memoria 12 ore (niente disco: se Meta lo ruota basta riaprire).
+    @Volatile private var threadsDocIdRuntime: String? = null
+    @Volatile private var threadsDocIdAt: Long = 0L
+
     /** Scorre il link del profilo e legge la prima pagina + i conteggi. */
     suspend fun scan(context: android.content.Context, url: String): ProfileScan {
         val username = LinkParser.profileUsername(url)
@@ -657,11 +664,101 @@ object ProfileGrabber {
         cursor: String?,
         username: String
     ): Pair<List<String>, String?>? {
-        for (docId in listOf("33773912952222602", "6232751443445612")) {
-            val r = threadsGraphqlDoc(client, docId, userId, cursor, username)
-            if (r != null) return r
+        // v1.2.21: cascata cached-runtime (TTL 12h) -> hardcodati -> lettura
+        // A RUNTIME dai bundle JS della pagina. Il doc_id NON sta nell'HTML:
+        // sta nei ~17 bundle JS che la pagina dichiara (ricerca agenttoolworks
+        // nov 2026), e si puo' leggere quando serve.
+        if (threadsDocIdRuntime != null &&
+            System.currentTimeMillis() - threadsDocIdAt > 12L * 60L * 60L * 1000L
+        ) {
+            log("Threads: doc_id cached $threadsDocIdRuntime scaduto (12 ore): lo butto")
+            threadsDocIdRuntime = null
+            threadsDocIdAt = 0L
         }
+        val candidati = mutableListOf<String>()
+        threadsDocIdRuntime?.let { candidati.add(it) }
+        candidati.addAll(listOf("33773912952222602", "6232751443445612"))
+        for (docId in candidati) {
+            val r = threadsGraphqlDoc(client, docId, userId, cursor, username)
+            if (r != null) {
+                if (threadsDocIdRuntime != docId) {
+                    threadsDocIdRuntime = docId
+                    threadsDocIdAt = System.currentTimeMillis()
+                    log("Threads: doc_id $docId FUNZIONA, me lo ricordo in memoria per 12 ore")
+                }
+                return r
+            }
+        }
+        log("Threads: tutti i doc_id noti rispondono storti: lo cerco A RUNTIME nei bundle JS della pagina")
+        val daBundles = threadsDocIdDaBundles(client, username)
+        if (daBundles.isEmpty()) {
+            log("Threads bundle: nessun candidato trovato nei bundle")
+            return null
+        }
+        for (docId in daBundles) {
+            val r = threadsGraphqlDoc(client, docId, userId, cursor, username)
+            if (r != null) {
+                threadsDocIdRuntime = docId
+                threadsDocIdAt = System.currentTimeMillis()
+                log("Threads: doc_id $docId letto dai bundle e FUNZIONA: cached 12 ore")
+                return r
+            }
+        }
+        log("Threads bundle: provati ${daBundles.size} candidati, nessuno risponde coi post")
         return null
+    }
+
+    /**
+     * v1.2.21: cerca il doc_id del GraphQL profilo DENTRO i bundle JS che la
+     * pagina Threads dichiara di caricare. GET della pagina profilo come
+     * googlebot (se la shell e' vuota, retry da browser), regex src="...js"
+     * (max 25 bundle), poi in OGNI bundle: (a) doc_id esplicito
+     * (doc_id":"123456789012345678), (b) nome di query tipo
+     * Profile...Posts...Query / Profile...Threads...Query col numero lungo
+     * (15-20 cifre) entro 3000 caratteri dal nome. Torna i candidati in
+     * ordine, PROVATI TUTTI dal chiamante: il primo che risponde coi post
+     * viene cachato 12 ore.
+     */
+    private fun threadsDocIdDaBundles(client: OkHttpClient, username: String): List<String> {
+        val out = linkedSetOf<String>()
+        val pageUrl = "https://www.threads.com/@$username"
+        var pagina = fetchThreadsPage(client, pageUrl, googlebot = true)
+        if (pagina.length < 50_000) {
+            log("Threads bundle: pagina googlebot vuota (${pagina.length} byte), retry da browser")
+            pagina = fetchThreadsPage(client, pageUrl, googlebot = false)
+        }
+        if (pagina.isBlank()) return emptyList()
+        val srcs = Regex("src=\"(https?://[^\"]+\\.js[^\"]*)\"")
+            .findAll(pagina).map { it.groupValues[1] }.distinct().take(25).toList()
+        log("Threads bundle: ${srcs.size} script dichiarati dalla pagina")
+        val nomeQuery = Regex("Profile\\w{0,50}(?:Posts|Threads)\\w{0,40}Query")
+        val docIdEsplicito = Regex("doc_id[\"']?\\s*[:=]\\s*[\"']?(\\d{15,20})")
+        val numeroLungo = Regex("\\d{15,20}")
+        for (src in srcs) {
+            val js = runCatching {
+                client.newCall(
+                    Request.Builder().url(src).header("User-Agent", UA_GOOGLEBOT).build()
+                ).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+            }.getOrDefault("")
+            if (js.isBlank()) continue
+            val nome = src.substringAfterLast('/')
+            docIdEsplicito.findAll(js).forEach { m ->
+                val d = m.groupValues[1]
+                if (out.add(d)) log("Threads bundle: doc_id esplicito $d (in $nome)")
+            }
+            nomeQuery.findAll(js).forEach { mq ->
+                val da = mq.range.first
+                val daFin = (da - 3000).coerceAtLeast(0)
+                val aFin = (da + 3000).coerceAtMost(js.length)
+                if (aFin > daFin) {
+                    numeroLungo.findAll(js.substring(daFin, aFin)).forEach { mn ->
+                        val d = mn.value
+                        if (out.add(d)) log("Threads bundle: candidato $d vicino a \"${mq.value}\" (in $nome)")
+                    }
+                }
+            }
+        }
+        return out.toList()
     }
 
     private fun threadsGraphqlDoc(
@@ -1010,7 +1107,7 @@ object ProfileGrabber {
             if (lavoro.url in doneUrls) { fatti++; segnala(); continue }
             try {
                 val files = if (lavoro.url == "FOTO_PROFILO") {
-                    scaricaFotoProfilo(app, scan.profilePicUrl!!, sections.getValue("profile"))
+                    scaricaFotoProfiloSeCambia(app, scan.profilePicUrl!!, sections.getValue("profile"))
                 } else if (lavoro.directUrl != null) {
                     // v1.2.20: URL del CDN gia' in mano (storia/evidenza via
                     // GraphQL): scarico diretto, niente estrazione
@@ -1020,8 +1117,19 @@ object ProfileGrabber {
                     if (extracted.usedAccount) accountUsato = true
                     scaricaEstratti(app, recordId, extracted, sections.getValue(lavoro.sezione))
                 }
-                if (files.isEmpty()) throw IllegalStateException("nessun file dal metodo di estrazione")
-                paths.addAll(files)
+                if (files.isEmpty()) {
+                    if (lavoro.url == "FOTO_PROFILO") {
+                        // v1.2.21: avatar invariato: niente di nuovo, NON e'
+                        // un fallimento, il riquadro resta com'e'
+                        fatti++
+                        segnala()
+                        continue
+                    }
+                    throw IllegalStateException("nessun file dal metodo di estrazione")
+                }
+                // v1.2.21: dedup difensivo (crash "Key already used"): lo
+                // stesso path non entra MAI due volte in localPaths
+                for (fp in files) if (!paths.contains(fp)) paths.add(fp)
                 if (lavoro.url != "FOTO_PROFILO") {
                     runCatching { manifest.appendText(lavoro.url + "\n") }
                     doneUrls.add(lavoro.url)
@@ -1066,7 +1174,8 @@ object ProfileGrabber {
                         scaricaEstratti(app, recordId, extracted, sections.getValue(sezioneDi(url)))
                     }
                     if (files.isEmpty()) throw IllegalStateException("nessun file dal metodo di estrazione")
-                    paths.addAll(files)
+                    // v1.2.21: dedup difensivo anche qui
+                    for (fp in files) if (!paths.contains(fp)) paths.add(fp)
                     runCatching { manifest.appendText(url + "\n") }
                     doneUrls.add(url)
                     log("RECUPERATO al retry: " + url.take(80))
@@ -1104,19 +1213,59 @@ object ProfileGrabber {
         else -> "posts"
     }
 
-    private suspend fun scaricaFotoProfilo(
+    /**
+     * v1.2.21 (crash "Key already used" sul post profilo): l'avatar si
+     * riscarica SOLO se e' CAMBIATO davvero (confronto md5). Se il file
+     * c'e' gia' e l'md5 e' uguale ritorna emptyList (niente di nuovo, NON
+     * e' un fallimento): il riquadro non si ritrova MAI due volte lo stesso
+     * path in localPaths. Se e' cambiato, il nuovo SOSTITUISCE il vecchio.
+     */
+    private suspend fun scaricaFotoProfiloSeCambia(
         app: android.content.Context,
         url: String,
         dir: File
     ): List<String> {
         val dest = File(dir, "profilo.jpg")
-        val saved = MediaDownloader.download(url, dest, kind = MediaKind.PHOTO) { }
+        val md5Vecchio = if (dest.exists()) md5OfFile(dest) else null
+        val tmp = File(dir, "profilo_nuovo.jpg")
+        val saved = MediaDownloader.download(url, tmp, kind = MediaKind.PHOTO) { }
         return if (saved.length() > 100) {
-            listOf(saved.absolutePath)
+            val md5Nuovo = md5OfFile(saved)
+            if (md5Vecchio != null && md5Vecchio == md5Nuovo) {
+                runCatching { saved.delete() }
+                log("Foto profilo invariata (md5 uguale): tengo quella che c'e' gia'")
+                emptyList()
+            } else {
+                if (dest.exists()) runCatching { dest.delete() }
+                if (!saved.renameTo(dest)) {
+                    saved.copyTo(dest, overwrite = true)
+                    runCatching { saved.delete() }
+                }
+                log("Foto profilo " + (if (md5Vecchio != null) "CAMBIATA: sostituita" else "nuova") + " (" + dest.length() + " byte)")
+                listOf(dest.absolutePath)
+            }
         } else {
             runCatching { saved.delete() }
-            emptyList()
+            if (dest.exists()) {
+                log("Foto profilo nuova non scaricabile: tengo quella vecchia")
+                emptyList()
+            } else {
+                throw IllegalStateException("foto profilo non scaricabile")
+            }
         }
+    }
+
+    private fun md5OfFile(f: File): String {
+        val md = java.security.MessageDigest.getInstance("MD5")
+        java.io.FileInputStream(f).use { ins ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**

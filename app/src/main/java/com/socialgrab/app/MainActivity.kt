@@ -278,7 +278,14 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
         val sc = ask.scan
         AlertDialog(
             onDismissRequest = { com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk() },
-            title = { Text("Scaricare il profilo @${sc.username}?") },
+            // v1.2.21: se arriva con recordId il dialog nasce da
+            // Riprova/Controlla aggiornamenti su un riquadro che c'e' GIA'
+            title = {
+                Text(
+                    if (ask.recordId != null) "Aggiornare il profilo @${sc.username}?"
+                    else "Scaricare il profilo @${sc.username}?"
+                )
+            },
             text = {
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
                     Text("Trovati nel profilo:", style = MaterialTheme.typography.bodyMedium)
@@ -305,6 +312,13 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (ask.recordId != null) {
+                        Text(
+                            "Riquadro gia' in archivio: l'aggiornamento scarica SOLO i file nuovi nello stesso riquadro.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     sc.notes.forEach { nota ->
                         Text(
                             nota,
@@ -317,8 +331,12 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk()
-                    homeViewModel.confirmProfileDownload(ask.url)
-                }) { Text("Si', scarica tutto") }
+                    if (ask.recordId != null) {
+                        homeViewModel.confirmProfileRetry(ask.recordId, ask.url)
+                    } else {
+                        homeViewModel.confirmProfileDownload(ask.url)
+                    }
+                }) { Text(if (ask.recordId != null) "Si', aggiorna" else "Si', scarica tutto") }
             },
             dismissButton = {
                 TextButton(onClick = { com.socialgrab.app.ui.home.ContentFocusBus.consumedProfileAsk() }) { Text("No") }

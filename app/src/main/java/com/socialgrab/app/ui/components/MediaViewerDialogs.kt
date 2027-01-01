@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -90,6 +91,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalView
 import com.socialgrab.app.upscale.UpscaleEngine
@@ -268,7 +272,7 @@ fun MediaViewerDialog(
         // v1.2.13: flag ONE-SHOT (array normale, non uno State: si scrive
         // durante il draw senza far ri-comporre nulla) per loggare UNA
         // volta sola che l'onda si e' accesa davvero
-        val waveLogged = remember { booleanArrayOf(false) }
+        val waveLogged = remember { booleanArrayOf(false, false) }
         // percentuale letta dal motore nativo
         LaunchedEffect(upBusy) {
             while (upBusy) {
@@ -447,7 +451,25 @@ fun MediaViewerDialog(
             }
             if (r > 0f) photoRatio = r
         }
-        var overlayDrawn by remember(currentPath, upResult) { mutableStateOf(false) }
+        // v1.2.21 (log 01/01: "onda AGSL ACCESA" nei log ma PARTITA MAI):
+        // il gate overlayDrawn aspettava lo stato Success di Coil, che
+        // nell'overlay NON arrivava mai -> renderEffect restava null per
+        // sempre. ADDIO Coil nell'overlay: le bitmap le decodifichiamo NOI
+        // (max 1080px di lato) e le disegniamo NOI dentro il layer: il gate
+        // diventa "c'e' la bitmap?", vero appena la decode finisce (~1s).
+        var waveBmp by remember(currentPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var resultBmp by remember(upResult) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        LaunchedEffect(currentPath) {
+            waveBmp = withContext(Dispatchers.IO) { decodeSampled(currentPath, 1080) }
+            AppLogger.log(
+                "VIEWER",
+                "overlay: foto decodata " + (waveBmp?.width ?: 0) + "x" + (waveBmp?.height ?: 0)
+            )
+        }
+        LaunchedEffect(upResult) {
+            val p = upResult
+            resultBmp = if (p != null) withContext(Dispatchers.IO) { decodeSampled(p, 1080) } else null
+        }
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
         // v1.2.12 (richiesta di Ale): su una foto gia' 4K il bottone
@@ -736,11 +758,11 @@ fun MediaViewerDialog(
                     // nel confronto l'ORIGINALE sta sotto: si vede a destra
                     // della linea verticale
                     if (!upBusy && upResult != null) {
-                        AsyncImage(
-                            model = File(currentPath),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
+                        // v1.2.21: niente piu' Coil nemmeno qui: la bitmap
+                        // originale la abbiamo NOI (waveBmp), si disegna con
+                        // drawFit (stessa matematica Fit di prima)
+                        Box(
+                            Modifier
                                 // v1.2.12 (Ale: "prende tutto lo schermo e
                                 // non va bene"): l'overlay vive nel RIQUADRO
                                 // DELLA FOTO, non su tutto lo schermo
@@ -755,29 +777,22 @@ fun MediaViewerDialog(
                                     translationX = cmpOffX
                                     translationY = cmpOffY
                                 }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawFit(waveBmp)
+                                }
                         )
                     }
                     // SOPRA: durante l'elaborazione l'originale con l'onda,
-                    // dopo la foto NITIDA (clippata dalla linea di confronto)
-                    AsyncImage(
-                        model = File(upResult ?: currentPath),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        // v1.2.12: catturo le dimensioni REALI della foto
-                        // per dare all'overlay la forma della foto
-                        onState = { st ->
-                            if (st is AsyncImagePainter.State.Success) {
-                                val d = st.result.drawable
-                                if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                                    photoRatio = d.intrinsicWidth.toFloat() /
-                                        d.intrinsicHeight.toFloat()
-                                }
-                                // v1.2.20: la foto e' DAVVERO nel layer:
-                                // da adesso l'onda si puo' accendere
-                                overlayDrawn = true
-                            }
-                        },
-                        modifier = Modifier
+                    // dopo la foto NITIDA (clippata dalla linea di confronto).
+                    // v1.2.21: il contenuto del layer e' la NOSTRA bitmap
+                    // (disegnata da noi col drawFit PIU' DENTRO della
+                    // graphicsLayer): il renderEffect dell'onda la deforma
+                    // DAVVERO, e il gate e' "c'e' la bitmap?", non piu' lo
+                    // stato di Coil.
+                    val showBmp = if (upResult != null) resultBmp else waveBmp
+                    Box(
+                        Modifier
                             .then(
                                 if (photoRatio > 0f) Modifier.aspectRatio(photoRatio)
                                 else Modifier.fillMaxSize()
@@ -852,13 +867,24 @@ fun MediaViewerDialog(
                                                 size.width.toInt() + "x" + size.height.toInt()
                                         )
                                     }
-                                    renderEffect = if (amp > 0.5f && overlayDrawn) waveRenderEffect else null
+                                    // v1.2.21: il gate e' la NOSTRA bitmap,
+                                    // disegnata da noi DENTRO il layer: mai un
+                                    // renderEffect su un layer vuoto
+                                    renderEffect = if (amp > 0.5f && showBmp != null) waveRenderEffect else null
+                                    if (!waveLogged[1] && showBmp != null) {
+                                        waveLogged[1] = true
+                                        AppLogger.log("VIEWER", "onda AGSL: foto DENTRO il layer, deformazione VIVA")
+                                    }
                                 } else {
                                     // fallback (API < 33): pulsazione di scala
                                     val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
                                     scaleX = pulse
                                     scaleY = pulse
                                 }
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawFit(showBmp)
                             }
                     )
                     // v1.2.14 (ordine di Ale, 01/01/2027: "NON una cosa
@@ -1717,3 +1743,41 @@ half4 main(float2 coord) {
     return content.eval(p);
 }
 """
+
+/**
+ * v1.2.21: disegna una bitmap NOSTRA con la matematica Fit (la stessa di
+ * ContentScale.Fit) dentro il riquadro, SENZA passare da Coil. Serve per
+ * l'overlay del 4K: il renderEffect dell'onda deforma il contenuto del
+ * layer, e il contenuto adesso e' questa bitmap disegnata da noi.
+ */
+private fun DrawScope.drawFit(bmp: android.graphics.Bitmap?) {
+    if (bmp == null) return
+    val iw = bmp.width.toFloat()
+    val ih = bmp.height.toFloat()
+    if (iw <= 0f || ih <= 0f) return
+    val scale = minOf(size.width / iw, size.height / ih)
+    val dw = iw * scale
+    val dh = ih * scale
+    drawImage(
+        image = bmp.asImageBitmap(),
+        dstOffset = IntOffset(((size.width - dw) / 2f).toInt(), ((size.height - dh) / 2f).toInt()),
+        dstSize = IntSize(dw.toInt().coerceAtLeast(1), dh.toInt().coerceAtLeast(1)),
+        filterQuality = FilterQuality.High
+    )
+}
+
+/**
+ * v1.2.21: decodifica leggera (inSampleSize fino a maxSide sul lato piu'
+ * lungo) per l'overlay del 4K: niente Coil, niente stato da aspettare,
+ * appena la bitmap e' pronta il layer la disegna e l'onda si accende.
+ */
+private fun decodeSampled(path: String, maxSide: Int): android.graphics.Bitmap? {
+    return runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        android.graphics.BitmapFactory.decodeFile(path, opts)
+    }.getOrNull()
+}
