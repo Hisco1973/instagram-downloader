@@ -45,20 +45,41 @@ data class ProfileScan(
     /** v1.1.74: cursore della pagina successiva (se c'e' altro da leggere) */
     val cursor: String? = null,
     val hasNextPage: Boolean = false,
-    /** v1.1.74: token LSD pubblico della pagina Threads (per il GraphQL) */
+    /** v1.1.74: token LSD pubblico della pagina Threads (v1.2.18: non serve piu', il GraphQL crawler usa lsd fisso "t"; campo tenuto per compatibilita') */
     val lsdToken: String? = null,
     /** v1.1.74: la lettura del profilo ha girato con i cookie di Ale? */
     val accountUsed: Boolean = false
 )
 
 /**
- * v1.1.73 (richiesta di Ale): il grabber del PROFILO INTERO. Un profilo =
- * UN riquadro solo nell'app, coi file divisi in sezioni (posts/, stories/,
+ * v1.1.73 (richiesta di Ale): il grabber del PROFILO INTERO. Un profilo = UN
+ * riquadro solo nell'app, coi file divisi in sezioni (posts/, stories/,
  * highlights/, profile/). v1.1.74: la SCANSIONE legge solo la prima pagina
  * (conteggi + cursore, veloce), il DOWNLOAD pagina tutto il profilo col
  * cursore. Il manifest done.txt nella cartella del record ricorda cosa e'
  * gia' arrivato: un nuovo giro sullo stesso riquadro aggiunge solo i post
  * nuovi e riprova i falliti.
+ *
+ * v1.2.18 (report di Ale: "scarica profilo non funziona: 0 media, o di
+ * meno, o non parte"): ENTRAMBI i percorsi di lettura erano MORTI.
+ *  - INSTAGRAM: web_profile_info risponde 404 pure da loggati (Meta l'ha
+ *    chiuso: 401 da settembre 2026, 404 da dicembre 2026; nei log di Ale il
+ *    404 c'e' dal 29/12). Si usa la catena GraphQL WEB che fa il browser
+ *    loggato (stessa di instaloader 4.16, attiva a ottobre 2026): token
+ *    fb_dtsg/lsd/av dalla home -> ricerca utente (doc_id 26347858941511777)
+ *    -> metadati profilo (doc_id 25980296051578533) -> feed post
+ *    (doc_id 29104886249145907, "after" come cursore). web_profile_info
+ *    resta SOLO come fallback d'emergenza.
+ *  - THREADS: il GraphQL anonimo vecchio (doc_id 6232751443445612, senza
+ *    flag) risponde 403 muro login (log 01/01 ore 03:15). Si usa la ricetta
+ *    CRAWLER (threads-cli, attiva 2026): flag relay __relay_internal__pv__
+ *    Barcelona... nel variables, lsd fisso "t", UA Googlebot, endpoint
+ *    /api/graphql, doc_id 33773912952222602 (con quello vecchio come
+ *    backup), cursore "after". Zero cookie di Ale: resta tutto anonimo.
+ *  - STORIE: reels_media (il conteggio) risponde 500 da sempre, quindi
+ *    storyCount restava -1 e le storie NON venivano MAI messe nello scarico.
+ *    Ora da loggati le storie si provano SEMPRE (best-effort): se non ce
+ *    ne sono, non conta come fallimento.
  */
 object ProfileGrabber {
 
@@ -78,46 +99,274 @@ object ProfileGrabber {
 
     // ================ Instagram ================
 
+    /** I token che il browser loggato manda alle query api/graphql di Instagram. */
+    private class IgWebTokens(val fbDtsg: String, val lsd: String, val av: String)
+
     /**
-     * v1.1.74: scansione VELOCE (richiesta di Ale: "se un profilo ha 1000
-     * post non e' che ti fermi a 30... ma il dialog deve uscire subito"):
-     * si legge SOLO la prima pagina (24 post col cursore), il totale
-     * DICHIARATO dal profilo finisce nel dialog e la paginazione completa
-     * la fa il download con pk + cursore, senza tetto di pagine.
+     * v1.2.18: fb_dtsg/lsd/av dalla home di Instagram (come fa il browser).
+     * Senza fb_dtsg la sessione NON e' vista come loggata: instaloader usa
+     * proprio questo per capire se il login e' vivo.
+     */
+    private fun fetchIgWebTokens(session: InstagramSession): IgWebTokens? {
+        return runCatching {
+            val request = Request.Builder()
+                .url("https://www.instagram.com/")
+                .header("User-Agent", StealthHttpClient.ua())
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .build()
+            session.client.newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                log("Home IG per i token web: HTTP ${response.code}, ${html.length} byte")
+                if (!response.isSuccessful) return@runCatching null
+                val fbDtsg = Regex(""""DTSGInitialData",\[\],\{"token":"([^"]+)"""")
+                    .find(html)?.groupValues?.get(1)
+                val lsd = Regex(""""LSD",\[\],\{"token":"([^"]+)"""")
+                    .find(html)?.groupValues?.get(1)
+                val av = Regex(""""IG_USER_EIMU":"?(\d+)"""")
+                    .find(html)?.groupValues?.get(1)
+                log(
+                    "Token web IG: fb_dtsg=" + (if (fbDtsg.isNullOrBlank()) "MANCA" else "ok") +
+                        ", lsd=" + (if (lsd.isNullOrBlank()) "MANCA" else "ok") +
+                        ", av=" + (av ?: "MANCA")
+                )
+                // senza fb_dtsg la pagina e' da sloggato: sessione da rifare
+                if (fbDtsg.isNullOrBlank()) return@runCatching null
+                IgWebTokens(fbDtsg, lsd ?: "", av ?: "0")
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * v1.2.18: UNA query api/graphql del web app di Instagram (metodo POST,
+     * form con av/fb_dtsg/lsd/doc_id/variables, header X-FB-LSD e CSRF).
+     * E' la stessa chiamata che fa il browser loggato: niente di esotico.
+     */
+    private fun igGraphql(
+        session: InstagramSession,
+        tokens: IgWebTokens,
+        docId: String,
+        variables: JSONObject,
+        referer: String
+    ): JSONObject? {
+        return runCatching {
+            val body = FormBody.Builder()
+                .add("av", tokens.av)
+                .add("fb_dtsg", tokens.fbDtsg)
+                .add("lsd", tokens.lsd)
+                .add("doc_id", docId)
+                .add("variables", variables.toString())
+                .add("server_timestamps", "true")
+                .build()
+            val csrf = session.rawCookies()?.split(";")
+                ?.firstOrNull { it.trim().startsWith("csrftoken=") }
+                ?.substringAfter("=")
+            val builder = Request.Builder()
+                .url("https://www.instagram.com/api/graphql")
+                .header("User-Agent", StealthHttpClient.ua())
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Origin", "https://www.instagram.com")
+                .header("Referer", referer)
+                .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
+                .header("X-ASBD-ID", "359341")
+                .header("X-FB-LSD", tokens.lsd)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+                .header("Sec-Fetch-Site", "same-origin")
+                .header("Sec-Fetch-Mode", "cors")
+                .header("Sec-Fetch-Dest", "empty")
+                .header("X-Requested-With", "XMLHttpRequest")
+            if (!csrf.isNullOrBlank()) builder.header("X-CSRFToken", csrf)
+            session.client.newCall(builder.post(body).build()).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                log("IG graphql (doc_id=$docId): HTTP ${response.code}, ${text.length} byte, inizio=" + text.take(160).replace("\n", " "))
+                if (!response.isSuccessful || !text.trimStart().startsWith("{")) return@runCatching null
+                val root = JSONObject(text)
+                root.optJSONArray("errors")?.optJSONObject(0)?.optString("message")?.let {
+                    log("IG graphql errore del server: $it")
+                }
+                root
+            }
+        }.getOrNull()
+    }
+
+    /** v1.2.18: utente via ricerca GraphQL (web_profile_info e' morto: 404). */
+    private fun searchIgUser(session: InstagramSession, tokens: IgWebTokens, username: String): JSONObject? {
+        val variables = JSONObject().apply {
+            put("hasQuery", true)
+            put("query", username)
+        }
+        val data = igGraphql(session, tokens, "26347858941511777", variables, "https://www.instagram.com/")
+            ?: return null
+        val users = data.optJSONObject("data")
+            ?.optJSONObject("xdt_api__v1__fbsearch__non_profiled_serp")
+            ?.optJSONArray("users")
+        log("Ricerca utente @$username: ${users?.length() ?: 0} risultati")
+        if (users == null) {
+            log("Ricerca: chiavi data=" + data.optJSONObject("data")?.keys()?.asSequence()?.joinToString(","))
+            return null
+        }
+        for (i in 0 until users.length()) {
+            val u = users.optJSONObject(i) ?: continue
+            if (u.optString("username").equals(username, ignoreCase = true)) return u
+        }
+        return null
+    }
+
+    /** v1.2.18: metadati del profilo (foto hd, conteggio post, privato?) via GraphQL. */
+    private fun igProfileMetadata(session: InstagramSession, tokens: IgWebTokens, pk: String): JSONObject? {
+        val variables = JSONObject().apply {
+            put("id", pk)
+            put("render_surface", "PROFILE")
+            put("__relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider", true)
+            put("__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider", false)
+            put("__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider", false)
+        }
+        val data = igGraphql(session, tokens, "25980296051578533", variables, "https://www.instagram.com/")
+            ?: return null
+        return data.optJSONObject("data")?.optJSONObject("user")
+    }
+
+    /**
+     * v1.2.18: UNA pagina del feed post del profilo (PolarisProfilePostsTabContentQuery,
+     * doc_id 29104886249145907, cursore "after"). Ritorna (edges, cursore, hasNext)
+     * o null. I nodi sono in formato API (campo "code").
+     */
+    private fun igPostsPage(
+        session: InstagramSession,
+        tokens: IgWebTokens,
+        username: String,
+        after: String?
+    ): Triple<JSONArray, String?, Boolean>? {
+        val variables = JSONObject().apply {
+            put("data", JSONObject().apply {
+                put("count", 12)
+                put("include_reel_media_seen_timestamp", true)
+                put("include_relationship_info", true)
+                put("latest_besties_reel_media", true)
+                put("latest_reel_media", true)
+            })
+            put("first", 12)
+            put("include_multi_captions", true)
+            put("username", username)
+            put("__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider", true)
+            put("__relay_internal__pv__PolarisShortDramaEnabledrelayprovider", true)
+            put("__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider", false)
+            put("__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider", false)
+            put("__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider", false)
+            if (after != null) {
+                put("after", after)
+                put("before", JSONObject.NULL)
+                put("last", JSONObject.NULL)
+            }
+        }
+        val data = igGraphql(session, tokens, "29104886249145907", variables, "https://www.instagram.com/$username/")
+            ?: return null
+        val conn = data.optJSONObject("data")
+            ?.optJSONObject("xdt_api__v1__feed__user_timeline_graphql_connection")
+        if (conn == null) {
+            log("IG feed post: connessione timeline assente, chiavi data=" + data.optJSONObject("data")?.keys()?.asSequence()?.joinToString(","))
+            return null
+        }
+        val edges = conn.optJSONArray("edges") ?: JSONArray()
+        val pi = conn.optJSONObject("page_info")
+        val cursor = pi?.optString("end_cursor")?.takeIf { it.isNotBlank() && it != "null" }
+        val hasNext = pi?.optBoolean("has_next_page", false) ?: false
+        log("IG feed post: ${edges.length()} post in pagina, hasNext=$hasNext, cursor=" + (cursor?.take(16) ?: "nessuno"))
+        return Triple(edges, cursor, hasNext)
+    }
+
+    private fun collectShortcodes(edges: JSONArray, out: MutableList<String>) {
+        for (i in 0 until edges.length()) {
+            val node = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
+            // v1.2.18: il feed nuovo ha "code", il vecchio aveva "shortcode": li legge entrambi
+            val code = node.optString("shortcode").takeIf { it.isNotBlank() && it != "null" }
+                ?: node.optString("code").takeIf { it.isNotBlank() && it != "null" }
+                ?: continue
+            out.add("https://www.instagram.com/p/$code/")
+        }
+    }
+
+    /**
+     * v1.2.18: la scansione Instagram con la catena GraphQL del browser
+     * loggato. Anonimo non si puo' piu' (Meta ha chiuso tutto nel 2026):
+     * messaggio onesto se non c'e' login.
      */
     private fun scanInstagram(context: android.content.Context, username: String): ProfileScan {
         val session = InstagramSession.get(context)
         val notes = mutableListOf<String>()
-        val user = fetchWebProfileInfo(session, username)
-            ?: throw ExtractionException(
-                "Instagram non serve i dati di @$username (profilo privato, nome sbagliato o blocco temporaneo)"
+        if (!session.isLoggedIn()) {
+            throw ExtractionException(
+                "Instagram oggi fa leggere i profili solo a chi e' collegato: apri Impostazioni, entra una volta con il tuo account e riprova"
             )
-        val pk = user.optString("pk").takeIf { it.isNotBlank() && it != "null" }
-            ?: throw ExtractionException("Profilo @$username letto ma senza id interno: riprova tra poco")
-        val picRaw = user.opt("profile_pic_url_hd")
-        val profilePicUrl = when (picRaw) {
-            is String -> picRaw.takeIf { it.startsWith("http") }
-            is JSONObject -> picRaw.optString("url").takeIf { it.startsWith("http") }
-            else -> user.optString("profile_pic_url").takeIf { it.startsWith("http") }
         }
-        val timeline = user.optJSONObject("edge_owner_to_timeline_media")
-        val totalPosts = timeline?.optInt("count", -1) ?: -1
+        // 1) token del web (fb_dtsg/lsd/av) come il browser
+        val tokens = fetchIgWebTokens(session)
+            ?: throw ExtractionException(
+                "La sessione Instagram non e' piu' riconosciuta (la home non serve il token del login): apri Impostazioni e rifai il login"
+            )
+        // 2) l'utente: ricerca GraphQL nuova, web_profile_info come fallback d'emergenza
+        var user = searchIgUser(session, tokens, username)
+        var viaRicerca = true
+        if (user == null) {
+            viaRicerca = false
+            user = fetchWebProfileInfo(session, username)
+            log("Ricerca fallita: web_profile_info di emergenza ha dato " + (if (user != null) "il profilo" else "niente"))
+        }
+        if (user == null) {
+            throw ExtractionException(
+                "Profilo @$username non trovato: nome sbagliato, profilo privato o Instagram che rallenta le richieste (riprova tra poco)"
+            )
+        }
+        val pk = user.optString("pk").takeIf { it.isNotBlank() && it != "null" }
+            ?: user.optString("id").takeIf { it.isNotBlank() && it != "null" }
+            ?: throw ExtractionException("Profilo @$username letto ma senza id interno: riprova tra poco")
+        // 3) metadati (foto hd + conteggio dichiarato)
+        val meta = igProfileMetadata(session, tokens, pk)
+        val picRaw = meta?.opt("hd_profile_pic_url_info")
+        val profilePicUrl = when (picRaw) {
+            is JSONObject -> picRaw.optString("url").takeIf { it.startsWith("http") }
+            else -> (meta?.optString("hd_profile_pic_url_hd").takeIf { it.startsWith("http") }
+                ?: meta?.optString("profile_pic_url").takeIf { it.startsWith("http") }
+                ?: user.optString("profile_pic_url_hd").takeIf { it.startsWith("http") }
+                ?: user.optString("profile_pic_url").takeIf { it.startsWith("http") })
+        }
+        val totalPosts = meta?.optInt("media_count", -1)
+            ?: user.optInt("media_count", user.optJSONObject("edge_owner_to_timeline_media")?.optInt("count", -1) ?: -1)
+        if (meta != null && meta.optBoolean("is_private", false)) {
+            notes.add("Il profilo e' PRIVATO: se non lo segui, i post non si vedono")
+        }
+        // 4) prima pagina di post + cursore
         val postUrls = mutableListOf<String>()
         var cursor: String? = null
         var hasNext = false
-        timeline?.optJSONArray("edges")?.let { collectShortcodes(it, postUrls) }
-        timeline?.optJSONObject("page_info")?.let { pi ->
-            hasNext = pi.optBoolean("has_next_page", false)
-            cursor = pi.optString("end_cursor").takeIf { it.isNotBlank() && it != "null" }
+        if (viaRicerca) {
+            val page = igPostsPage(session, tokens, username, null)
+            if (page != null) {
+                collectShortcodes(page.first, postUrls)
+                cursor = page.second
+                hasNext = page.third
+            } else {
+                notes.add("Il feed dei post non e' arrivato ora: riprova tra poco, o parti con quello che c'e'")
+            }
+        } else {
+            // fallback web_profile_info: la prima pagina e' nelle edges vecchie
+            val timeline = user.optJSONObject("edge_owner_to_timeline_media")
+            timeline?.optJSONArray("edges")?.let { collectShortcodes(it, postUrls) }
+            timeline?.optJSONObject("page_info")?.let { pi ->
+                hasNext = pi.optBoolean("has_next_page", false)
+                cursor = pi.optString("end_cursor").takeIf { it.isNotBlank() && it != "null" }
+            }
         }
         if (totalPosts > postUrls.size) {
             notes.add(
                 "Il profilo dichiara $totalPosts post: li leggo TUTTI durante il download (la scansione resta veloce)"
             )
         }
-        val storyCount = if (session.isLoggedIn()) countStories(session, pk) else -1
+        // 5) storie + evidenze (conteggio best-effort: reels_media e' instabile)
+        val storyCount = countStories(session, pk)
         if (storyCount < 0) {
-            notes.add("Le storie si vedono solo col login: per averle accedi una volta da Impostazioni")
+            notes.add("Le storie non si contano da qui (le provo comunque durante lo scarico)")
         }
         val highlights = fetchHighlights(session, pk)
         return ProfileScan(
@@ -126,11 +375,11 @@ object ProfileGrabber {
             userId = pk,
             cursor = cursor,
             hasNextPage = hasNext,
-            accountUsed = session.isLoggedIn()
+            accountUsed = true
         )
     }
 
-    /** Dati del profilo via web_profile_info (come fa il browser). */
+    /** Dati del profilo via web_profile_info (MORTO dal 12/2026: solo fallback d'emergenza). */
     private fun fetchWebProfileInfo(session: InstagramSession, username: String): JSONObject? {
         return runCatching {
             val request = Request.Builder()
@@ -147,79 +396,10 @@ object ProfileGrabber {
                 .build()
             session.client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                log("web_profile_info @$username: HTTP ${response.code}, ${body.length} byte")
+                log("web_profile_info @$username (emergenza): HTTP ${response.code}, ${body.length} byte")
                 if (!response.isSuccessful) return@runCatching null
                 if (body.isBlank() || body.trimStart().startsWith("<")) return@runCatching null
                 JSONObject(body).optJSONObject("data")?.optJSONObject("user")
-            }
-        }.getOrNull()
-    }
-
-    private fun collectShortcodes(edges: JSONArray, out: MutableList<String>) {
-        for (i in 0 until edges.length()) {
-            val node = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
-            val code = node.optString("shortcode").takeIf { it.isNotBlank() && it != "null" } ?: continue
-            out.add("https://www.instagram.com/p/$code/")
-        }
-    }
-
-    /**
-     * Pagina successiva dei post del profilo (graphql, come fa il browser).
-     * v1.1.74: niente piu' tetto di 30 pagine: la chiama il download finche'
-     * il profilo ha post nuovi (guardia anti-loop: cursore ripetuto o zero
-     * post nuovi = stop).
-     */
-    private fun fetchPostsPage(
-        session: InstagramSession,
-        pk: String,
-        cursor: String
-    ): Triple<JSONArray, String?, Boolean>? {
-        val csrf = session.rawCookies()?.split(";")
-            ?.firstOrNull { it.trim().startsWith("csrftoken=") }
-            ?.substringAfter("=")
-        val variables = buildString {
-            append("{")
-            append("\"id\":\"").append(pk).append("\",")
-            append("\"first\":24,")
-            append("\"after\":\"").append(cursor).append("\"")
-            append("}")
-        }
-        val body = FormBody.Builder()
-            .add("av", "0")
-            .add("fb_api_caller_class", "RelayModern")
-            .add("fb_api_req_friendly_name", "PolarisProfilePostsSectionConnectionQuery")
-            .add("server_timestamps", "true")
-            .add("variables", variables)
-            .add("doc_id", "8845808585989612")
-            .build()
-        return runCatching {
-            val builder = Request.Builder()
-                .url("https://www.instagram.com/api/graphql")
-                .header("User-Agent", StealthHttpClient.ua())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Origin", "https://www.instagram.com")
-                .header("Referer", "https://www.instagram.com/")
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("X-FB-Friendly-Name", "PolarisProfilePostsSectionConnectionQuery")
-                .header("X-IG-App-ID", StealthHttpClient.IG_APP_ID)
-                .header("X-ASBD-ID", "359341")
-                .header("Accept", "*/*")
-            if (!csrf.isNullOrBlank()) builder.header("X-CSRFToken", csrf)
-            session.client.newCall(builder.post(body).build()).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                log("Paginazione post: HTTP ${response.code}, ${text.length} byte")
-                if (!response.isSuccessful || !text.trimStart().startsWith("{")) return@runCatching null
-                val media = JSONObject(text).optJSONObject("data")
-                    ?.optJSONObject("user")
-                    ?.optJSONObject("edge_owner_to_timeline_media")
-                    ?: return@runCatching null
-                val edges = media.optJSONArray("edges") ?: JSONArray()
-                val pi = media.optJSONObject("page_info")
-                Triple(
-                    edges,
-                    pi?.optString("end_cursor")?.takeIf { it.isNotBlank() && it != "null" },
-                    pi?.optBoolean("has_next_page", false) ?: false
-                )
             }
         }.getOrNull()
     }
@@ -286,25 +466,6 @@ object ProfileGrabber {
 
     // ================ Threads ================
 
-    /**
-     * v1.1.74: la paginazione ?page=N di Threads era FINTA (dal log di Ale:
-     * 30 pagine IDENTICHE da ~978KB, il server ignora il parametro). Ora si
-     * usa il GraphQL di Threads (ricetta del progetto go-threads): POST
-     * https://www.threads.com/graphql/query col doc_id del profilo, ANONIMO
-     * (zero cookie di Ale). La scansione legge il primo batch + il cursore;
-     * il download pagina col cursore finche' Threads lo serve.
-     */
-    /**
-     * v1.2.0 (report .74 di Ale: "mi dice 22 post ma ne sono di piu'"): FIX
-     * userID. Threads nasconde i JSON nella pagina HTML-escaped
-     * (&quot;userID&quot;), le regex a virgolette nude non matchavano NIENTE
-     * e la scansione finiva ai soli ~22 post precaricati nella pagina del
-     * Googlebot, senza cursore e senza paginazione. Ora il userID (e il
-     * post_count dichiarato) si cercano nel testo grezzo E in quello
-     * unescaped, e se non basta anche nella pagina Googlebot (che porta il
-     * profilo intero precaricato): con lo userID in mano la GraphQL paga
-     * TUTTI i post del profilo.
-     */
     private fun unescapeHtml(s: String): String {
         if (!s.contains("&")) return s
         return s
@@ -323,79 +484,72 @@ object ProfileGrabber {
         Regex(""""pk":"(\d+)"""")
     ).firstNotNullOfOrNull { it.find(s)?.groupValues?.get(1) }
 
+    /**
+     * v1.2.18: scansione Threads con la ricetta CRAWLER (threads-cli 2026):
+     * la pagina Googlebot porta il profilo precaricato (userID + post
+     * incorporati), il GraphQL con i flag relay del crawler pagina il resto
+     * SENZA login (il vecchio GraphQL senza flag rispondeva 403 muro login).
+     */
     private fun scanThreads(username: String): ProfileScan {
         val client = StealthHttpClient.newBuilder().build()
         val notes = mutableListOf<String>()
-        // 1) pagina del profilo (browser): userID + token LSD + foto profilo
-        val html = fetchThreadsPage(client, "https://www.threads.com/@$username")
-        val profilePicUrl = Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""")
-            .find(html)?.groupValues?.get(1)
-        val lsd = Regex("""LSD",\[\],\{"token":"([^"]+)"""")
-            .find(html)?.groupValues?.get(1)
-        // FIX v1.2.0: il userID si cerca anche nel testo UNESCAPED (i JSON di
-        // Threads arrivano con &quot; al posto delle virgolette)
-        val unesc = unescapeHtml(html)
-        var userId = findThreadsUserId(html) ?: findThreadsUserId(unesc)
-        var totalDeclared = Regex(""""post_count":(\d+)"""").find(unesc)?.groupValues?.get(1)?.toIntOrNull() ?: -1
-        var daDove = "pagina browser"
-        // 2) se il userID non c'e' nella pagina del browser, si prova la pagina
-        // Googlebot: porta il profilo intero precaricato (~979KB di JSON)
-        var htmlBot: String? = null
-        if (userId == null) {
-            htmlBot = fetchThreadsPage(client, "https://www.threads.com/@$username", googlebot = true)
-            val unescBot = unescapeHtml(htmlBot)
-            userId = findThreadsUserId(htmlBot) ?: findThreadsUserId(unescBot)
-            if (totalDeclared <= 0) {
-                totalDeclared = Regex(""""post_count":(\d+)"""").find(unescBot)?.groupValues?.get(1)?.toIntOrNull() ?: -1
-            }
-            daDove = "pagina googlebot"
-        }
+        // 1) pagina Googlebot: SSR col profilo intero precaricato
+        val htmlBot = fetchThreadsPage(client, "https://www.threads.com/@$username", googlebot = true)
+        val unescBot = unescapeHtml(htmlBot)
+        var userId = findThreadsUserId(htmlBot) ?: findThreadsUserId(unescBot)
+        var totalDeclared = Regex(""""post_count":(\d+)"""").find(unescBot)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+        var profilePicUrl = findOgImage(htmlBot)
+        // 2) post incorporati nella pagina crawler (solo i blocchi CHE HANNO post: veloce)
+        val embedded = mutableListOf<String>()
+        collectEmbeddedThreadPosts(htmlBot, username, embedded)
         log(
-            "Threads @$username: userID=" + (userId ?: "NON TROVATO") + " ($daDove)" +
-                ", LSD=" + (if (lsd.isNullOrBlank()) "non trovato" else "ok") +
+            "Threads @$username: userID=" + (userId ?: "NON TROVATO") + " (pagina googlebot)" +
                 ", og:image=" + (if (profilePicUrl.isNullOrBlank()) "no" else "si'") +
+                ", post incorporati=" + embedded.distinct().size +
                 (if (totalDeclared > 0) ", post dichiarati=$totalDeclared" else "")
         )
-        // 3) GraphQL del profilo (batch dei post + cursore): serve lo userID
+        // 3) se la pagina crawler e' vuota, prova la pagina del browser
+        var html: String? = null
+        if (userId == null || embedded.isEmpty()) {
+            html = fetchThreadsPage(client, "https://www.threads.com/@$username")
+            val unesc = unescapeHtml(html)
+            if (userId == null) userId = findThreadsUserId(html) ?: findThreadsUserId(unesc)
+            if (totalDeclared <= 0) {
+                totalDeclared = Regex(""""post_count":(\d+)"""").find(unesc)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            }
+            if (profilePicUrl.isNullOrBlank()) profilePicUrl = findOgImage(html)
+            collectEmbeddedThreadPosts(html, username, embedded)
+        }
+        // 4) GraphQL del crawler: primo batch + cursore (il resto lo pagina il download)
         if (userId != null) {
-            val batch = threadsGraphqlPage(client, userId, lsd, null, username)
+            val batch = threadsGraphqlPage(client, userId, null, username)
             if (batch != null && batch.first.isNotEmpty()) {
+                val merged = (embedded + batch.first).distinct()
                 if (batch.second != null) {
                     notes.add("Il resto dei post lo leggo col cursore durante il download")
                 } else {
                     notes.add("Threads non ha servito il cursore: scarico i post letti finora")
                 }
-                val totale = if (totalDeclared > 0) totalDeclared else batch.first.size
-                if (totalDeclared > batch.first.size) {
+                val totale = if (totalDeclared > 0) totalDeclared else merged.size
+                if (totalDeclared > merged.size) {
                     notes.add("Il profilo dichiara $totalDeclared post")
                 }
                 return ProfileScan(
-                    Platform.THREADS, username, profilePicUrl, batch.first.distinct(),
+                    Platform.THREADS, username, profilePicUrl, merged,
                     totale, 0, emptyList(), notes,
                     userId = userId,
                     cursor = batch.second,
                     hasNextPage = batch.second != null,
-                    lsdToken = lsd,
                     accountUsed = false
                 )
             }
-            notes.add("GraphQL del profilo non riuscito: leggo i post incorporati nella pagina")
+            notes.add("GraphQL del profilo non riuscito: scarico i post incorporati nella pagina")
         } else {
-            notes.add("userID non trovato nemmeno col Googlebot: leggo i post incorporati nella pagina")
+            notes.add("userID non trovato: scarico i post incorporati nella pagina")
         }
-        // 4) fallback: i blocchi JSON incorporati nelle pagine che abbiamo
-        val postUrls = mutableListOf<String>()
-        for (pagina in listOfNotNull(html, htmlBot)) {
-            Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-                .findAll(pagina)
-                .forEach { m ->
-                    runCatching { JSONObject(JsonUtil.unescape(m.groupValues[1])) }.getOrNull()
-                        ?.let { collectThreadCodes(it, username, postUrls) }
-                }
-        }
-        val distinct = postUrls.distinct()
+        val distinct = embedded.distinct()
         if (totalDeclared > distinct.size) {
-            notes.add("ATTENZIONE: vedo solo ${distinct.size} post nella pagina ma il profilo ne dichiara ${totalDeclared}: senza userID non riesco a paginarli, mandami il log")
+            notes.add("ATTENZIONE: vedo solo ${distinct.size} post ma il profilo ne dichiara ${totalDeclared}: mandami il log")
         }
         notes.add("Threads non ha storie ne' evidenze: qui si scaricano i post e la foto del profilo")
         return ProfileScan(
@@ -403,6 +557,12 @@ object ProfileGrabber {
             distinct.size, 0, emptyList(), notes,
             accountUsed = false
         )
+    }
+
+    /** og:image da una pagina Threads (i due ordini di attributi possibili). */
+    private fun findOgImage(html: String): String? {
+        return Regex("""property=["']og:image["'][^>]*content=["']([^"']+)["']""").find(html)?.groupValues?.get(1)
+            ?: Regex("""content=["']([^"']+)["'][^>]*property=["']og:image["']""").find(html)?.groupValues?.get(1)
     }
 
     private fun fetchThreadsPage(client: OkHttpClient, pageUrl: String, googlebot: Boolean = false): String {
@@ -422,92 +582,157 @@ object ProfileGrabber {
     }
 
     /**
-     * UNA pagina di post del profilo Threads via GraphQL (ANONIMA: nessun
-     * cookie di Ale, solo i token pubblici della pagina). Ritorna
-     * (codici post, cursore prossimo) o null. Il cursore si cerca tra
-     * page_info / paging / end_cursor: quello che il server serve, il log
-     * dice tutto per correggere al prossimo giro.
+     * I post incorporati nei blocchi JSON della pagina (solo i blocchi con
+     * "like_count", cioe' quelli che CONTENGONO post: gli altri si saltano
+     * senza sprecare tempo a parserli).
+     */
+    private fun collectEmbeddedThreadPosts(pagina: String, username: String, out: MutableList<String>) {
+        Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(pagina)
+            .forEach { m ->
+                val raw = m.groupValues[1]
+                if (!raw.contains("like_count")) return@forEach
+                runCatching { JSONObject(JsonUtil.unescape(raw)) }.getOrNull()
+                    ?.let { collectThreadCodes(it, username, out) }
+            }
+    }
+
+    /**
+     * v1.2.18: UNA pagina di post del profilo Threads via GraphQL CRAWLER
+     * (ricetta threads-cli 2026): endpoint /api/graphql, lsd fisso "t", UA
+     * Googlebot, flag relay Barcelona nel variables, cursore "after".
+     * Ritorna (codici post, cursore prossimo) o null. Prova il doc_id nuovo
+     * e, se risponde a vuoto, quello vecchio.
      */
     private fun threadsGraphqlPage(
         client: OkHttpClient,
         userId: String,
-        lsd: String?,
         cursor: String?,
         username: String
     ): Pair<List<String>, String?>? {
-        val variables = buildString {
-            append("{\"userID\":\"").append(userId).append("\"")
-            if (!cursor.isNullOrBlank()) {
-                append(",\"cursor\":\"").append(cursor).append("\"")
-            }
-            append("}")
+        for (docId in listOf("33773912952222602", "6232751443445612")) {
+            val r = threadsGraphqlDoc(client, docId, userId, cursor, username)
+            if (r != null) return r
+        }
+        return null
+    }
+
+    private fun threadsGraphqlDoc(
+        client: OkHttpClient,
+        docId: String,
+        userId: String,
+        cursor: String?,
+        username: String
+    ): Pair<List<String>, String?>? {
+        val variables = JSONObject().apply {
+            put("userID", userId)
+            if (!cursor.isNullOrBlank()) put("after", cursor)
+            put("__relay_internal__pv__BarcelonaIsLoggedInrelayprovider", false)
+            put("__relay_internal__pv__BarcelonaIsInternalUserrelayprovider", false)
+            put("__relay_internal__pv__BarcelonaIsCrawlerrelayprovider", true)
+            put("__relay_internal__pv__BarcelonaOptionalCookiesEnabledrelayprovider", true)
+            put("__relay_internal__pv__BarcelonaIsLoggedOutrelayprovider", true)
         }
         val body = FormBody.Builder()
-            .add("lsd", lsd.orEmpty())
-            .add("variables", variables)
-            .add("doc_id", "6232751443445612")
+            .add("lsd", "t")
+            .add("doc_id", docId)
+            .add("variables", variables.toString())
             .build()
         return runCatching {
             val builder = Request.Builder()
-                .url("https://www.threads.com/graphql/query")
-                .header("User-Agent", StealthHttpClient.ua())
+                .url("https://www.threads.com/api/graphql")
+                .header("User-Agent", UA_GOOGLEBOT)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Origin", "https://www.threads.com")
-                .header("Referer", "https://www.threads.com/")
+                .header("X-FB-LSD", "t")
                 .header("X-IG-App-ID", "238260118697367")
-                .header("X-ASBD-ID", "359341")
-                .header("X-FB-Friendly-Name", "BarcelonaProfileThreadsTabQuery")
                 .header("Accept", "*/*")
-            if (!lsd.isNullOrBlank()) builder.header("X-FB-LSD", lsd)
             client.newCall(builder.post(body).build()).execute().use { response ->
                 val text = response.body?.string().orEmpty()
                 log(
-                    "Threads GraphQL (cursor=" + (cursor?.take(12) ?: "prima") + "): HTTP ${response.code}, " +
-                        "${text.length} byte, inizio=" + text.take(200).replace("\n", " ")
+                    "Threads GraphQL doc_id=$docId (cursor=" + (cursor?.take(12) ?: "prima") +
+                        "): HTTP ${response.code}, ${text.length} byte, inizio=" + text.take(120).replace("\n", " ")
                 )
-                if (!response.isSuccessful || !text.trimStart().startsWith("{")) return@runCatching null
-                val mediaData = JSONObject(text).optJSONObject("data")?.optJSONObject("mediaData")
-                    ?: return@runCatching null
+                if (!response.isSuccessful || !text.trimStart().startsWith("{")) {
+                    log("Threads GraphQL: risposta non JSON (muro login?), passo oltre")
+                    return@runCatching null
+                }
+                val dataObj = JSONObject(text).optJSONObject("data")
+                if (dataObj == null) {
+                    log("Threads GraphQL: niente data nel JSON (doc_id storto?)")
+                    return@runCatching null
+                }
                 val codes = mutableListOf<String>()
-                val threads = mediaData.optJSONArray("threads") ?: JSONArray()
-                for (i in 0 until threads.length()) {
-                    val thread = threads.optJSONObject(i) ?: continue
-                    val items = thread.optJSONArray("thread_items") ?: continue
-                    for (j in 0 until items.length()) {
-                        val post = items.optJSONObject(j)?.optJSONObject("post") ?: continue
+                collectThreadItems(dataObj, username, codes)
+                if (codes.isEmpty()) {
+                    log("Threads GraphQL: 0 post nel batch (doc_id $docId storto o profilo vuoto)")
+                    return@runCatching null
+                }
+                val pi = findPageInfo(dataObj)
+                val nextCursor = pi?.first
+                log("Threads GraphQL doc_id=$docId: ${codes.size} post, cursor=" + (nextCursor?.take(16) ?: "nessuno"))
+                Pair(codes.distinct(), nextCursor)
+            }
+        }.getOrNull()
+    }
+
+    /** I post (thread_items) di QUESTO utente, ovunque siano nell'albero della risposta. */
+    private fun collectThreadItems(node: Any, username: String, out: MutableList<String>, depth: Int = 0) {
+        if (depth > 30) return
+        when (node) {
+            is JSONObject -> {
+                val items = node.optJSONArray("thread_items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val post = items.optJSONObject(i)?.optJSONObject("post") ?: continue
                         val code = post.optString("code").takeIf { it.isNotBlank() && it != "null" } ?: continue
                         val owner = post.optJSONObject("user")?.optString("username")
                             ?.takeIf { it.isNotBlank() && it != "null" }
                         if (owner == null || owner == username) {
-                            codes.add("https://www.threads.com/@$username/post/$code")
+                            out.add("https://www.threads.com/@$username/post/$code")
                         }
                     }
                 }
-                // il cursore: quello che il server serve (page_info, paging,
-                // end_cursor, next_cursor): tutto nel log per la prossima corsa
-                var nextCursor: String? = null
-                val pi = mediaData.optJSONObject("page_info")
-                if (pi != null) {
-                    nextCursor = pi.optString("end_cursor").takeIf { it.isNotBlank() && it != "null" }
-                    log("Threads GraphQL page_info: chiavi=" + pi.keys().asSequence().joinToString(","))
+                node.keys().asSequence().forEach { k ->
+                    val child = node.opt(k) ?: return@forEach
+                    if (child is JSONObject || child is JSONArray) collectThreadItems(child, username, out, depth + 1)
                 }
-                val paging = mediaData.optJSONObject("paging")
-                if (paging != null) {
-                    log("Threads GraphQL paging: chiavi=" + paging.keys().asSequence().joinToString(","))
-                    if (nextCursor == null) {
-                        nextCursor = (paging.optString("end_cursor").takeIf { it.isNotBlank() && it != "null" }
-                            ?: paging.optString("cursors").let { c ->
-                                Regex(""""after":"([^"]+)"""").find(c)?.groupValues?.get(1)
-                            })
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val child = node.opt(i) ?: continue
+                    if (child is JSONObject || child is JSONArray) collectThreadItems(child, username, out, depth + 1)
+                }
+            }
+        }
+    }
+
+    /** page_info {end_cursor, has_next_page} ovunque nell'albero della risposta. */
+    private fun findPageInfo(node: Any, depth: Int = 0): Pair<String, Boolean>? {
+        if (depth > 30) return null
+        when (node) {
+            is JSONObject -> {
+                val pi = node.optJSONObject("page_info")
+                if (pi != null) {
+                    val c = pi.optString("end_cursor").takeIf { it.isNotBlank() && it != "null" }
+                    if (c != null) return Pair(c, pi.optBoolean("has_next_page", true))
+                }
+                for (k in node.keys().asSequence()) {
+                    val child = node.opt(k) ?: continue
+                    if (child is JSONObject || child is JSONArray) {
+                        findPageInfo(child, depth + 1)?.let { return it }
                     }
                 }
-                if (nextCursor == null) {
-                    nextCursor = Regex(""""end_cursor":"([^"]+)"""").find(text)?.groupValues?.get(1)
-                }
-                log("Threads GraphQL: ${codes.size} post, cursor=" + (nextCursor?.take(16) ?: "nessuno"))
-                Pair(codes, nextCursor)
             }
-        }.getOrNull()
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val child = node.opt(i) ?: continue
+                    if (child is JSONObject || child is JSONArray) {
+                        findPageInfo(child, depth + 1)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
     }
 
     /** Raccoglie i codici dei post di QUESTO utente dentro i blob JSON di Threads. */
@@ -575,24 +800,28 @@ object ProfileGrabber {
             dir.listFiles()?.filter { it.isFile }?.forEach { paths.add(it.absolutePath) }
         }
 
-        // ---- v1.1.74: PAGINAZIONE COMPLETA dei post PRIMA di scaricare ----
+        // ---- PAGINAZIONE COMPLETA dei post PRIMA di scaricare ----
         val postUrls = mutableListOf<String>()
         postUrls.addAll(scan.postUrls)
         var accountUsato = scan.accountUsed
-        if (scan.hasNextPage && !scan.userId.isNullOrBlank()) {
-            log("Pagino TUTTI i post del profilo (niente tetto di pagine)...")
-            if (scan.platform == Platform.INSTAGRAM) {
-                val session = InstagramSession.get(app)
-                var cursor = scan.cursor
+        if (scan.platform == Platform.INSTAGRAM && !scan.userId.isNullOrBlank()) {
+            // v1.2.18: cursore "after" del feed GraphQL web (instaloader 4.16)
+            val session = InstagramSession.get(app)
+            val tokens = fetchIgWebTokens(session)
+            if (tokens == null) {
+                log("Paginazione IG impossibile (token web mancanti): scarico i ${postUrls.size} post della scansione")
+            } else {
                 val visti = mutableSetOf<String>()
                 visti.addAll(postUrls)
-                var pagina = 1
-                while (cursor != null) {
-                    val more = fetchPostsPage(session, scan.userId!!, cursor)
+                var cursor = scan.cursor
+                var pagina = 0
+                while (true) {
+                    val more = igPostsPage(session, tokens, scan.username, cursor)
                     if (more == null) {
                         log("Paginazione IG interrotta alla pagina $pagina: scarico i ${postUrls.size} post letti")
                         break
                     }
+                    pagina++
                     val nuovi = mutableListOf<String>()
                     collectShortcodes(more.first, nuovi)
                     val inediti = nuovi.filter { it !in visti }
@@ -602,46 +831,51 @@ object ProfileGrabber {
                     }
                     postUrls.addAll(inediti)
                     visti.addAll(inediti)
-                    cursor = more.second
-                    pagina++
                     log("Paginazione IG: pagina $pagina, +${inediti.size} post (totale ${postUrls.size})")
-                    if (cursor == null) break
+                    if (!more.third || more.second == null) break
+                    cursor = more.second
                     // pace tra le pagine: niente raffica contro il server
                     delay(400)
                 }
-            } else {
-                val client = StealthHttpClient.newBuilder().build()
-                var cursor = scan.cursor
-                val visti = mutableSetOf<String>()
-                visti.addAll(postUrls)
-                var pagina = 1
-                while (cursor != null) {
-                    val batch = threadsGraphqlPage(client, scan.userId!!, scan.lsdToken, cursor, scan.username)
-                    if (batch == null) {
-                        log("Paginazione Threads interrotta alla pagina $pagina: scarico i ${postUrls.size} post letti")
-                        break
-                    }
-                    val inediti = batch.first.filter { it !in visti }
-                    if (inediti.isEmpty()) {
-                        log("Paginazione Threads: pagina $pagina senza post nuovi, stop (${postUrls.size} post totali)")
-                        break
-                    }
-                    postUrls.addAll(inediti)
-                    visti.addAll(inediti)
-                    cursor = batch.second
-                    pagina++
-                    log("Paginazione Threads: pagina $pagina, +${inediti.size} post (totale ${postUrls.size})")
-                    if (cursor == null) break
-                    delay(400)
-                }
+                log("Paginazione IG finita: ${postUrls.size} post da scaricare")
             }
-            log("Paginazione finita: ${postUrls.size} post da scaricare")
+        } else if (scan.platform == Platform.THREADS && !scan.userId.isNullOrBlank() && scan.cursor != null) {
+            // v1.2.18: GraphQL crawler col cursore "after"
+            val client = StealthHttpClient.newBuilder().build()
+            var cursor = scan.cursor
+            val visti = mutableSetOf<String>()
+            visti.addAll(postUrls)
+            var pagina = 1
+            while (cursor != null) {
+                val batch = threadsGraphqlPage(client, scan.userId!!, cursor, scan.username)
+                if (batch == null) {
+                    log("Paginazione Threads interrotta alla pagina $pagina: scarico i ${postUrls.size} post letti")
+                    break
+                }
+                val inediti = batch.first.filter { it !in visti }
+                if (inediti.isEmpty()) {
+                    log("Paginazione Threads: pagina $pagina senza post nuovi, stop (${postUrls.size} post totali)")
+                    break
+                }
+                postUrls.addAll(inediti)
+                visti.addAll(inediti)
+                cursor = batch.second
+                pagina++
+                log("Paginazione Threads: pagina $pagina, +${inediti.size} post (totale ${postUrls.size})")
+                if (cursor == null) break
+                delay(400)
+            }
+            log("Paginazione Threads finita: ${postUrls.size} post da scaricare")
         }
 
         data class Lavoro(val url: String, val sezione: String)
         val lavori = mutableListOf<Lavoro>()
         postUrls.forEach { lavori.add(Lavoro(it, "posts")) }
-        if (scan.storyCount > 0) {
+        // v1.2.18: il conteggio storie via API e' morto (reels_media risponde
+        // 500 da mesi): da loggati le storie si provano SEMPRE, se non ce ne
+        // sono non conta come fallimento
+        val storieBestEffort = scan.storyCount < 0
+        if (scan.storyCount > 0 || (storieBestEffort && accountUsato && scan.platform == Platform.INSTAGRAM)) {
             lavori.add(Lavoro("https://www.instagram.com/stories/" + scan.username + "/", "stories"))
         }
         scan.highlights.forEach { h ->
@@ -677,8 +911,15 @@ object ProfileGrabber {
                 throw ce
             } catch (e: Exception) {
                 val motivo = (e.message ?: e.javaClass.simpleName).replace("\n", " ").take(140)
-                failures.add(lavoro.url + "|" + motivo)
-                log("FALLITO (" + lavoro.sezione + ") " + lavoro.url.take(80) + ": " + motivo)
+                // storie best-effort: profilo senza storie attive NON e' un fallimento
+                if (lavoro.sezione == "stories" && storieBestEffort &&
+                    motivo.lowercase().contains("nessuna storia")
+                ) {
+                    log("Storie: nessuna storia attiva adesso (normale), proseguo senza contarlo come fallito")
+                } else {
+                    failures.add(lavoro.url + "|" + motivo)
+                    log("FALLITO (" + lavoro.sezione + ") " + lavoro.url.take(80) + ": " + motivo)
+                }
             }
             fatti++
             segnala()
@@ -721,7 +962,7 @@ object ProfileGrabber {
                 buildString {
                     appendLine("Profilo: @" + scan.username + " (" + scan.platform.name.lowercase() + ")")
                     appendLine("Post letti: " + postUrls.size)
-                    appendLine("Storie: " + if (scan.storyCount >= 0) scan.storyCount.toString() else "non lette (serve il login)")
+                    appendLine("Storie: " + if (scan.storyCount >= 0) scan.storyCount.toString() else "provate durante lo scarico")
                     appendLine("Evidenze: " + scan.highlights.size)
                     appendLine("Il tuo account: " + if (accountUsato) "USATO per scaricare" else "non usato (tutto anonimo)")
                     appendLine("Elementi non scaricati: " + failures.size)

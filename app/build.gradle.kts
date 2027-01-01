@@ -14,8 +14,8 @@ android {
         applicationId = "com.socialgrab.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 96
-        versionName = "1.2.17"
+        versionCode = 97
+        versionName = "1.2.18"
         // v1.2.0: il motore 4K nativo esiste solo per arm64-v8a
         ndk {
             abiFilters.add("arm64-v8a")
