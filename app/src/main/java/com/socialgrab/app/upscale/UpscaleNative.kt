@@ -31,10 +31,23 @@ object UpscaleNative {
     private fun checkGpu(): Boolean {
         val cached = gpuOk
         if (cached != null) return cached
+        // v1.2.19: PRIMA di toccare Vulkan parte il processo isolato del
+        // deblur (fork). Va chiamato qui perche' questo e' il primo punto
+        // in cui il padre inizializza Vulkan: dopo non si puo' piu' fare
+        // (un fork erediterebbe handle non validi). Se il fork fallisce
+        // NON si nasconde il pulsante 4K: il deblur dira' la sua nel log.
+        runCatching { nativeInitDeblurServer() }
         val ok = vulkanOk()
         gpuOk = ok
         return ok
     }
+
+    /**
+     * v1.2.19: crea il processo figlio isolato che esegue il deblur NAFNet
+     * (il padre non esegue MAI NAFNet: il suo Vulkan resta vergine per il
+     * 4x, che era la sola topologia storicamente funzionante).
+     */
+    external fun nativeInitDeblurServer(): Boolean
 
     /** true se la GPU ha una coda Vulkan utilizzabile da ncnn. */
     external fun vulkanOk(): Boolean

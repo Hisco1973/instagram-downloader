@@ -10,6 +10,18 @@
  *   il modello viene convertito in ncnn dalla CI, se manca si salta)
  * - upscale 4x 4x-UltraSharp (tile 128 + prepad 10)
  * - micro-contrasto finale: unsharp mask a due raggi + saturazione leggera
+ *
+ * v1.2.19 (LA RADICE FINALE della saga 4K, dai log di Ale dell'01/01 ore
+ * 03:29/03:32/11:00): dopo UNA inferenza NAFNet nel processo, la prima
+ * inferenza del 4x muore SEMPRE, in OGNI topologia provata da v1.2.11 a
+ * v1.2.17 (niente free, free dei pesi, device distrutto e ricreato,
+ * pulizia totale + ricarica, free solo del deblur: vkQueueSubmit -4).
+ * Il veleno sopravvive pure alla ricreazione del device Vulkan: sta nel
+ * processo/driver, non negli oggetti ncnn. L'unica topologia che ha MAI
+ * funzionato: il 4x SOLO in un processo che non ha mai visto NAFNet.
+ * FIX: il deblur gira in un PROCESSO FIGLIO isolato (fork all'avvio,
+ * prima che il padre tocchi Vulkan). Il figlio ha il suo Vulkan, il
+ * padre non esegue MAI NAFNet e il suo device resta vergine per il 4x.
  */
 #include <jni.h>
 #include <android/bitmap.h>
@@ -30,6 +42,9 @@
 #include <unistd.h>
 #include <ucontext.h>
 #include <sys/syscall.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <errno.h>
 
 #define LOG_TAG "RENDI4K"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -64,10 +79,10 @@ static bool g_debLoaded = false;
 // sigsetjmp/siglongjmp: un crash torna al wrapper, il deblur viene
 // avvelenato e l'app VIVE. Continuare senza deblur lo decide Ale con un
 // dialog, non noi in silenzio.
-static sigjmp_buf g_debLoadJmp;
-static sigjmp_buf g_debRunJmp;
-static volatile sig_atomic_t g_debLoadGuard = 0;
-static volatile sig_atomic_t g_debRunGuard = 0;
+// v1.2.19: le guardie sigsetjmp del deblur NON servono piu': il deblur
+// gira in un processo figlio isolato, un suo crash ammazza solo il
+// figlio e il padre lo racconta nel log. Le guardie restano per il 4x
+// e per la pulizia GPU, che continuano a girare nel padre.
 static volatile int g_guardTid = 0;
 static bool g_debPoisoned = false;
 // v1.2.16 (LA LEZIONE dei due fallimenti): ncnn cacheggia i tensori
@@ -199,15 +214,7 @@ static void sg_crash_handler(int sig, siginfo_t* info, void* uctx) {
     // wrapper (SOLO se il crash e' nello stesso thread della guardia: un
     // longjmp dal thread sbagliato e' un disastro)
     // v1.2.15: zone sorvegliate anche per 4x e pulizia GPU
-    if ((g_debLoadGuard || g_debRunGuard || g_upLoadGuard || g_upRunGuard || g_cleanGuard) && (int) syscall(SYS_gettid) == g_guardTid) {
-        if (g_debLoadGuard) {
-            g_debLoadGuard = 0;
-            siglongjmp(g_debLoadJmp, 1);
-        }
-        if (g_debRunGuard) {
-            g_debRunGuard = 0;
-            siglongjmp(g_debRunJmp, 1);
-        }
+    if ((g_upLoadGuard || g_upRunGuard || g_cleanGuard) && (int) syscall(SYS_gettid) == g_guardTid) {
         if (g_upLoadGuard) {
             g_upLoadGuard = 0;
             siglongjmp(g_upLoadJmp, 1);
@@ -286,19 +293,89 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeSetNcnnLogPath(JNIEnv* env, 
     }
 }
 
-// v1.2.17: libera SOLO il deblur (pesi + allocator dedicati) senza toccare
-// il device Vulkan e senza toccare il 4x: serve per il "Solo 4K" di Ale,
-// che cosi' gira con la GPU tutta per se' come nell'era v1.2.5-v1.2.12
-extern "C" JNIEXPORT void JNICALL
-Java_com_socialgrab_app_upscale_UpscaleNative_nativeFreeDeblur(JNIEnv*, jobject) {
-    g_netMutex.lock();
-    if (g_debPoisoned) {
-        // avvelenato: si buttano solo i puntatori (leak di proposito)
-        g_debNet = nullptr;
-        g_debBlobAlloc = nullptr;
-        g_debStagingAlloc = nullptr;
-        g_debLoaded = false;
-    } else {
+// v1.2.19: IL PROCESSO FIGLIO DEL DEBLUR. Arena in memoria condivisa
+// (mmap MAP_SHARED ereditata dal figlio col fork): il padre ci scrive la
+// foto e i parametri del job, il figlio ci scrive il risultato e il suo
+// heartbeat. La pipe fa da campanello: il figlio dorme su read() a costo
+// zero finche' non arriva un byte.
+struct SgDeblurArena {
+    volatile uint32_t magic;        // SG_DB_MAGIC quando l'arena e' valida
+    volatile uint32_t status;       // 0 idle, 1 job pronto, 2 in corso, 3 ok, 4 fallito
+    volatile uint32_t jobSeq;       // numero del job, per non leggere status vecchi
+    volatile uint32_t w, h, tilesize, prepad;
+    volatile uint32_t heartbeat;    // tile fatti dal figlio (specchiati da progress())
+    volatile uint64_t heartbeatMs;  // ultimo segno di vita (CLOCK_MONOTONIC in ms)
+    char paramPath[512];
+    char binPath[512];
+    char logPath[512];
+    char crashPath[512];
+    char reason[256];               // motivo del fallimento, in italiano
+};
+#define SG_DB_MAGIC   0x53444252u
+// input e output RGBA dell'arena: fino a 6 MP ciascuno (il Rendi 4K
+// accetta foto fino a 4 MP, quindi abbondante)
+#define SG_DB_IN_BYTES  (24u * 1024u * 1024u)
+#define SG_DB_OUT_BYTES (24u * 1024u * 1024u)
+static SgDeblurArena* g_dbArena = nullptr;
+static uint8_t* g_dbArenaIn = nullptr;
+static uint8_t* g_dbArenaOut = nullptr;
+static pid_t g_dbSrvPid = 0;
+static int g_dbSrvFd = -1;             // lato scrittura del campanello (padre)
+static bool g_dbSrvReady = false;
+static bool g_dbAmChild = false;       // true SOLO nella copia del figlio dopo il fork
+// v1.2.19: true se il processo PADRE ha gia' inizializzato Vulkan (vulkanOk
+// o loadModel): a quel punto un fork erediterebbe handle Vulkan NON validi
+// nel figlio, quindi il server non si puo' piu' creare in questa sessione.
+static bool g_parentVulkanTouched = false;
+static char g_debParamPath[512] = {'\0'};
+static char g_debBinPath[512] = {'\0'};
+
+static uint64_t sg_monotonic_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000ull + (uint64_t) ts.tv_nsec / 1000000ull;
+}
+
+static bool sg_deblur_load(const char* param, const char* bin);
+static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad);
+
+// v1.2.19: il loop del processo figlio. Parcheggiato su read() del
+// campanello: un byte = un job nell'arena. Per OGNI job: carica NAFNet
+// sul SUO device Vulkan (creato qui dentro, il padre non l'ha mai
+// toccato), deblura a tile aggiornando l'heartbeat, BUTTA Net e
+// allocator dedicati (l'ordine di Ale: la memoria torna al telefono
+// dopo ogni operazione, vale anche nel processo isolato) e torna a
+// dormire. Se un job fallisce, il figlio si AUTOCURA: distrugge e
+// ricrea il SUO device Vulkan cosi' il prossimo job riparte pulito
+// (qui e' sicuro: in questo processo non gira MAI il 4x, e un suo
+// crash ammazza solo il figlio, non l'app).
+static void sg_deblur_child_loop(int doorbellFd) {
+    for (;;) {
+        uint8_t bell = 0;
+        ssize_t n = read(doorbellFd, &bell, 1);
+        if (n <= 0) _exit(0);   // padre morto o pipe chiusa: si esce senza toccare niente
+        SgDeblurArena* a = g_dbArena;
+        if (a == nullptr || __atomic_load_n(&a->magic, __ATOMIC_RELAXED) != SG_DB_MAGIC) continue;
+        // path del log e del crash report di QUESTO job: il figlio non
+        // eredita i path impostati nel padre DOPO il fork
+        strncpy(g_ncnnLogPath, a->logPath, sizeof(g_ncnnLogPath) - 1);
+        g_ncnnLogPath[sizeof(g_ncnnLogPath) - 1] = '\0';
+        strncpy(g_crashPath, a->crashPath, sizeof(g_crashPath) - 1);
+        g_crashPath[sizeof(g_crashPath) - 1] = '\0';
+        sg_install_crash_handler();
+        const int w = (int) a->w;
+        const int h = (int) a->h;
+        const int tilesize = (int) a->tilesize;
+        const int prepad = (int) a->prepad;
+        __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
+        __atomic_store_n(&a->status, 2, __ATOMIC_RELEASE);
+        LOGI("deblur isolato: job %u su %dx%d (%d px, prepad %d)", (unsigned) a->jobSeq, w, h, tilesize, prepad);
+        bool ok = false;
+        if (sg_deblur_load(a->paramPath, a->binPath)) {
+            ok = sg_deblur_pixels(g_dbArenaIn, (uint32_t) (w * 4), g_dbArenaOut, (uint32_t) (w * 4), w, h, tilesize, prepad);
+        }
+        // memoria restituita SUBITO dopo ogni job (ordine di Ale)
         delete g_debNet;
         g_debNet = nullptr;
         delete g_debBlobAlloc;
@@ -306,13 +383,101 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeFreeDeblur(JNIEnv*, jobject)
         delete g_debStagingAlloc;
         g_debStagingAlloc = nullptr;
         g_debLoaded = false;
+        if (ok) {
+            a->reason[0] = '\0';
+            LOGI("deblur isolato completato");
+        } else {
+            // AUTOCURA: il prossimo job riparte con un device Vulkan
+            // fresco (nel figlio e' sicuro, il 4x non vive qui)
+            LOGE("deblur isolato fallito: %s, ricreo il mio device Vulkan per il prossimo job", g_debFail);
+            ncnn::destroy_gpu_instance();
+            ncnn::create_gpu_instance();
+            strncpy(a->reason, g_debFail, sizeof(a->reason) - 1);
+            a->reason[sizeof(a->reason) - 1] = '\0';
+        }
+        __atomic_store_n(&a->status, ok ? 3 : 4, __ATOMIC_RELEASE);
     }
-    g_netMutex.unlock();
-    LOGI("deblur liberato su richiesta (pesi e allocator restituiti, device caldo)");
+}
+
+// v1.2.19: crea l'arena condivisa e il processo figlio del deblur. VA
+// CHIAMATO PRIMA che il processo padre tocchi Vulkan (il Kotlin lo
+// chiama all'inizio del check GPU, la prima cosa che tocca il nativo):
+// cosi' il figlio eredita uno stato ncnn VERGINE e si crea il suo
+// Vulkan da solo. Se il padre ha gia' inizializzato Vulkan, il fork
+// erediterebbe handle non validi: niente server, e il deblur dice la
+// verita' nel log ("riavvia l'app").
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeInitDeblurServer(JNIEnv*, jobject) {
+    if (g_dbSrvReady) return JNI_TRUE;
+    if (g_parentVulkanTouched) {
+        LOGE("server deblur: il padre ha gia' toccato Vulkan, non posso fare il fork ora (riavvia l'app)");
+        return JNI_FALSE;
+    }
+    const size_t arenaBytes = sizeof(SgDeblurArena) + SG_DB_IN_BYTES + SG_DB_OUT_BYTES;
+    void* map = mmap(nullptr, arenaBytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (map == MAP_FAILED) {
+        LOGE("server deblur: mmap dell'arena fallita (%s)", strerror(errno));
+        return JNI_FALSE;
+    }
+    int fds[2];
+    if (pipe(fds) != 0) {
+        munmap(map, arenaBytes);
+        LOGE("server deblur: pipe fallita (%s)", strerror(errno));
+        return JNI_FALSE;
+    }
+    // l'arena si prepara PRIMA del fork: il figlio la eredita gia' mappata
+    g_dbArena = (SgDeblurArena*) map;
+    memset((void*) g_dbArena, 0, sizeof(SgDeblurArena));
+    __atomic_store_n(&g_dbArena->magic, SG_DB_MAGIC, __ATOMIC_RELAXED);
+    g_dbArenaIn = (uint8_t*) map + 4096;
+    g_dbArenaOut = (uint8_t*) map + 4096 + SG_DB_IN_BYTES;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        munmap(map, arenaBytes);
+        g_dbArena = nullptr;
+        g_dbArenaIn = nullptr;
+        g_dbArenaOut = nullptr;
+        LOGE("server deblur: fork fallito (%s)", strerror(errno));
+        return JNI_FALSE;
+    }
+    if (pid == 0) {
+        // FIGLIO: niente Java, niente ART, niente binder: solo ncnn e la
+        // pipe. Ogni uscita passa da _exit (mai exit: niente static dtor)
+        close(fds[1]);
+        g_dbAmChild = true;
+        g_dbSrvFd = -1;
+        g_dbSrvPid = 0;
+        sg_deblur_child_loop(fds[0]);
+        _exit(0);
+    }
+    close(fds[0]);
+    g_dbSrvPid = pid;
+    g_dbSrvFd = fds[1];
+    g_dbSrvReady = true;
+    LOGI("server deblur pronto nel processo isolato (pid %d): il padre non eseguira' MAI NAFNet, il 4x resta solo per l'upscale", (int) pid);
+    return JNI_TRUE;
+}
+
+// v1.2.17: libera SOLO il deblur (pesi + allocator dedicati) senza toccare
+// il device Vulkan e senza toccare il 4x: serve per il "Solo 4K" di Ale,
+// che cosi' gira con la GPU tutta per se' come nell'era v1.2.5-v1.2.12
+extern "C" JNIEXPORT void JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeFreeDeblur(JNIEnv*, jobject) {
+    // v1.2.19: il deblur non vive piu' in questo processo: gira nel
+    // processo isolato e butta da solo Net e allocator dopo OGNI job.
+    // Qui non c'e' piu' niente da liberare (e non si tocca MAI il device
+    // Vulkan del padre, che resta vergine per il 4x).
+    LOGI("deblur: niente da liberare nel padre (gira isolato, si libera da solo dopo ogni job)");
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_vulkanOk(JNIEnv*, jobject) {
+    // v1.2.19: questa chiamata inizializza Vulkan NEL PADRE: da qui in poi
+    // un fork erediterebbe handle non validi e il server deblur non si puo'
+    // piu' creare (il Kotlin lo chiama PRIMA di questa, vedi checkGpu)
+    g_parentVulkanTouched = true;
     return ncnn::get_gpu_count() > 0 ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -325,6 +490,8 @@ Java_com_socialgrab_app_upscale_UpscaleNative_progress(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
+    // v1.2.19: il 4x gira nel padre: da qui Vulkan e' inizializzato qui
+    g_parentVulkanTouched = true;
     // v1.2.15: il mutex si prende e si molla A MANO (niente lock_guard):
     // la guardia anti-crash salta i distruttori e un RAII qui lascerebbe
     // il mutex morto per sempre (lezione v1.2.10). Ogni via d'uscita
@@ -408,107 +575,34 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     return JNI_FALSE;
 }
 
-// v1.2.10: carica il modello deblur NAFNet convertito da pnnx. Il modello
-// della v1.2.9 faceva SIGSEGV dentro ncnn al load (fault 0x1c) e l'app
-// moriva appena Ale toccava "Rendi 4K": nessuno aveva mai aperto quel file
-// con una ncnn prima di lui. Ora ogni tentativo viaggia sotto la guardia
-// anti-crash e con configurazioni progressive (vulkan+fp16, vulkan+fp32,
-// cpu): se una configurazione avvelena ncnn si passa alla prossima. Se
-// TUTTE falliscono il deblur e' "morto": il motivo finisce nel dialog di
-// Ale (deblurFailReason) e la catena continua SOLO se lui vuole. Niente
-// mutex qui: la guardia salta i distruttori e il 4K e' single-flight.
+// v1.2.19: il deblur NON si carica piu' nel processo padre (avvelenava
+// il driver per l'upscale: vedi il commento in testa al file). Qui si
+// mettono da parte i path dei file del modello e si controlla che il
+// processo figlio sia VIVO: il caricamento vero lo fa il figlio, sul suo
+// Vulkan, quando arriva il job del deblur. Nessun tocco di Vulkan qui.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_loadDeblur(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
-    if (g_debLoaded) return JNI_TRUE;
-    if (g_debPoisoned) {
-        LOGE("deblur gia' avvelenato in questo processo: niente secondo tentativo");
-        return JNI_FALSE;
-    }
     const char* p = env->GetStringUTFChars(jParam, nullptr);
     const char* b = env->GetStringUTFChars(jBin, nullptr);
-    // v1.2.12 (fix del log di Capodanno): il deblur caricato in
-    // vulkan+fp16 AVVELENAVA il contesto Vulkan per l'upscale fp32: il
-    // deblur finiva (47 s), l'upscale moriva 4 secondi dopo e da li' in
-    // poi TUTTO il nativo falliva all'istante fino al riavvio (device
-    // perso). Stessa famiglia del bug int8 della v1.2.7: MAI mischiare
-    // precisioni diverse sullo stesso contesto Vulkan. Ora il deblur gira
-    // con gli STESSI flag dell'upscale (vulkan, TUTTO fp32, anche il
-    // packed), e il cpu e' l'ultima spiaggia. Niente piu' fp16 da nessuna
-    // parte, nemmeno nel packed (prima era legato a vulkan).
-    struct Cfg { bool vulkan; const char* name; };
-    const Cfg cfgs[2] = {
-        { true,  "vulkan+fp32" },
-        { false, "cpu" },
-    };
-    bool ok = false;
-    for (int i = 0; i < 2 && !ok; i++) {
-        g_phase = "load deblur";
-        LOGI("deblur: provo il caricamento %s", cfgs[i].name);
-        snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", cfgs[i].name);
-        ncnn::Net* net = new ncnn::Net();
-        net->opt.use_vulkan_compute = cfgs[i].vulkan;
-        net->opt.use_fp16_packed = false;   // v1.2.12: mai fp16, nemmeno packed
-        net->opt.use_fp16_storage = false;
-        net->opt.use_fp16_arithmetic = false;
-        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
-        net->opt.use_int8_arithmetic = false;
-        // v1.2.16: allocator DEDICATI anche per il deblur: i suoi tensori
-        // intermedi (centinaia di MB) si buttano con l'allocator DOPO la
-        // corsa, invece di restare appesi nella cache del device
-        ncnn::VkAllocator* blobAlloc = nullptr;
-        ncnn::VkAllocator* stagingAlloc = nullptr;
-        if (cfgs[i].vulkan) {
-            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
-            if (vkdev != nullptr) {
-                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
-                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
-                net->opt.blob_vkallocator = blobAlloc;
-                net->opt.workspace_vkallocator = blobAlloc;
-                net->opt.staging_vkallocator = stagingAlloc;
-            }
-        }
-        g_guardTid = (int) syscall(SYS_gettid);
-        if (sigsetjmp(g_debLoadJmp, 1) == 0) {
-            g_debLoadGuard = 1;
-            bool loaded = net->load_param(p) == 0 && net->load_model(b) == 0;
-            g_debLoadGuard = 0;
-            if (loaded) {
-                delete g_debNet;
-                g_debNet = net;
-                delete g_debBlobAlloc;
-                g_debBlobAlloc = blobAlloc;
-                delete g_debStagingAlloc;
-                g_debStagingAlloc = stagingAlloc;
-                g_debLoaded = true;
-                g_debFail[0] = '\0';
-                ok = true;
-                LOGI("modello deblur NAFNet caricato (%s)", cfgs[i].name);
-            } else {
-                LOGE("deblur: caricamento %s rifiutato da ncnn", cfgs[i].name);
-                int shown = 0;
-                for (const auto& blob : net->blobs()) {
-                    if (shown++ >= 10) break;
-                    LOGE("  blob: %s", blob.name.c_str());
-                }
-                delete net;
-                delete blobAlloc;
-                delete stagingAlloc;
-            }
-        } else {
-            // crash dentro ncnn catturato dalla guardia: la Net avvelenata
-            // resta leakata DI PROPOSITO (toccarla di nuovo e' rischioso)
-            g_debLoadGuard = 0;
-            snprintf(g_debFail, sizeof(g_debFail), "crash di ncnn durante il caricamento %s", cfgs[i].name);
-            LOGE("deblur: CRASH durante il caricamento %s, passo alla prossima configurazione", cfgs[i].name);
-        }
+    if (p) {
+        strncpy(g_debParamPath, p, sizeof(g_debParamPath) - 1);
+        g_debParamPath[sizeof(g_debParamPath) - 1] = '\0';
+    }
+    if (b) {
+        strncpy(g_debBinPath, b, sizeof(g_debBinPath) - 1);
+        g_debBinPath[sizeof(g_debBinPath) - 1] = '\0';
     }
     env->ReleaseStringUTFChars(jParam, p);
     env->ReleaseStringUTFChars(jBin, b);
-    if (!ok) {
-        g_debPoisoned = true;
-        LOGE("deblur non caricabile in nessuna configurazione: %s", g_debFail);
+    if (!g_dbSrvReady || (kill(g_dbSrvPid, 0) != 0 && errno == ESRCH)) {
+        g_dbSrvReady = false;
+        snprintf(g_debFail, sizeof(g_debFail),
+                 "il processo deblur non e' attivo (riavvia l'app per riaverlo)");
+        LOGE("deblur: %s", g_debFail);
+        return JNI_FALSE;
     }
-    return ok ? JNI_TRUE : JNI_FALSE;
+    LOGI("deblur pronto nel processo isolato (pid %d): NAFNet non toccera' mai il Vulkan del padre", (int) g_dbSrvPid);
+    return JNI_TRUE;
 }
 
 // v1.2.10: il motivo per cui il deblur e' morto, finisce nel dialog di Ale
@@ -534,9 +628,9 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeUpscaleFailReason(JNIEnv* en
 // dopo un crash vero non si riprova finche' l'app non riparte.
 extern "C" JNIEXPORT void JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateDeblur(JNIEnv*, jobject) {
-    g_debLoaded = false;
-    g_debNet = nullptr;   // leak deliberato: la Net morta non si tocca
-    LOGI("deblur: stato in memoria invalidato, alla prossima si ricarica davvero");
+    // v1.2.19: il deblur vive nel processo isolato e ricarica TUTTO dal
+    // pacchetto a ogni job: qui non c'e' piu' uno stato da invalidare
+    LOGI("deblur: stato invalidato (il processo isolato riparte dai file alla prossima)");
 }
 
 // v1.2.12: stesso trattamento per il modello 4x dopo un fallimento
@@ -813,134 +907,238 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
 // convert_deblur.sh): OGNI tile viaggia a dimensione fissa TS x TS, anche
 // quelli di bordo, riempiendo per replicazione dal buffer pad. Un tile di
 // bordo piu' piccolo farebbe sbagliare i reshape interni del grafo.
-static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad);
-
-// v1.2.10: wrapper con la guardia anti-crash attorno ALLA inferenza del
-// deblur: un crash qui (per esempio dentro Vulkan) non ammazza piu' l'app,
-// il deblur viene avvelenato e la catena prosegue SOLO se Ale lo dice.
-// Il mutex si prende e si rilascia A MANO perche' il longjmp salta i
-// distruttori (il rilascio e' legale: siamo nello stesso thread)
+// v1.2.19: deblurBitmap NON tocca piu' ncnn: spedisce la foto al
+// processo figlio isolato (arena condivisa + campanello) e aspetta il
+// risultato. Il padre qui fa solo copie di memoria e attesa: NESSUN
+// Vulkan, MAI. Se il figlio muore o si blocca (heartbeat fermo da 3
+// minuti), lo si ammazza, il motivo finisce nel log di Ale e la catena
+// chiede se continuare senza deblur: l'app VIVE comunque.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
-    // v1.2.12 (fix freeze di Ale: "dice pronto ma poi si blocca e non fa
-    // un cazzo"): se il mutex e' gia' preso c'e' un 4K ZOMBIA nel processo
-    // (una catena cancellata a meta' col viewer chiuso: il JNI non muore
-    // con la coroutine e continua a tenere il mutex). Prima qui si
-    // aspettava IN ETERNO. Ora si esce subito col motivo chiaro.
-    // NOTA: il try_lock qui sotto PRENDE il mutex: le vie d'uscita del
-    // wrapper lo rilasciano a mano come prima.
+    // v1.2.12 (fix freeze di Ale): se il mutex e' gia' preso c'e' un 4K
+    // ZOMBIA nel processo: si esce subito col motivo chiaro
     if (!g_runMutex.try_lock()) {
         snprintf(g_debFail, sizeof(g_debFail),
                  "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
         LOGE("deblur: un altro lavoro 4K tiene il mutex, esco senza aspettare");
         return JNI_FALSE;
     }
-    if (sigsetjmp(g_debRunJmp, 1) == 0) {
-        g_guardTid = (int) syscall(SYS_gettid);
-        g_debRunGuard = 1;
-        jboolean r = deblurBitmapInner(env, bmpIn, bmpOut, tilesize, prepad);
-        // v1.2.12 (fix "motivo sconosciuto" del log di Capodanno): anche
-        // un fallimento PULITO (inferenza negata, tile morto) ora dice il
-        // suo motivo nel dialog di Ale, non piu' "sconosciuto"
-        if (r == JNI_FALSE && g_debFail[0] == '\0') {
+    jboolean result = JNI_FALSE;
+    AndroidBitmapInfo inInfo, outInfo;
+    uint8_t* inPix = nullptr;
+    uint8_t* outPix = nullptr;
+    bool inLocked = false;
+    bool outLocked = false;
+    do {
+        if (g_dbArena == nullptr || !g_dbSrvReady) {
             snprintf(g_debFail, sizeof(g_debFail),
-                     "l'inferenza non e' riuscita (vedi logcat: contesto Vulkan?)");
+                     "il processo deblur non e' attivo (riavvia l'app per riaverlo)");
+            LOGE("deblur: %s", g_debFail);
+            break;
         }
-        // v1.2.13 (fix del log di Capodanno, LA RADICE del "4K fallito
-        // subito dopo il deblur"): il deblur ha finito e il suo risultato
-        // e' gia' TUTTO scritto nel bitmap di uscita: i suoi ~120 MB di
-        // PESI si liberano dalla GPU ADESSO, prima che l'upscale vada in
-        // inferenza. Era questo che ammazzava l'upscale a 2,5 secondi
-        // dalla fine del deblur (v1.2.11 e v1.2.12, stesso sintomo): due
-        // reti giganti sulla stessa GPU e l'upscale partiva con la
-        // memoria Vulkan allo stremo. TUTTO RESTA SU GPU: stessa
-        // velocita', stessa qualita', zero compromessi; se il deblur
-        // serve ancora (ripasso, prossima foto) loadDeblur lo ricarica
-        // in pochi secondi. Il delete sta DENTRO la guardia anti-crash:
-        // se mai dovesse crepare, la guardia lo cattura come per l'inferenza.
-        if (r == JNI_TRUE) {
-            delete g_debNet;
-            g_debNet = nullptr;
-            g_debLoaded = false;
-            // v1.2.16: si buttano anche gli allocator DEDICATI del deblur:
-            // e' QUI che i tensori intermedi (centinaia di MB nella cache
-            // blob) tornano al telefono, PRIMA che l'upscale parta. Il
-            // device Vulkan NON si tocca: resta caldo, l'upscale lo usa
-            // subito senza ricreare niente (era il giro vizioso della
-            // v1.2.14/.15: distruggere e ricreare il device creava piu'
-            // casini di quanti ne risolvesse)
-            delete g_debBlobAlloc;
-            g_debBlobAlloc = nullptr;
-            delete g_debStagingAlloc;
-            g_debStagingAlloc = nullptr;
-            LOGI("deblur: pesi e allocator liberati dalla GPU prima dell'upscale (memoria intermedia restituita)");
-        } else {
-            // v1.2.17: fallimento PULITO (niente crash): anche qui si
-            // liberano pesi e allocator del deblur, cosi' l'upscale che
-            // viene dopo (se Ale dice di continuare) non trova i suoi
-            // tensori intermedi ancora appesi nella cache
-            delete g_debNet;
-            g_debNet = nullptr;
-            delete g_debBlobAlloc;
-            g_debBlobAlloc = nullptr;
-            delete g_debStagingAlloc;
-            g_debStagingAlloc = nullptr;
-            g_debLoaded = false;
-            LOGI("deblur fallito: pesi e allocator liberati comunque prima dell'upscale");
+        if (kill(g_dbSrvPid, 0) != 0 && errno == ESRCH) {
+            g_dbSrvReady = false;
+            snprintf(g_debFail, sizeof(g_debFail),
+                     "il processo deblur e' morto (riavvia l'app per riaverlo)");
+            LOGE("deblur: %s", g_debFail);
+            break;
         }
-        g_debRunGuard = 0;
-        g_runMutex.unlock();
-        return r;
-    }
-    g_debRunGuard = 0;
+        if (AndroidBitmap_getInfo(env, bmpIn, &inInfo) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        if (AndroidBitmap_getInfo(env, bmpOut, &outInfo) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        if (inInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || outInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+            LOGE("bitmap non RGBA_8888");
+            break;
+        }
+        const int w = (int) inInfo.width;
+        const int h = (int) inInfo.height;
+        if ((int) outInfo.width != w || (int) outInfo.height != h) {
+            LOGE("deblur: bitmap out %dx%d attesa %dx%d", (int) outInfo.width, (int) outInfo.height, w, h);
+            break;
+        }
+        if ((size_t) w * h * 4u > SG_DB_IN_BYTES) {
+            snprintf(g_debFail, sizeof(g_debFail), "foto troppo grande per il deblur isolato (%d x %d)", w, h);
+            LOGE("deblur: %s", g_debFail);
+            break;
+        }
+        if (AndroidBitmap_lockPixels(env, bmpIn, (void**) &inPix) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        inLocked = true;
+        if (AndroidBitmap_lockPixels(env, bmpOut, (void**) &outPix) != ANDROID_BITMAP_RESULT_SUCCESS) break;
+        outLocked = true;
+        // copia l'input nell'arena condivisa (li' lo stride e' w*4 compattissimo)
+        for (int y = 0; y < h; y++) {
+            memcpy(g_dbArenaIn + (size_t) y * w * 4, inPix + (size_t) y * inInfo.stride, (size_t) w * 4);
+        }
+        SgDeblurArena* a = g_dbArena;
+        a->w = (uint32_t) w;
+        a->h = (uint32_t) h;
+        a->tilesize = (uint32_t) tilesize;
+        a->prepad = (uint32_t) prepad;
+        strncpy(a->paramPath, g_debParamPath, sizeof(a->paramPath) - 1);
+        a->paramPath[sizeof(a->paramPath) - 1] = '\0';
+        strncpy(a->binPath, g_debBinPath, sizeof(a->binPath) - 1);
+        a->binPath[sizeof(a->binPath) - 1] = '\0';
+        strncpy(a->logPath, g_ncnnLogPath, sizeof(a->logPath) - 1);
+        a->logPath[sizeof(a->logPath) - 1] = '\0';
+        strncpy(a->crashPath, g_crashPath, sizeof(a->crashPath) - 1);
+        a->crashPath[sizeof(a->crashPath) - 1] = '\0';
+        a->reason[0] = '\0';
+        a->jobSeq = __atomic_load_n(&a->jobSeq, __ATOMIC_RELAXED) + 1;
+        __atomic_store_n(&a->heartbeat, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&a->heartbeatMs, sg_monotonic_ms(), __ATOMIC_RELAXED);
+        __atomic_store_n(&a->status, 1, __ATOMIC_RELEASE);
+        // l'avanzamento del deblur resta visibile a progress() anche adesso
+        int tilesTotal = 0;
+        for (int ty = 0; ty < h; ty += tilesize)
+            for (int tx = 0; tx < w; tx += tilesize) tilesTotal++;
+        g_tilesTotal = tilesTotal;
+        g_tilesDone = 0;
+        uint8_t bell = 1;
+        if (write(g_dbSrvFd, &bell, 1) != 1) {
+            g_dbSrvReady = false;
+            snprintf(g_debFail, sizeof(g_debFail), "il campanello del processo deblur e' rotto");
+            LOGE("deblur: %s", g_debFail);
+            break;
+        }
+        LOGI("deblur: job spedito al processo isolato (pid %d, %dx%d, %d tile)", (int) g_dbSrvPid, w, h, tilesTotal);
+        const uint64_t startedMs = sg_monotonic_ms();
+        bool done = false;
+        while (!done) {
+            usleep(50000);   // 50 ms di attesa tra un check e l'altro
+            const uint32_t st = __atomic_load_n(&a->status, __ATOMIC_ACQUIRE);
+            g_tilesDone = (int) __atomic_load_n(&a->heartbeat, __ATOMIC_RELAXED);
+            if (st == 3 || st == 4) {
+                done = true;
+                break;
+            }
+            // il figlio e' morto? (crash nativo: il rapporto e' nel file crash)
+            int wl = 0;
+            const pid_t wp = waitpid(g_dbSrvPid, &wl, WNOHANG);
+            if (wp == g_dbSrvPid || (wp < 0 && errno == ECHILD)) {
+                g_dbSrvReady = false;
+                char why[96];
+                if (wp == g_dbSrvPid && WIFSIGNALED(wl)) snprintf(why, sizeof(why), "signal %d", WTERMSIG(wl));
+                else if (wp == g_dbSrvPid) snprintf(why, sizeof(why), "codice %d", WEXITSTATUS(wl));
+                else snprintf(why, sizeof(why), "processo scomparso");
+                snprintf(g_debFail, sizeof(g_debFail),
+                         "il processo deblur e' morto (%s): vedi il rapporto crash, riavvia l'app per riaverlo", why);
+                LOGE("deblur: %s", g_debFail);
+                break;
+            }
+            // heartbeat fermo da piu' di 3 minuti = figlio bloccato
+            const uint64_t hb = __atomic_load_n(&a->heartbeatMs, __ATOMIC_RELAXED);
+            if (sg_monotonic_ms() - hb > 180000ull) {
+                kill(g_dbSrvPid, SIGKILL);
+                int ignored = 0;
+                waitpid(g_dbSrvPid, &ignored, 0);
+                g_dbSrvReady = false;
+                snprintf(g_debFail, sizeof(g_debFail),
+                         "il processo deblur era bloccato (heartbeat fermo da %llu s): l'ho ammazzato, riavvia l'app per il deblur",
+                         (unsigned long long) ((sg_monotonic_ms() - hb) / 1000ull));
+                LOGE("deblur: %s", g_debFail);
+                break;
+            }
+        }
+        if (!done) break;   // il motivo e' gia' in g_debFail
+        if (__atomic_load_n(&a->status, __ATOMIC_ACQUIRE) == 4) {
+            snprintf(g_debFail, sizeof(g_debFail), "%s",
+                     a->reason[0] != '\0' ? a->reason : "elaborazione non riuscita nel processo isolato");
+            LOGE("deblur isolato fallito: %s", g_debFail);
+            break;
+        }
+        // copia il risultato dal processo isolato al bitmap di uscita
+        for (int y = 0; y < h; y++) {
+            memcpy(outPix + (size_t) y * outInfo.stride, g_dbArenaOut + (size_t) y * w * 4, (size_t) w * 4);
+        }
+        // v1.2.19 (ordine di Ale): le pagine dell'arena tornano al telefono
+        madvise(g_dbArenaIn, SG_DB_IN_BYTES, MADV_DONTNEED);
+        madvise(g_dbArenaOut, SG_DB_OUT_BYTES, MADV_DONTNEED);
+        g_tilesDone = g_tilesTotal;
+        result = JNI_TRUE;
+        LOGI("deblur completato nel processo isolato (%llu s)",
+             (unsigned long long) ((sg_monotonic_ms() - startedMs) / 1000ull));
+    } while (false);
+    if (outLocked) AndroidBitmap_unlockPixels(env, bmpOut);
+    if (inLocked) AndroidBitmap_unlockPixels(env, bmpIn);
     g_runMutex.unlock();
-    g_debPoisoned = true;
-    snprintf(g_debFail, sizeof(g_debFail), "crash di ncnn durante il deblur della foto");
-    LOGE("deblur: CRASH durante l'inferenza, deblur disattivato per questa sessione");
-    return JNI_FALSE;
+    return result;
 }
 
-static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
+// v1.2.19: caricamento NAFNet nel PROCESSO FIGLIO. Niente guardie
+// sigsetjmp qui: un crash ammazza solo il figlio, il padre lo vede con
+// waitpid e lo racconta nel log (isolamento totale, meglio di ogni
+// guardia). Stesse opzioni di sempre: vulkan TUTTO fp32 (mai fp16,
+// v1.2.12), allocator dedicati (v1.2.16), cpu solo come ultima spiaggia.
+static bool sg_deblur_load(const char* param, const char* bin) {
+    if (g_debLoaded && g_debNet != nullptr) return true;
+    struct Cfg { bool vulkan; const char* name; };
+    const Cfg cfgs[2] = {
+        { true,  "vulkan+fp32" },
+        { false, "cpu" },
+    };
+    for (int i = 0; i < 2; i++) {
+        g_phase = "load deblur";
+        LOGI("deblur: provo il caricamento %s", cfgs[i].name);
+        snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", cfgs[i].name);
+        ncnn::Net* net = new ncnn::Net();
+        net->opt.use_vulkan_compute = cfgs[i].vulkan;
+        net->opt.use_fp16_packed = false;   // v1.2.12: mai fp16, nemmeno packed
+        net->opt.use_fp16_storage = false;
+        net->opt.use_fp16_arithmetic = false;
+        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
+        net->opt.use_int8_arithmetic = false;
+        // v1.2.16: allocator DEDICATI: i tensori intermedi si buttano con
+        // l'allocator DOPO la corsa, non restano appesi al device
+        ncnn::VkAllocator* blobAlloc = nullptr;
+        ncnn::VkAllocator* stagingAlloc = nullptr;
+        if (cfgs[i].vulkan) {
+            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+            if (vkdev != nullptr) {
+                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+                net->opt.blob_vkallocator = blobAlloc;
+                net->opt.workspace_vkallocator = blobAlloc;
+                net->opt.staging_vkallocator = stagingAlloc;
+            }
+        }
+        const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
+        if (loaded) {
+            delete g_debNet;
+            g_debNet = net;
+            delete g_debBlobAlloc;
+            g_debBlobAlloc = blobAlloc;
+            delete g_debStagingAlloc;
+            g_debStagingAlloc = stagingAlloc;
+            g_debLoaded = true;
+            g_debFail[0] = '\0';
+            LOGI("modello deblur NAFNet caricato (%s)", cfgs[i].name);
+            return true;
+        }
+        LOGE("deblur: caricamento %s rifiutato da ncnn", cfgs[i].name);
+        int shown = 0;
+        for (const auto& blob : net->blobs()) {
+            if (shown++ >= 10) break;
+            LOGE("  blob: %s", blob.name.c_str());
+        }
+        delete net;
+        delete blobAlloc;
+        delete stagingAlloc;
+    }
+    LOGE("deblur non caricabile in nessuna configurazione: %s", g_debFail);
+    return false;
+}
+
+static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad) {
     g_phase = "deblur";
     if (!g_debLoaded || g_debNet == nullptr) {
         LOGE("modello deblur non caricato");
-        return JNI_FALSE;
+        return false;
     }
-    AndroidBitmapInfo inInfo, outInfo;
-    if (AndroidBitmap_getInfo(env, bmpIn, &inInfo) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
-    if (AndroidBitmap_getInfo(env, bmpOut, &outInfo) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
-    if (inInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || outInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
-        LOGE("bitmap non RGBA_8888");
-        return JNI_FALSE;
-    }
-    const int w = (int) inInfo.width;
-    const int h = (int) inInfo.height;
-    if ((int) outInfo.width != w || (int) outInfo.height != h) {
-        LOGE("deblur: bitmap out %dx%d attesa %dx%d", (int) outInfo.width, (int) outInfo.height, w, h);
-        return JNI_FALSE;
-    }
-    g_imgW = w;
-    g_imgH = h;
     if (tilesize < 16) tilesize = 192;
     if (prepad < 0) prepad = 0;
     const int p = prepad;
-
-    uint8_t* inPix = nullptr;
-    uint8_t* outPix = nullptr;
-    if (AndroidBitmap_lockPixels(env, bmpIn, (void**) &inPix) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
-    if (AndroidBitmap_lockPixels(env, bmpOut, (void**) &outPix) != ANDROID_BITMAP_RESULT_SUCCESS) {
-        AndroidBitmap_unlockPixels(env, bmpIn);
-        return JNI_FALSE;
-    }
-
-    // buffer RGB con bordo replicato; SLACK extra per l'arrotondamento dei
-    // tile a multipli di 4 (NAFNet: unshuffle x2)
-    const int SLACK = 8;
-    const int PW = w + 2 * p + SLACK;
-    const int PH = h + 2 * p + SLACK;
-    std::vector<uint8_t> pad((size_t) PW * PH * 3);
-    const uint32_t inStride = inInfo.stride;
+    g_imgW = w;
+    g_imgH = h;
     for (int y = 0; y < PH; y++) {
         int sy = y - p;
         if (sy < 0) sy = 0;
@@ -1044,19 +1242,20 @@ static jboolean deblurBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, ji
             }
             std::vector<uint8_t> rgba((size_t) tw * th * 4);
             center.to_pixels(rgba.data(), ncnn::Mat::PIXEL_RGB2RGBA);
-            const uint32_t outStride = outInfo.stride;
             for (int y = 0; y < th; y++) {
                 memcpy(outPix + (size_t) (ty + y) * outStride + (size_t) tx * 4,
                        rgba.data() + (size_t) y * tw * 4, (size_t) tw * 4);
             }
             g_tilesDone++;
+            if (g_dbAmChild && g_dbArena != nullptr) {
+                __atomic_store_n(&g_dbArena->heartbeat, (uint32_t) g_tilesDone.load(), __ATOMIC_RELAXED);
+                __atomic_store_n(&g_dbArena->heartbeatMs, (uint32_t) (sg_monotonic_ms() & 0xFFFFFFFFULL), __ATOMIC_RELAXED);
+            }
         }
     }
 
-    AndroidBitmap_unlockPixels(env, bmpIn);
-    AndroidBitmap_unlockPixels(env, bmpOut);
     if (okAll) LOGI("deblur completato");
-    return okAll ? JNI_TRUE : JNI_FALSE;
+    return okAll;
 }
 
 // v1.2.6: box blur orizzontale con somma scorrevole (bordi replicati)
