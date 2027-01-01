@@ -71,14 +71,6 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-        // v1.2.18 (ristampa): le lib native si ESTRAGGONO su disco
-        // all'installazione: il processo deblur e' un esecutivo vero
-        // (libsg_deblur_worker.so) e il padre lo lancia con exec dalla
-        // cartella lib dell'app. Senza questo flag le .so restano solo
-        // dentro l'APK e la exec fallirebbe.
-        jniLibs {
-            useLegacyPackaging = true
-        }
     }
     lint {
         // FALSO POSITIVO NOTO (issuetracker.google.com/issues/264198548):

@@ -31,16 +31,12 @@
 #include <ncnn/mat.h>
 #include <atomic>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <string>
 #include <mutex>
 #include <vector>
 #include <stdarg.h>
 #include <time.h>
 #include <fcntl.h>
-#include <poll.h>
-#include <dlfcn.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
@@ -403,77 +399,33 @@ static void sg_deblur_child_loop(int doorbellFd) {
     }
 }
 
-// v1.2.18 (ristampa): crea l'arena condivisa e lancia il processo deblur.
-// VA CHIAMATO PRIMA che il processo padre tocchi Vulkan (il Kotlin lo
-// chiama all'inizio del check GPU, la prima cosa che tocca il nativo).
-// LOG DEL 01/01 (ore 14:52 e 14:54): il figlio nato da fork NUDO si
-// impallava per sempre dentro il caricamento NAFNet ("provo il
-// caricamento vulkan+fp32" e poi piu' niente, nemmeno il banner): un
-// fork eredita lo stato binder/ART/thread dell'app e il driver Adreno
-// si blocca li'. FIX: fork + EXEC di un esecutivo nativo PULITO
-// (libsg_deblur_worker.so, stessa cartella di questa libreria): il
-// processo e' nuovo di zecca, come un tool ncnn da riga di comando.
-// L'arena vive su memfd (la mmap anonima non sopravvive alla exec), il
-// campanello su una pipe, e il worker conferma la partenza con un byte
-// "R" su una seconda pipe: se la exec fallisce qui si vede SUBITO.
+// v1.2.19: crea l'arena condivisa e il processo figlio del deblur. VA
+// CHIAMATO PRIMA che il processo padre tocchi Vulkan (il Kotlin lo
+// chiama all'inizio del check GPU, la prima cosa che tocca il nativo):
+// cosi' il figlio eredita uno stato ncnn VERGINE e si crea il suo
+// Vulkan da solo. Se il padre ha gia' inizializzato Vulkan, il fork
+// erediterebbe handle non validi: niente server, e il deblur dice la
+// verita' nel log ("riavvia l'app").
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_nativeInitDeblurServer(JNIEnv*, jobject) {
     if (g_dbSrvReady) return JNI_TRUE;
     if (g_parentVulkanTouched) {
-        LOGE("server deblur: il padre ha gia' toccato Vulkan, non posso partire ora (riavvia l'app)");
-        return JNI_FALSE;
-    }
-    // path del worker: stessa cartella di questa libreria (nativeLibraryDir),
-    // trovato con dladdr cosi' il Kotlin non deve passare niente
-    Dl_info info;
-    if (dladdr((void*) &Java_com_socialgrab_app_upscale_UpscaleNative_nativeInitDeblurServer, &info) == 0
-            || info.dli_fname == nullptr || info.dli_fname[0] != '/') {
-        LOGE("server deblur: non trovo il path della libreria nativa (dladdr)");
-        return JNI_FALSE;
-    }
-    std::string workerPath(info.dli_fname);
-    const size_t slash = workerPath.find_last_of('/');
-    if (slash == std::string::npos) {
-        LOGE("server deblur: path libreria strano (%s)", workerPath.c_str());
-        return JNI_FALSE;
-    }
-    workerPath.resize(slash + 1);
-    workerPath += "libsg_deblur_worker.so";
-    if (access(workerPath.c_str(), X_OK) != 0) {
-        LOGE("server deblur: esecutivo %s non eseguibile (%s): processo isolato impossibile",
-             workerPath.c_str(), strerror(errno));
+        LOGE("server deblur: il padre ha gia' toccato Vulkan, non posso fare il fork ora (riavvia l'app)");
         return JNI_FALSE;
     }
     const size_t arenaBytes = sizeof(SgDeblurArena) + SG_DB_IN_BYTES + SG_DB_OUT_BYTES;
-    // arena su memfd SENZA MFD_CLOEXEC: deve restare aperta attraversso la
-    // exec perche' il worker la ri-mmappa dal numero di fd ereditato
-    int arenaFd = (int) syscall(SYS_memfd_create, "sg_db_arena", 0);
-    if (arenaFd < 0) {
-        LOGE("server deblur: memfd_create fallita (%s)", strerror(errno));
-        return JNI_FALSE;
-    }
-    if (ftruncate(arenaFd, (off_t) arenaBytes) != 0) {
-        close(arenaFd);
-        LOGE("server deblur: ftruncate dell'arena fallita (%s)", strerror(errno));
-        return JNI_FALSE;
-    }
-    void* map = mmap(nullptr, arenaBytes, PROT_READ | PROT_WRITE, MAP_SHARED, arenaFd, 0);
+    void* map = mmap(nullptr, arenaBytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (map == MAP_FAILED) {
-        close(arenaFd);
         LOGE("server deblur: mmap dell'arena fallita (%s)", strerror(errno));
         return JNI_FALSE;
     }
-    int bell[2];
-    int ack[2];
-    if (pipe(bell) != 0 || pipe(ack) != 0) {
-        close(bell[0]); close(bell[1]);
-        close(ack[0]); close(ack[1]);
+    int fds[2];
+    if (pipe(fds) != 0) {
         munmap(map, arenaBytes);
-        close(arenaFd);
         LOGE("server deblur: pipe fallita (%s)", strerror(errno));
         return JNI_FALSE;
     }
-    // l'arena si prepara PRIMA del fork: il worker la trova gia' pronta
+    // l'arena si prepara PRIMA del fork: il figlio la eredita gia' mappata
     g_dbArena = (SgDeblurArena*) map;
     memset((void*) g_dbArena, 0, sizeof(SgDeblurArena));
     __atomic_store_n(&g_dbArena->magic, SG_DB_MAGIC, __ATOMIC_RELAXED);
@@ -481,10 +433,9 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeInitDeblurServer(JNIEnv*, jo
     g_dbArenaOut = (uint8_t*) map + 4096 + SG_DB_IN_BYTES;
     pid_t pid = fork();
     if (pid < 0) {
-        close(bell[0]); close(bell[1]);
-        close(ack[0]); close(ack[1]);
+        close(fds[0]);
+        close(fds[1]);
         munmap(map, arenaBytes);
-        close(arenaFd);
         g_dbArena = nullptr;
         g_dbArenaIn = nullptr;
         g_dbArenaOut = nullptr;
@@ -492,51 +443,20 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeInitDeblurServer(JNIEnv*, jo
         return JNI_FALSE;
     }
     if (pid == 0) {
-        // FIGLIO (prima della exec): solo chiusure, numeri e execv. Il
-        // numero del fd dell'arena passa in argv: la exec mantiene aperti
-        // i fd senza CLOEXEC
-        close(bell[1]);
-        close(ack[0]);
-        char a1[16], a2[16], a3[32], a4[16];
-        snprintf(a1, sizeof(a1), "%d", bell[0]);
-        snprintf(a2, sizeof(a2), "%d", arenaFd);
-        snprintf(a3, sizeof(a3), "%llu", (unsigned long long) arenaBytes);
-        snprintf(a4, sizeof(a4), "%d", ack[1]);
-        char* const av[6] = { (char*) workerPath.c_str(), a1, a2, a3, a4, nullptr };
-        execv(workerPath.c_str(), av);
-        _exit(127);   // exec fallita: il padre la vede come EOF sull'ack
+        // FIGLIO: niente Java, niente ART, niente binder: solo ncnn e la
+        // pipe. Ogni uscita passa da _exit (mai exit: niente static dtor)
+        close(fds[1]);
+        g_dbAmChild = true;
+        g_dbSrvFd = -1;
+        g_dbSrvPid = 0;
+        sg_deblur_child_loop(fds[0]);
+        _exit(0);
     }
-    // PADRE: chiude tutto quello che non serve e aspetta l'"R" del worker
-    close(bell[0]);
-    close(ack[1]);
-    close(arenaFd);   // la mmap resta viva: il worker usa il suo fd ereditato
-    struct pollfd pf;
-    pf.fd = ack[0];
-    pf.events = POLLIN;
-    pf.revents = 0;
-    bool ready = false;
-    const int pr = poll(&pf, 1, 5000);
-    if (pr == 1 && (pf.revents & POLLIN)) {
-        uint8_t b = 0;
-        if (read(ack[0], &b, 1) == 1 && b == 'R') ready = true;
-    }
-    close(ack[0]);
-    if (!ready) {
-        int st = 0;
-        kill(pid, SIGKILL);
-        waitpid(pid, &st, 0);
-        close(bell[1]);
-        munmap(map, arenaBytes);
-        g_dbArena = nullptr;
-        g_dbArenaIn = nullptr;
-        g_dbArenaOut = nullptr;
-        LOGE("server deblur: il processo isolato non e' partito (exec o avvio falliti), il deblur restera' disperato finche' non riavvii");
-        return JNI_FALSE;
-    }
+    close(fds[0]);
     g_dbSrvPid = pid;
-    g_dbSrvFd = bell[1];
+    g_dbSrvFd = fds[1];
     g_dbSrvReady = true;
-    LOGI("server deblur pronto: processo isolato VERO (exec, pid %d), il padre non eseguira' MAI NAFNet, il 4x resta solo per l'upscale", (int) pid);
+    LOGI("server deblur pronto nel processo isolato (pid %d): il padre non eseguira' MAI NAFNet, il 4x resta solo per l'upscale", (int) pid);
     return JNI_TRUE;
 }
 
