@@ -68,6 +68,16 @@ object UpscaleNative {
     private external fun nativeDeblurFailReason(): String
 
     /**
+     * v1.2.13: motivo dell'ultimo fallimento dell'UPSCALE (stesso trucco
+     * del deblur): quando l'upscale muore, il log di Ale dice COSA ha
+     * risposto ncnn, non piu' "fallita" e basta.
+     */
+    fun upscaleFailReason(): String =
+        runCatching { load(); nativeUpscaleFailReason() }.getOrDefault("motivo sconosciuto")
+
+    private external fun nativeUpscaleFailReason(): String
+
+    /**
      * v1.2.6: deblur NAFNet a dimensione fissa: [bitmapOut] gia' creata
      * grande quanto [bitmapIn]. Tile da 192 con prepadding 32.
      */

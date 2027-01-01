@@ -280,7 +280,12 @@ object UpscaleEngine {
             }
             val bin = File(param.parentFile, BIN_FILE)
             if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
-                onStatus("Modello 4K non caricato (vedi log)")
+                // v1.2.13: il motivo ESATTO del nativo finisce nel log e a
+                // schermo: il "modello non caricato" delle riprove del log
+                // di Capodanno non diceva un cazzo di cosa fosse successo
+                val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
+                AppLogger.log(TAG, "loadModel fallita: $motivoLoad")
+                onStatus("Modello 4K non caricato: $motivoLoad")
                 return@withContext null
             }
         }
@@ -426,12 +431,15 @@ object UpscaleEngine {
             src.recycle()
             if (!ok) {
                 up.recycle()
-                AppLogger.log(TAG, "upscaleBitmap fallita")
+                // v1.2.13: il motivo ESATTO che ha dato il nativo finisce
+                // nel log e a schermo: niente piu' "fallita" senza motivo
+                val motivoUp = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
+                AppLogger.log(TAG, "upscaleBitmap fallita: $motivoUp")
                 // v1.2.12 (fix del log di Capodanno): anche il modello 4x si
                 // INVALIDA dopo un fallimento: prima tutto il nativo restava
                 // morto in 20 ms finche' non riavviavi l'app
                 UpscaleNative.invalidateModel()
-                onStatus("Elaborazione 4K non riuscita (vedi log)")
+                onStatus("Elaborazione 4K non riuscita: $motivoUp")
                 return@withContext null
             }
             out = up

@@ -60,6 +60,10 @@ static volatile int g_guardTid = 0;
 static bool g_debPoisoned = false;
 // v1.2.10: motivo dell'ultimo fallimento del deblur, finisce nel dialog
 static char g_debFail[256] = {'\0'};
+// v1.2.13: motivo dell'ultimo fallimento dell'UPSCALE (stesso trucco del
+// deblur): quando l'upscale muore, il log di Ale dice COSA ha risposto
+// ncnn, non piu' "fallita" e basta
+static char g_upFail[256] = {'\0'};
 // v1.2.6: fase corrente, scritta nel rapporto di crash (dice se era
 // deblur, upscale o micro-contrasto quando e' morto)
 static const char* g_phase = "upscale";
@@ -199,7 +203,12 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
     env->ReleaseStringUTFChars(jBin, b);
     g_loaded = ok;
     if (ok) LOGI("modello 4x-UltraSharp caricato (vulkan)");
-    else LOGE("loadModel fallito");
+    else {
+        LOGE("loadModel fallito");
+        // v1.2.13: il motivo finisce nel log di Ale (stesso trucco del deblur)
+        snprintf(g_upFail, sizeof(g_upFail),
+                 "caricamento del modello 4x rifiutato da ncnn (memoria Vulkan esaurita?)");
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -290,6 +299,13 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeDeblurFailReason(JNIEnv* env
     return env->NewStringUTF(g_debFail[0] != '\0' ? g_debFail : "motivo sconosciuto");
 }
 
+// v1.2.13: il motivo per cui l'UPSCALE e' morto, finisce nel log e nel
+// messaggio di Ale (stesso trucco del deblur)
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeUpscaleFailReason(JNIEnv* env, jobject) {
+    return env->NewStringUTF(g_upFail[0] != '\0' ? g_upFail : "motivo sconosciuto");
+}
+
 // v1.2.12 (fix del log di Capodanno: "dalla seconda volta dice pronto ma
 // poi si blocca"): dopo un fallimento del deblur il nativo continuava a
 // dire "gia' caricato" (g_debLoaded=true) e il dialog "Deblur pronto"
@@ -323,6 +339,8 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
     // c'e' un 4K zombia nel processo si esce subito (vedi deblurBitmap)
     if (!g_runMutex.try_lock()) {
         LOGE("upscale: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        snprintf(g_upFail, sizeof(g_upFail),
+                 "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
         return JNI_FALSE;
     }
     g_runMutex.unlock();
@@ -330,6 +348,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
     g_phase = "upscale";
     if (!g_loaded) {
         LOGE("modello non caricato");
+        snprintf(g_upFail, sizeof(g_upFail), "il modello 4x non e' caricato");
         return JNI_FALSE;
     }
     AndroidBitmapInfo inInfo, outInfo;
@@ -413,8 +432,17 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
             {
                 std::lock_guard<std::mutex> netLk(g_netMutex);
                 ncnn::Extractor ex = g_net.create_extractor();
-                if (ex.input("data", in) != 0 || ex.extract("output", outm) != 0) {
+                // v1.2.13: il motivo ESATTO (input rifiutato o inferenza
+                // negata) finisce nel log di Ale: il "4K fallito" del
+                // log di Capodanno non diceva UN CAZZO su cosa fosse
+                // successo dentro ncnn
+                int inRc = ex.input("data", in);
+                int exRc = (inRc == 0) ? ex.extract("output", outm) : -1;
+                if (inRc != 0 || exRc != 0) {
                     LOGE("extract fallito al tile %d,%d", tx, ty);
+                    snprintf(g_upFail, sizeof(g_upFail),
+                             "inferenza Vulkan del tile %d,%d fallita (%s): ncnn non e' riuscito a calcolare il pezzo di foto",
+                             tx, ty, (inRc != 0) ? "input rifiutato dal modello" : "inferenza negata");
                     okAll = false;
                     break;
                 }
@@ -493,6 +521,24 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         if (r == JNI_FALSE && g_debFail[0] == '\0') {
             snprintf(g_debFail, sizeof(g_debFail),
                      "l'inferenza non e' riuscita (vedi logcat: contesto Vulkan?)");
+        }
+        // v1.2.13 (fix del log di Capodanno, LA RADICE del "4K fallito
+        // subito dopo il deblur"): il deblur ha finito e il suo risultato
+        // e' gia' TUTTO scritto nel bitmap di uscita: i suoi ~120 MB di
+        // PESI si liberano dalla GPU ADESSO, prima che l'upscale vada in
+        // inferenza. Era questo che ammazzava l'upscale a 2,5 secondi
+        // dalla fine del deblur (v1.2.11 e v1.2.12, stesso sintomo): due
+        // reti giganti sulla stessa GPU e l'upscale partiva con la
+        // memoria Vulkan allo stremo. TUTTO RESTA SU GPU: stessa
+        // velocita', stessa qualita', zero compromessi; se il deblur
+        // serve ancora (ripasso, prossima foto) loadDeblur lo ricarica
+        // in pochi secondi. Il delete sta DENTRO la guardia anti-crash:
+        // se mai dovesse crepare, la guardia lo cattura come per l'inferenza.
+        if (r == JNI_TRUE) {
+            delete g_debNet;
+            g_debNet = nullptr;
+            g_debLoaded = false;
+            LOGI("deblur: pesi liberati dalla GPU prima dell'upscale (120 MB restituiti)");
         }
         g_debRunGuard = 0;
         g_runMutex.unlock();

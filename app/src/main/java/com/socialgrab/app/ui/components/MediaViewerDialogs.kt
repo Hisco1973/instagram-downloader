@@ -264,6 +264,10 @@ fun MediaViewerDialog(
             if (upBusy) upView.keepScreenOn = true
             onDispose { upView.keepScreenOn = false }
         }
+        // v1.2.13: flag ONE-SHOT (array normale, non uno State: si scrive
+        // durante il draw senza far ri-comporre nulla) per loggare UNA
+        // volta sola che l'onda si e' accesa davvero
+        val waveLogged = remember { booleanArrayOf(false) }
         // percentuale letta dal motore nativo
         LaunchedEffect(upBusy) {
             while (upBusy) {
@@ -774,12 +778,24 @@ fun MediaViewerDialog(
                                     // FOTO (5% della sua larghezza) invece di
                                     // 20px fissi, e la shader riceve w/h per
                                     // la banda luminosa che la attraversa
+                                    // v1.2.13: w/h mai a zero (la shader e'
+                                    // a prova di NaN) e UNA riga di log la
+                                    // prima volta che l'onda si accende: il
+                                    // prossimo log dice se ha davvero girato
                                     val ampBase = size.width * 0.05f
                                     val amp = if (upBusy) ampBase else ampBase * (1f - revealT)
                                     waveShader.setFloatUniform("time", waveTime)
                                     waveShader.setFloatUniform("amp", amp)
-                                    waveShader.setFloatUniform("w", size.width.toFloat())
-                                    waveShader.setFloatUniform("h", size.height.toFloat())
+                                    waveShader.setFloatUniform("w", size.width.coerceAtLeast(1f))
+                                    waveShader.setFloatUniform("h", size.height.coerceAtLeast(1f))
+                                    if (!waveLogged[0]) {
+                                        waveLogged[0] = true
+                                        AppLogger.log(
+                                            "VIEWER",
+                                            "onda AGSL ACCESA: amp=" + amp.toInt() + "px sulla foto " +
+                                                size.width.toInt() + "x" + size.height.toInt() + " (se non si vede, la shader non disegna)"
+                                        )
+                                    }
                                     renderEffect = if (amp > 0.5f) waveRenderEffect else null
                                 } else {
                                     // fallback (API < 33): pulsazione di scala
@@ -794,10 +810,11 @@ fun MediaViewerDialog(
                     // Va su QUALSIASI telefono senza shader: se l'AGSL parte
                     // si somma all'onda, se non parte la foto non resta mai
                     // ferma comunque
-                    // v1.2.12 (Ale: "prende tutto lo schermo e non va bene"):
-                    // lo shimmer resta SOLO come fallback (API < 33 o shader
-                    // che non compila), grande come la FOTO e piu' marcato
-                    if (upBusy && (Build.VERSION.SDK_INT < 33 || waveShader == null)) {
+                    // v1.2.13 (Ale: "fammi partire sto effetto onda"): lo
+                    // shimmer torna SEMPRE attivo durante il 4K (non solo
+                    // come fallback): se la AGSL non disegna per qualsiasi
+                    // motivo, la foto si MUOVE comunque, garantito
+                    if (upBusy) {
                         Canvas(
                             Modifier
                                 .then(
@@ -1615,9 +1632,17 @@ uniform float amp;
 uniform float w;
 uniform float h;
 half4 main(float2 coord) {
-    float bw = w * 0.35;
-    float travel = w + bw * 2.0;
-    float bandX = mod(time * w * 0.35, travel) - bw;
+    // v1.2.13 (fix "l'onda non parte non si vede un cazzo"): tutto e'
+    // a prova di NaN. Se w o h valgono 0 anche per un solo frame la
+    // vecchia shader produceva mod(x, 0) = NaN, rendeva la foto
+    // trasparente e sotto si vedeva la foto STATICA del viewer: sembrava
+    // che l'onda non partisse mai. Ora: mai divisioni per zero e i pixel
+    // campionati restano DENTRO la foto (clamp): niente trasparenza, mai.
+    float wv = max(w, 1.0);
+    float hv = max(h, 1.0);
+    float bw = wv * 0.35;
+    float travel = wv + bw * 2.0;
+    float bandX = mod(time * wv * 0.35, travel) - bw;
     float d = (coord.x - bandX) / bw;
     float band = exp(-d * d * 3.0);
     float dx = sin(coord.y * 0.045 + time * 3.2) * amp * (0.45 + band * 2.4);
@@ -1626,7 +1651,10 @@ half4 main(float2 coord) {
     dy += cos(coord.x * 0.011 - time * 0.9) * amp * 0.45;
     dx += sin(coord.y * 0.09 + time * 5.0) * amp * band * 0.9;
     dy += cos(coord.x * 0.08 - time * 4.2) * amp * band * 0.7;
-    half4 c = content.eval(coord + float2(dx, dy));
+    float2 p = coord + float2(dx, dy);
+    p.x = clamp(p.x, 0.0, wv - 1.0);
+    p.y = clamp(p.y, 0.0, hv - 1.0);
+    half4 c = content.eval(p);
     float sheen = band * (0.55 + 0.45 * sin(coord.y * 0.02 + time * 3.5));
     c.rgb = c.rgb * (1.0 + sheen * 0.55) + half3(sheen * 0.20);
     return c;
