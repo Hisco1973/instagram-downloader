@@ -149,4 +149,35 @@ object UpscaleNative {
     }
 
     private external fun nativeSetCrashReportPath(path: String)
+
+    /**
+     * v1.2.17: dice alla libreria nativa dove sta il file di log dell'app:
+     * da qui in poi TUTTI i messaggi di ncnn (errori Vulkan, "out of
+     * compute queue", "vkQueueSubmit failed", errori dei layer) e del
+     * motore nativo finiscono nel log che Ale esporta, con prefisso
+     * [NCNN]/[RENDI4K]. Fino ad oggi l'errore vero di ncnn andava solo
+     * nel logcat di sistema e restava invisibile.
+     */
+    fun setNcnnLogPath(path: String) {
+        runCatching {
+            load()
+            nativeSetNcnnLogPath(path)
+        }
+    }
+
+    private external fun nativeSetNcnnLogPath(path: String)
+
+    /**
+     * v1.2.17: libera SOLO il deblur (pesi + allocator) senza toccare il
+     * device Vulkan e senza toccare il modello 4x. Serve per il "Solo 4K":
+     * l'upscale gira con la GPU tutta per se'.
+     */
+    fun freeDeblur() {
+        runCatching {
+            load()
+            nativeFreeDeblur()
+        }
+    }
+
+    private external fun nativeFreeDeblur()
 }

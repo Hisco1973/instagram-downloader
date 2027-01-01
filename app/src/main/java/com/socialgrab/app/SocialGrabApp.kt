@@ -47,6 +47,15 @@ class SocialGrabApp : Application() {
             }
             com.socialgrab.app.upscale.UpscaleNative.setCrashReportPath(report.absolutePath)
         }
+        // v1.2.17: i log di ncnn e del motore nativo finiscono DIRETTAMENTE
+        // nel file di log dell'app (lo stesso che Ale esporta): l'errore
+        // esatto di ncnn ("vkQueueSubmit failed", "out of compute queue",
+        // errori dei layer) non sparisce piu' nel logcat di sistema
+        runCatching {
+            com.socialgrab.app.upscale.UpscaleNative.setNcnnLogPath(
+                java.io.File(filesDir, "socialgrab_log.txt").absolutePath
+            )
+        }
         // v1.2.13 (richiesta di Ale): al PRIMO avvio di una versione nuova
         // l'app si pulisce DA SOLA, come un'installazione pulita MA senza
         // toccare NEMMENO 1 POST: svuota la cache di Android (la STESSA

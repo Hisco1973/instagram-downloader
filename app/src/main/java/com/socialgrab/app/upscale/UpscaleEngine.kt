@@ -401,30 +401,29 @@ object UpscaleEngine {
                 }
             }
         }
-        // v1.2.14 (ordine di Ale, 01/01/2027: "finisce una roba, PULISCO
-        // MEMORIA, poi parte l'altra"): dopo il deblur si BUTTA il device
-        // Vulkan di ncnn con TUTTE le sue cache (che da sole non
-        // restituiscono MAI la memoria: i tensori intermedi fp32 del deblur
-        // restavano appesi e l'upscale moriva al primo tile, "inferenza
-        // negata", log dell'01/01 ore 01:42), si AVVISA a schermo e nel
-        // log, e il modello 4x si RICARICA in un device PULITO. Costo: 2-3
-        // secondi. Tutto su GPU, stessa velocita', stessa qualita'.
-        // VALE ANCHE per il "Solo 4K" di Ale: i ~120 MB di pesi del deblur
-        // caricati resterebbero sulla GPU a guardare l'upscale (stesso
-        // avvelenamento), quindi si pulisce SEMPRE quando il deblur e'
-        // passato di qui, corso o solo caricato.
-        if (deblurReady || solo4kScelto) {
-            onStatus("Pulizia memoria dopo il deblur...")
-            runCatching { UpscaleNative.cleanupGpu() }
-            AppLogger.log(TAG, "pulizia GPU dopo il deblur: device Vulkan e cache ncnn restituiti al telefono")
-            onStatus("Ricarico il modello 4K (memoria pulita)...")
-            if (!runCatching { UpscaleNative.loadModel(param.absolutePath, bin.absolutePath) }.getOrDefault(false)) {
-                val motivoLoad = runCatching { UpscaleNative.upscaleFailReason() }.getOrDefault("motivo sconosciuto")
-                AppLogger.log(TAG, "loadModel dopo la pulizia fallita: $motivoLoad")
-                onStatus("Modello 4K non caricato dopo la pulizia: $motivoLoad")
-                return@withContext null
-            }
-            AppLogger.log(TAG, "modello 4x ricaricato in un Vulkan pulito dopo il deblur")
+        // v1.2.17 (LA SVOLTA, dopo i log dell'01/01 ore 03:29 e 03:32):
+        // QUI prima c'erano pulizia GPU + RICARICA del modello 4x tra il
+        // deblur e l'upscale. Era il giro che ha creato tutti i guasti
+        // dal 01/01: SIGSEGV della v1.2.14 (device riciclato con la Net
+        // appesa), "inferenza negata" al SECONDO tile della v1.2.15/.16
+        // (rc=-1, sempre al tile 128,0, e dopo il fallimento pure il
+        // loadModel rifiutava tutto). Da v1.2.16 il deblur libera DA SOLO
+        // i suoi ~120 MB di pesi e i suoi allocator dedicati appena
+        // finisce (nel nativo, senza toccare il device): NON serve piu'
+        // smontare e rimontare niente. L'upscale usa il modello 4x
+        // caricato ALL'INIZIO della catena, su un device Vulkan mai
+        // toccato dal deblur: e' la topologia dell'era in cui il 4K
+        // FUNZIONAVA (v1.2.5-v1.2.12), e risparmia pure i 2-3 secondi
+        // del ricaricamento.
+        if (deblurReady) {
+            AppLogger.log(TAG, "il modello 4x resta quello caricato a inizio catena: il deblur ha gia' liberato la sua memoria da solo")
+        }
+        if (solo4kScelto) {
+            // il deblur era stato CARICATO ma Ale ha scelto Solo 4K: si
+            // liberano i suoi pesi senza toccare il device, l'upscale
+            // gira con la GPU tutta per se'
+            runCatching { UpscaleNative.freeDeblur() }
+            AppLogger.log(TAG, "Solo 4K: pesi del deblur liberati, il device Vulkan resta caldo")
         }
         // FASE 2/3: upscale 4x
         onStatus("Upscale 4K (${src.width}x${src.height})...")

@@ -22,6 +22,8 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include <stdarg.h>
+#include <time.h>
 #include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -115,10 +117,66 @@ static volatile int g_tileY = -1;
 static volatile int g_imgW = -1;
 static volatile int g_imgH = -1;
 
+// v1.2.17: il file di log dell'app (quello che Ale esporta). ncnn e'
+// linkata STATICA dentro questa .so: tutti i suoi NCNN_LOGE ("out of
+// compute queue", "vkQueueSubmit failed -4", errori dei layer...) passano
+// da __android_log_print, che qui sotto viene INTERCETTATO: le righe con
+// tag ncnn (e le nostre RENDI4K) finiscono nel log dell'app con prefisso
+// [NCNN]/[RENDI4K]. Fino ad oggi l'errore vero di ncnn andava solo nel
+// logcat di sistema e nel log di Ale restava "inferenza negata" senza
+// una cazzo di spiegazione. Basta caccia alla cieca.
+static char g_ncnnLogPath[512] = {'\0'};
+
 // dentro un signal handler niente malloc/stdio: solo syscall raw
 static void sg_write_str(int fd, const char* s) {
     (void) write(fd, s, strlen(s));
 }
+
+// v1.2.17: timestamp nello STESSO formato di AppLogger ([dd/MM/yyyy
+// HH:mm:ss.SSS]) cosi' il log esportato resta uniforme
+static void sg_log_line(const char* scope, const char* msg) {
+    if (g_ncnnLogPath[0] == '\0') return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tmv;
+    localtime_r(&ts.tv_sec, &tmv);
+    char head[64];
+    snprintf(head, sizeof(head), "[%02d/%02d/%04d %02d:%02d:%02d.%03d] [%s] ",
+             tmv.tm_mday, tmv.tm_mon + 1, tmv.tm_year + 1900,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int) (ts.tv_nsec / 1000000), scope);
+    // niente mutex e niente RAII qui: questa funzione viene chiamata anche
+    // da DENTRO le zone sorvegliate sigsetjmp (ncnn logga dentro extract):
+    // un longjmp salterebbe i distruttori e ammazzerebbe il mutex per
+    // sempre. open+write+close con O_APPEND: atomico quel che basta
+    int fd = open(g_ncnnLogPath, O_CREAT | O_APPEND | O_WRONLY, 0644);
+    if (fd < 0) return;
+    sg_write_str(fd, head);
+    sg_write_str(fd, msg);
+    sg_write_str(fd, "\n");
+    close(fd);
+}
+
+// v1.2.17: INTERCETTO __android_log_print per TUTTO cio' che gira in
+// questa .so (la nostra libreria + ncnn statica). Le righe taggate ncnn e
+// RENDI4K finiscono nel log dell'app, TUTTE le righe girano al logcat
+// vero tramite __android_log_vprint (che NON ripassa da qui: niente
+// ricorsione).
+extern "C" int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (tag != nullptr && (strcmp(tag, "ncnn") == 0 || strcmp(tag, "RENDI4K") == 0)) {
+        sg_log_line(tag, buf);
+    }
+    va_start(ap, fmt);
+    int r = __android_log_vprint(prio, tag, fmt, ap);
+    va_end(ap);
+    return r < 0 ? n : r;
+}
+
+// dentro un signal handler niente malloc/stdio: solo syscall raw
 static void sg_write_int(int fd, long v) {
     char b[24];
     int i = 0;
@@ -217,6 +275,42 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeSetCrashReportPath(JNIEnv* e
     sg_install_crash_handler();
 }
 
+// v1.2.17: il path del log dell'app per l'intercettore dei log di ncnn
+extern "C" JNIEXPORT void JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeSetNcnnLogPath(JNIEnv* env, jobject, jstring jPath) {
+    const char* p = env->GetStringUTFChars(jPath, nullptr);
+    if (p) {
+        strncpy(g_ncnnLogPath, p, sizeof(g_ncnnLogPath) - 1);
+        g_ncnnLogPath[sizeof(g_ncnnLogPath) - 1] = '\0';
+        env->ReleaseStringUTFChars(jPath, p);
+    }
+}
+
+// v1.2.17: libera SOLO il deblur (pesi + allocator dedicati) senza toccare
+// il device Vulkan e senza toccare il 4x: serve per il "Solo 4K" di Ale,
+// che cosi' gira con la GPU tutta per se' come nell'era v1.2.5-v1.2.12
+extern "C" JNIEXPORT void JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_nativeFreeDeblur(JNIEnv*, jobject) {
+    g_netMutex.lock();
+    if (g_debPoisoned) {
+        // avvelenato: si buttano solo i puntatori (leak di proposito)
+        g_debNet = nullptr;
+        g_debBlobAlloc = nullptr;
+        g_debStagingAlloc = nullptr;
+        g_debLoaded = false;
+    } else {
+        delete g_debNet;
+        g_debNet = nullptr;
+        delete g_debBlobAlloc;
+        g_debBlobAlloc = nullptr;
+        delete g_debStagingAlloc;
+        g_debStagingAlloc = nullptr;
+        g_debLoaded = false;
+    }
+    g_netMutex.unlock();
+    LOGI("deblur liberato su richiesta (pesi e allocator restituiti, device caldo)");
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_vulkanOk(JNIEnv*, jobject) {
     return ncnn::get_gpu_count() > 0 ? JNI_TRUE : JNI_FALSE;
@@ -270,7 +364,9 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
             net->opt.workspace_vkallocator = blobAlloc;
             net->opt.staging_vkallocator = stagingAlloc;
         }
-        bool ok = net->load_param(p) == 0 && net->load_model(b) == 0;
+        int rcParam = net->load_param(p);
+        int rcModel = (rcParam == 0) ? net->load_model(b) : -1;
+        bool ok = (rcParam == 0 && rcModel == 0);
         env->ReleaseStringUTFChars(jParam, p);
         env->ReleaseStringUTFChars(jBin, b);
         if (ok) {
@@ -286,6 +382,8 @@ Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, js
             delete net;
             delete blobAlloc;
             delete stagingAlloc;
+            // v1.2.17: il codice ESATTO del rifiuto finisce nel log
+            LOGE("loadModel rifiutato: load_param=%d load_model=%d", rcParam, rcModel);
         }
         g_upLoadGuard = 0;
         g_loaded = ok;
@@ -777,6 +875,19 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
             delete g_debStagingAlloc;
             g_debStagingAlloc = nullptr;
             LOGI("deblur: pesi e allocator liberati dalla GPU prima dell'upscale (memoria intermedia restituita)");
+        } else {
+            // v1.2.17: fallimento PULITO (niente crash): anche qui si
+            // liberano pesi e allocator del deblur, cosi' l'upscale che
+            // viene dopo (se Ale dice di continuare) non trova i suoi
+            // tensori intermedi ancora appesi nella cache
+            delete g_debNet;
+            g_debNet = nullptr;
+            delete g_debBlobAlloc;
+            g_debBlobAlloc = nullptr;
+            delete g_debStagingAlloc;
+            g_debStagingAlloc = nullptr;
+            g_debLoaded = false;
+            LOGI("deblur fallito: pesi e allocator liberati comunque prima dell'upscale");
         }
         g_debRunGuard = 0;
         g_runMutex.unlock();
