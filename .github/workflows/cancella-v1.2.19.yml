@@ -1,0 +1,21 @@
+name: Cancella v1.2.19
+
+# One-shot: cancella la release v1.2.19 (fatta per sbaglio, Ale vuole solo la .18)
+# e il suo tag, cosi' la latest torna v1.2.18 e l'app propone l'aggiornamento giusto.
+on:
+  push:
+    paths: [".github/workflows/cancella-v1.2.19.yml"]
+
+jobs:
+  cancella:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Cancella release e tag v1.2.19
+        run: |
+          gh release delete v1.2.19 --repo "$GITHUB_REPOSITORY" --yes || true
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/v1.2.19" || true
+          echo "fatto: release e tag v1.2.19 cancellati (se esistevano)"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
