@@ -8,3 +8,6 @@ Mem:           15983         968       11670          47        3736       15014
 2/5 modello scaricato 20:36:53Z
                total        used        free      shared  buff/cache   available
 Mem:           15983         993       11380          47        4002       14989
+3/5 modello fp32 pronto 20:36:57Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1262       10844          47        4268       14720
