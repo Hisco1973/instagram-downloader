@@ -1053,7 +1053,7 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
         // v1.2.19 (ordine di Ale): le pagine dell'arena tornano al telefono
         madvise(g_dbArenaIn, SG_DB_IN_BYTES, MADV_DONTNEED);
         madvise(g_dbArenaOut, SG_DB_OUT_BYTES, MADV_DONTNEED);
-        g_tilesDone = g_tilesTotal;
+        g_tilesDone = g_tilesTotal.load();
         result = JNI_TRUE;
         LOGI("deblur completato nel processo isolato (%llu s)",
              (unsigned long long) ((sg_monotonic_ms() - startedMs) / 1000ull));
@@ -1139,6 +1139,13 @@ static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* o
     const int p = prepad;
     g_imgW = w;
     g_imgH = h;
+
+    // buffer RGB con bordo replicato; SLACK extra per l'arrotondamento dei
+    // tile a multipli di 4 (NAFNet: unshuffle x2)
+    const int SLACK = 8;
+    const int PW = w + 2 * p + SLACK;
+    const int PH = h + 2 * p + SLACK;
+    std::vector<uint8_t> pad((size_t) PW * PH * 3);
     for (int y = 0; y < PH; y++) {
         int sy = y - p;
         if (sy < 0) sy = 0;
