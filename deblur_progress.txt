@@ -23,3 +23,6 @@ Mem:           15982        2081        9585          48        4708       13900
 3f-D verifica ok 14:14:24Z
                total        used        free      shared  buff/cache   available
 Mem:           15982        1468       10191          48        4716       14514
+3g simplify ok 14:14:33Z
+               total        used        free      shared  buff/cache   available
+Mem:           15982        1327       10335          48        4712       14654
