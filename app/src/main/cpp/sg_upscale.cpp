@@ -462,20 +462,26 @@ static void sg_deblur_child_loop(int doorbellFd) {
                 ncnn::destroy_gpu_instance();
                 ncnn::create_gpu_instance();
                 // v1.2.22 (ordine di Ale: capire PERCHE' il fp32 muore): il
-                // budget degli heap Vulkan del telefono, UNA volta sola per
-                // job: il sospetto numero uno del vkQueueSubmit -4 e' il
-                // PICCO DI MEMORIA dei blob fp32 del tile grande (il doppio
-                // del fp16): il budget dice se il picco ci sta o no
+                // picco di memoria del processo, UNA volta sola per job:
+                // il sospetto numero uno del vkQueueSubmit -4 e' il
+                // PICCO DI MEMORIA dei blob fp32 del tile grande (il
+                // doppio del fp16). FIX CI: vkdev->physical_device NON
+                // e' un membro pubblico di ncnn::VulkanDevice (la CI e'
+                // morta li'): il budget heap non si legge da fuori,
+                // leggiamo VmHWM (picco RSS) e VmRSS (ora) da
+                // /proc/self/status.
                 if (oi == 0) {
-                    ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
-                    if (vkdev != nullptr) {
-                        VkPhysicalDeviceMemoryProperties mp;
-                        vkGetPhysicalDeviceMemoryProperties(vkdev->physical_device, &mp);
-                        for (uint32_t hi = 0; hi < mp.memoryHeapCount; hi++) {
-                            LOGI("4x isolato: heap Vulkan %u: %.0f MB%s", hi,
-                                 mp.memoryHeaps[hi].size / (1024.0 * 1024.0),
-                                 (mp.memoryHeaps[hi].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? " (device local)" : "");
+                    FILE* st = fopen("/proc/self/status", "r");
+                    if (st != nullptr) {
+                        char ln[256];
+                        unsigned long vhw = 0, vrss = 0;
+                        while (fgets(ln, sizeof(ln), st) != nullptr) {
+                            unsigned long v = 0;
+                            if (sscanf(ln, "VmHWM: %lu", &v) == 1) vhw = v;
+                            else if (sscanf(ln, "VmRSS: %lu", &v) == 1) vrss = v;
                         }
+                        fclose(st);
+                        LOGI("4x isolato: memoria processo: picco %.0f MB, ora %.0f MB", vhw / 1024.0, vrss / 1024.0);
                     }
                 }
                 if (!sg_up_load_cfg(a->upParamPath, a->upBinPath, true, c.fp16, c.storageFp16)) {
