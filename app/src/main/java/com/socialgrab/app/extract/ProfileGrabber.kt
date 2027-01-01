@@ -326,8 +326,8 @@ object ProfileGrabber {
         val picRaw = meta?.opt("hd_profile_pic_url_info")
         val profilePicUrl = when (picRaw) {
             is JSONObject -> picRaw.optString("url").takeIf { it.startsWith("http") }
-            else -> (meta?.optString("hd_profile_pic_url_hd").takeIf { it.startsWith("http") }
-                ?: meta?.optString("profile_pic_url").takeIf { it.startsWith("http") }
+            else -> (meta?.optString("hd_profile_pic_url_hd")?.takeIf { it.startsWith("http") }
+                ?: meta?.optString("profile_pic_url")?.takeIf { it.startsWith("http") }
                 ?: user.optString("profile_pic_url_hd").takeIf { it.startsWith("http") }
                 ?: user.optString("profile_pic_url").takeIf { it.startsWith("http") })
         }
