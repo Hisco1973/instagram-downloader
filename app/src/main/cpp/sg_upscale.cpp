@@ -33,7 +33,17 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-static ncnn::Net g_net;
+// v1.2.15 (LA RADICE del SIGSEGV della v1.2.14, letta nel sorgente ncnn
+// 20250503, src/net.cpp): Net::load_param fa "if (!d->vkdev) d->vkdev =
+// get_gpu_device(...)" e Net::clear() NON azzera MAI d->vkdev. La Net
+// statica riusava il device Vulkan gia' FREED dalla pulizia
+// (destroy_gpu_instance fa "delete g_default_vkdev[i]") = use-after-free
+// al ricaricamento: SIGSEGV 2 secondi dopo "pulizia GPU dopo il deblur",
+// tre volte su tre nel log di Ale (ore 02:38-02:43). FIX: come fa gia'
+// il deblur, il 4x e' un PUNTATORE e OGNI caricamento usa una Net NUOVA:
+// d->vkdev parte NULL e load_param si aggancia al device VERGINE
+// dell'istanza Vulkan ricreata. Mai piu' stato appeso.
+static ncnn::Net* g_upNet = nullptr;
 static std::mutex g_netMutex;
 static std::mutex g_runMutex;
 static std::atomic<int> g_tilesDone{0};
@@ -58,6 +68,16 @@ static volatile sig_atomic_t g_debLoadGuard = 0;
 static volatile sig_atomic_t g_debRunGuard = 0;
 static volatile int g_guardTid = 0;
 static bool g_debPoisoned = false;
+// v1.2.15: guardie anti-crash anche per il 4x e per la pulizia GPU (il
+// crash della v1.2.14 partiva proprio dal ricaricamento dopo la pulizia):
+// caricamento, inferenza e pulizia viaggiano sotto sigsetjmp/siglongjmp,
+// un crash torna al wrapper e l'app VIVE col motivo chiaro nel log
+static sigjmp_buf g_upLoadJmp;
+static sigjmp_buf g_upRunJmp;
+static sigjmp_buf g_cleanJmp;
+static volatile sig_atomic_t g_upLoadGuard = 0;
+static volatile sig_atomic_t g_upRunGuard = 0;
+static volatile sig_atomic_t g_cleanGuard = 0;
 // v1.2.10: motivo dell'ultimo fallimento del deblur, finisce nel dialog
 static char g_debFail[256] = {'\0'};
 // v1.2.13: motivo dell'ultimo fallimento dell'UPSCALE (stesso trucco del
@@ -105,14 +125,26 @@ static void sg_crash_handler(int sig, siginfo_t* info, void* uctx) {
     // v1.2.10: crash dentro una zona sorvegliata del deblur? si torna al
     // wrapper (SOLO se il crash e' nello stesso thread della guardia: un
     // longjmp dal thread sbagliato e' un disastro)
-    if ((g_debLoadGuard || g_debRunGuard) && (int) syscall(SYS_gettid) == g_guardTid) {
+    // v1.2.15: zone sorvegliate anche per 4x e pulizia GPU
+    if ((g_debLoadGuard || g_debRunGuard || g_upLoadGuard || g_upRunGuard || g_cleanGuard) && (int) syscall(SYS_gettid) == g_guardTid) {
         if (g_debLoadGuard) {
             g_debLoadGuard = 0;
             siglongjmp(g_debLoadJmp, 1);
-        } else {
+        }
+        if (g_debRunGuard) {
             g_debRunGuard = 0;
             siglongjmp(g_debRunJmp, 1);
         }
+        if (g_upLoadGuard) {
+            g_upLoadGuard = 0;
+            siglongjmp(g_upLoadJmp, 1);
+        }
+        if (g_upRunGuard) {
+            g_upRunGuard = 0;
+            siglongjmp(g_upRunJmp, 1);
+        }
+        g_cleanGuard = 0;
+        siglongjmp(g_cleanJmp, 1);
     }
     if (g_crashPath[0] != '\0') {
         int fd = open(g_crashPath, O_CREAT | O_TRUNC | O_WRONLY, 0600);
@@ -184,32 +216,65 @@ Java_com_socialgrab_app_upscale_UpscaleNative_progress(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_loadModel(JNIEnv* env, jobject, jstring jParam, jstring jBin) {
-    std::lock_guard<std::mutex> lk(g_netMutex);
-    if (g_loaded) return JNI_TRUE;
-    const char* p = env->GetStringUTFChars(jParam, nullptr);
-    const char* b = env->GetStringUTFChars(jBin, nullptr);
-    g_net.opt.use_vulkan_compute = true;
-    // v1.2.12 (richiesta di Ale: la pelle nel 4K veniva gialla e anemica):
-    // anche l'fp16 storage ricomponeva i pesi sulla GPU, stessa famiglia del
-    // bug int8 della v1.2.7. L'upscale gira in fp32: vulkan resta per la
-    // velocita', i pesi restano interi, i colori restano quelli della foto
-    g_net.opt.use_fp16_packed = false;
-    g_net.opt.use_fp16_storage = false;
-    g_net.opt.use_fp16_arithmetic = false;
-    g_net.opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
-    g_net.opt.use_int8_arithmetic = false;
-    bool ok = g_net.load_param(p) == 0 && g_net.load_model(b) == 0;
-    env->ReleaseStringUTFChars(jParam, p);
-    env->ReleaseStringUTFChars(jBin, b);
-    g_loaded = ok;
-    if (ok) LOGI("modello 4x-UltraSharp caricato (vulkan)");
-    else {
-        LOGE("loadModel fallito");
-        // v1.2.13: il motivo finisce nel log di Ale (stesso trucco del deblur)
-        snprintf(g_upFail, sizeof(g_upFail),
-                 "caricamento del modello 4x rifiutato da ncnn (memoria Vulkan esaurita?)");
+    // v1.2.15: il mutex si prende e si molla A MANO (niente lock_guard):
+    // la guardia anti-crash salta i distruttori e un RAII qui lascerebbe
+    // il mutex morto per sempre (lezione v1.2.10). Ogni via d'uscita
+    // rilascia a mano.
+    g_netMutex.lock();
+    if (g_loaded) { g_netMutex.unlock(); return JNI_TRUE; }
+    g_phase = "load 4x";
+    if (sigsetjmp(g_upLoadJmp, 1) == 0) {
+        g_guardTid = (int) syscall(SYS_gettid);
+        g_upLoadGuard = 1;
+        const char* p = env->GetStringUTFChars(jParam, nullptr);
+        const char* b = env->GetStringUTFChars(jBin, nullptr);
+        // v1.2.15: Net NUOVA a OGNI caricamento (vedi commento su g_upNet):
+        // e' il fix del SIGSEGV della v1.2.14, la Net vecchia riusava il
+        // device Vulkan freed dalla pulizia. La Net nuova ha d->vkdev NULL
+        // e load_param si aggancia al device VERGINE dell'istanza ricreata.
+        ncnn::Net* net = new ncnn::Net();
+        net->opt.use_vulkan_compute = true;
+        // v1.2.12 (richiesta di Ale: la pelle nel 4K veniva gialla e anemica):
+        // anche l'fp16 storage ricomponeva i pesi sulla GPU, stessa famiglia del
+        // bug int8 della v1.2.7. L'upscale gira in fp32: vulkan resta per la
+        // velocita', i pesi restano interi, i colori restano quelli della foto
+        net->opt.use_fp16_packed = false;
+        net->opt.use_fp16_storage = false;
+        net->opt.use_fp16_arithmetic = false;
+        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage ricomponeva i pesi a 8 bit = colori sfasati
+        net->opt.use_int8_arithmetic = false;
+        bool ok = net->load_param(p) == 0 && net->load_model(b) == 0;
+        env->ReleaseStringUTFChars(jParam, p);
+        env->ReleaseStringUTFChars(jBin, b);
+        if (ok) {
+            // la Net vecchia si butta SOLO adesso che la nuova e' gia'
+            // caricata e valida
+            delete g_upNet;
+            g_upNet = net;
+        } else {
+            delete net;
+        }
+        g_upLoadGuard = 0;
+        g_loaded = ok;
+        g_netMutex.unlock();
+        if (ok) LOGI("modello 4x-UltraSharp caricato (vulkan, Net nuova)");
+        else {
+            LOGE("loadModel fallito");
+            // v1.2.13: il motivo finisce nel log di Ale (stesso trucco del deblur)
+            snprintf(g_upFail, sizeof(g_upFail),
+                     "caricamento del modello 4x rifiutato da ncnn (memoria Vulkan esaurita?)");
+        }
+        return ok ? JNI_TRUE : JNI_FALSE;
     }
-    return ok ? JNI_TRUE : JNI_FALSE;
+    // crash di ncnn durante il caricamento del 4x: l'app VIVE, il 4K
+    // fallisce col motivo chiaro invece di ammazzare il telefono
+    g_upLoadGuard = 0;
+    // la Net nuova e' morta a meta': non si tocca mai piu' (leak di proposito)
+    g_upNet = nullptr;
+    g_netMutex.unlock();
+    LOGE("loadModel: CRASH di ncnn durante il caricamento del 4x, catturato dalla guardia");
+    snprintf(g_upFail, sizeof(g_upFail), "crash di ncnn durante il caricamento del modello 4x");
+    return JNI_FALSE;
 }
 
 // v1.2.10: carica il modello deblur NAFNet convertito da pnnx. Il modello
@@ -344,34 +409,51 @@ Java_com_socialgrab_app_upscale_UpscaleNative_nativeInvalidateModel(JNIEnv*, job
 // la memoria torna al telefono per le altre operazioni e le altre app.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_socialgrab_app_upscale_UpscaleNative_nativeCleanupGpu(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_netMutex);
-    // il deblur avvelenato da un crash NON si tocca (leak di proposito):
-    // si butta solo il puntatore, la Net morta non si distrugge mai
-    if (g_debNet != nullptr && !g_debPoisoned) {
-        delete g_debNet;
+    // v1.2.15: mutex A MANO e guardia anti-crash anche qui: la pulizia
+    // gira dopo OGNI operazione (riuscita o fallita) e un crash dentro
+    // ncnn::destroy_gpu_instance non deve ammazzare l'app. Il longjmp
+    // salta i distruttori: niente lock_guard, si rilascia a mano.
+    g_netMutex.lock();
+    g_phase = "pulizia GPU";
+    if (sigsetjmp(g_cleanJmp, 1) == 0) {
+        g_guardTid = (int) syscall(SYS_gettid);
+        g_cleanGuard = 1;
+        // il deblur avvelenato da un crash NON si tocca (leak di proposito):
+        // si butta solo il puntatore, la Net morta non si distrugge mai
+        if (g_debNet != nullptr && !g_debPoisoned) {
+            delete g_debNet;
+        }
+        g_debNet = nullptr;
+        g_debLoaded = false;
+        // v1.2.15: il 4x e' un PUNTATORE: si butta la Net INTERA. Ricaricare
+        // DENTRO la stessa Net era il crash della v1.2.14 (d->vkdev stale)
+        delete g_upNet;
+        g_upNet = nullptr;
+        g_loaded = false;
+        ncnn::destroy_gpu_instance();
+        g_cleanGuard = 0;
+        g_netMutex.unlock();
+        LOGI("pulizia GPU: Net buttate, device Vulkan e cache ncnn restituiti al telefono");
+        return JNI_TRUE;
     }
+    // crash durante la pulizia: l'app VIVE. Le Net possono essere a meta'
+    // distruzione: si buttano i PUNTATORI SENZA delete (leak di proposito,
+    // come il deblur avvelenato) per non toccare mai piu' memoria mezza
+    // morta. Il 4x si ricarica dal pacchetto alla prossima richiesta.
+    g_cleanGuard = 0;
     g_debNet = nullptr;
+    g_upNet = nullptr;
     g_debLoaded = false;
-    g_net.clear();
     g_loaded = false;
-    ncnn::destroy_gpu_instance();
-    LOGI("pulizia GPU: Net buttate, device Vulkan e cache ncnn restituiti al telefono");
-    return JNI_TRUE;
+    g_netMutex.unlock();
+    LOGE("pulizia GPU: crash catturato, memoria leakata di proposito, l'app vive");
+    return JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
-        JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
-    // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito: se
-    // c'e' un 4K zombia nel processo si esce subito (vedi deblurBitmap)
-    if (!g_runMutex.try_lock()) {
-        LOGE("upscale: un altro lavoro 4K tiene il mutex, esco senza aspettare");
-        snprintf(g_upFail, sizeof(g_upFail),
-                 "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
-        return JNI_FALSE;
-    }
-    g_runMutex.unlock();
-    std::lock_guard<std::mutex> runLk(g_runMutex);
+// v1.2.15: l'inferenza del 4x e' una funzione INNER (stesso schema del
+// deblur): il wrapper Java_..._upscaleBitmap qui sotto la gira sotto la
+// guardia anti-crash col mutex preso a mano
+static jboolean upscaleBitmapInner(JNIEnv* env, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
     g_phase = "upscale";
     if (!g_loaded) {
         LOGE("modello non caricato");
@@ -457,8 +539,17 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
                 pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx, ty, tw + 2 * p, th + 2 * p);
             ncnn::Mat outm;
             {
-                std::lock_guard<std::mutex> netLk(g_netMutex);
-                ncnn::Extractor ex = g_net.create_extractor();
+                // v1.2.15: g_upNet e' un PUNTATORE (Net nuova a ogni load):
+                // doppio check col g_loaded sopra, niente mutex per tile
+                // (il deblur non lo fa e il 4K e' single-flight)
+                if (g_upNet == nullptr) {
+                    LOGE("Net 4x vuota al tile %d,%d", tx, ty);
+                    snprintf(g_upFail, sizeof(g_upFail),
+                             "la Net del 4x e' stata buttata a meta' lavoro");
+                    okAll = false;
+                    break;
+                }
+                ncnn::Extractor ex = g_upNet->create_extractor();
                 // v1.2.13: il motivo ESATTO (input rifiutato o inferenza
                 // negata) finisce nel log di Ale: il "4K fallito" del
                 // log di Capodanno non diceva UN CAZZO su cosa fosse
@@ -506,6 +597,39 @@ Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
     AndroidBitmap_unlockPixels(env, bmpOut);
     if (okAll) LOGI("upscale completato");
     return okAll ? JNI_TRUE : JNI_FALSE;
+}
+
+// v1.2.15: wrapper con guardia anti-crash attorno ALLA inferenza del 4x
+// (stesso schema del deblur v1.2.10). Un crash qui dentro (Vulkan storto,
+// tile pazzo) non ammazza piu' l'app: si torna col motivo chiaro nel log
+// e il 4K fallisce PULITO. Il mutex si prende e si molla A MANO perche'
+// il longjmp salta i distruttori (il rilascio e' legale: stesso thread).
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_socialgrab_app_upscale_UpscaleNative_upscaleBitmap(
+        JNIEnv* env, jobject, jobject bmpIn, jobject bmpOut, jint tilesize, jint prepad) {
+    // v1.2.12 (fix freeze di Ale): mai aspettare il mutex all'infinito: se
+    // c'e' un 4K zombia nel processo si esce subito (vedi deblurBitmap).
+    // Il try_lock PRENDE il mutex: le vie d'uscita lo rilasciano a mano.
+    if (!g_runMutex.try_lock()) {
+        LOGE("upscale: un altro lavoro 4K tiene il mutex, esco senza aspettare");
+        snprintf(g_upFail, sizeof(g_upFail),
+                 "un altro 4K e' ancora in corso nel processo (chiudi e riapri l'app se si e' bloccato)");
+        return JNI_FALSE;
+    }
+    if (sigsetjmp(g_upRunJmp, 1) == 0) {
+        g_guardTid = (int) syscall(SYS_gettid);
+        g_upRunGuard = 1;
+        jboolean r = upscaleBitmapInner(env, bmpIn, bmpOut, tilesize, prepad);
+        g_upRunGuard = 0;
+        g_runMutex.unlock();
+        return r;
+    }
+    // crash di ncnn durante l'upscale: l'app VIVE, il motivo finisce nel log
+    g_upRunGuard = 0;
+    g_runMutex.unlock();
+    snprintf(g_upFail, sizeof(g_upFail), "crash di ncnn durante l'upscale (tile %d,%d)", g_tileX, g_tileY);
+    LOGE("upscale: CRASH durante l'inferenza, catturato dalla guardia, l'app vive");
+    return JNI_FALSE;
 }
 
 // v1.2.6: DEBLUR NAFNet, stessa dimensione. Il modello vuole RGB in [0,1]
