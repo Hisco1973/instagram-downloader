@@ -5,3 +5,6 @@ Mem:           15983        1329       13063          47        1941       14653
 1/5 pip ok 12:13:53Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1058       11573          48        3743       14924
+2/5 modello scaricato 12:13:55Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1017       11526          48        3832       14965
