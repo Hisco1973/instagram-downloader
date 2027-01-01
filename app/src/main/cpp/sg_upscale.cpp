@@ -357,7 +357,7 @@ static uint64_t sg_monotonic_ms() {
 
 static bool sg_deblur_load(const char* param, const char* bin);
 static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad);
-static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16);
+static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16, bool storageFp16);
 static void sg_up_unload();
 static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int w, int h,
                                    int tilesize, int prepad, const char* outPath,
@@ -420,12 +420,23 @@ static void sg_deblur_child_loop(int doorbellFd) {
             // NON si da' per buona: il motivo per cui le altre muoiono
             // finisce nel log (DIAGNOSI qui sotto), perche' Ale vuole SAPERE
             // perche' il fp32 non funziona, non solo che il fp16 gira.
-            struct UpCfg { bool fp16; int tile; int prepad; };
+            struct UpCfg { bool fp16; int tile; int prepad; bool storageFp16; };
+            // v1.2.22 (ordine di Ale: "capire PERCHE' muore il 32, non
+            // toglierlo"): la cascata ora mette il fp32 col tile PICCOLO
+            // PRIMA di ogni fp16: nel log della .21 il fp16 tile 128 vinceva
+            // e il fp32 tile 64 restava "non provata": nessuno sapeva se il
+            // 32 muore sempre o solo col tile grosso. Ora si sa.
+            // Config 4 (IBRIDA, solo se OGNI fp32 puro muore): blob/storage
+            // in fp16 (picco di memoria dimezzato: e' il sospetto numero uno
+            // del vkQueueSubmit -4: il driver Adreno resetta sotto il picco
+            // del primo submit) ma ARITMETICA fp32 piena: se QUESTA va e il
+            // fp32 puro no, la prova e' la MEMORIA e il 32 gira comunque.
             const UpCfg cfgs[] = {
-                { false, tilesize, prepad },   // 0: fp32, tile richiesto (128/10)
-                { true,  tilesize, prepad },   // 1: fp16, tile richiesto
-                { false, 64, 10 },             // 2: fp32, tile piccolo
-                { true,  64, 10 },             // 3: fp16, tile piccolo
+                { false, tilesize, prepad, false },  // 0: fp32 puro, tile richiesto (128/10)
+                { false, 64, 10, false },             // 1: fp32 puro, tile piccolo
+                { true,  tilesize, prepad, true },    // 2: fp16, tile richiesto
+                { true,  64, 10, true },              // 3: fp16, tile piccolo
+                { false, tilesize, prepad, true },    // 4: IBRIDA: storage fp16, aritmetica fp32
             };
             const int nCfg = (int) (sizeof(cfgs) / sizeof(cfgs[0]));
             static int cfgOk = -1;   // vive nel FIGLIO: muore con l'app
@@ -438,18 +449,36 @@ static void sg_deblur_child_loop(int doorbellFd) {
             int nOrdine = 0;
             if (cfgOk >= 0) ordine[nOrdine++] = cfgOk;   // la vincente della SESSIONE prima
             for (int i = 0; i < nCfg; i++) if (i != cfgOk) ordine[nOrdine++] = i;
-            char perche[4][256];
+            char perche[5][256];
             memset(perche, 0, sizeof(perche));
             for (int oi = 0; oi < nOrdine && !ok; oi++) {
                 const int ci = ordine[oi];
                 const UpCfg c = cfgs[ci];
                 char cfgName[96];
-                snprintf(cfgName, sizeof(cfgName), "vulkan+%s tile %d prepad %d",
-                         c.fp16 ? "fp16" : "fp32", c.tile, c.prepad);
+                if (c.fp16) snprintf(cfgName, sizeof(cfgName), "vulkan+fp16 tile %d prepad %d", c.tile, c.prepad);
+                else if (c.storageFp16) snprintf(cfgName, sizeof(cfgName), "vulkan+fp32aritm(storage fp16) tile %d prepad %d", c.tile, c.prepad);
+                else snprintf(cfgName, sizeof(cfgName), "vulkan+fp32 tile %d prepad %d", c.tile, c.prepad);
                 LOGI("4x isolato: provo %s", cfgName);
                 ncnn::destroy_gpu_instance();
                 ncnn::create_gpu_instance();
-                if (!sg_up_load_cfg(a->upParamPath, a->upBinPath, true, c.fp16)) {
+                // v1.2.22 (ordine di Ale: capire PERCHE' il fp32 muore): il
+                // budget degli heap Vulkan del telefono, UNA volta sola per
+                // job: il sospetto numero uno del vkQueueSubmit -4 e' il
+                // PICCO DI MEMORIA dei blob fp32 del tile grande (il doppio
+                // del fp16): il budget dice se il picco ci sta o no
+                if (oi == 0) {
+                    ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+                    if (vkdev != nullptr) {
+                        VkPhysicalDeviceMemoryProperties mp;
+                        vkGetPhysicalDeviceMemoryProperties(vkdev->physical_device, &mp);
+                        for (uint32_t hi = 0; hi < mp.memoryHeapCount; hi++) {
+                            LOGI("4x isolato: heap Vulkan %u: %.0f MB%s", hi,
+                                 mp.memoryHeaps[hi].size / (1024.0 * 1024.0),
+                                 (mp.memoryHeaps[hi].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? " (device local)" : "");
+                        }
+                    }
+                }
+                if (!sg_up_load_cfg(a->upParamPath, a->upBinPath, true, c.fp16, c.storageFp16)) {
                     LOGE("4x isolato: caricamento %s rifiutato, passo alla prossima", cfgName);
                     snprintf(perche[ci], sizeof(perche[0]), "caricamento rifiutato da ncnn");
                     sg_up_unload();
@@ -479,7 +508,9 @@ static void sg_deblur_child_loop(int doorbellFd) {
             LOGI("4x isolato DIAGNOSI della cascata (perche' il fp32 non va?):");
             for (int i = 0; i < nCfg; i++) {
                 char nome[96];
-                snprintf(nome, sizeof(nome), "vulkan+%s tile %d", cfgs[i].fp16 ? "fp16" : "fp32", cfgs[i].tile);
+                if (cfgs[i].fp16) snprintf(nome, sizeof(nome), "vulkan+fp16 tile %d", cfgs[i].tile);
+                else if (cfgs[i].storageFp16) snprintf(nome, sizeof(nome), "vulkan+fp32aritm(storage fp16) tile %d", cfgs[i].tile);
+                else snprintf(nome, sizeof(nome), "vulkan+fp32 tile %d", cfgs[i].tile);
                 if (i == cfgOk) {
                     LOGI("  %s: VA (config vincente di questa sessione)", nome);
                 } else if (perche[i][0] != '\0') {
@@ -488,10 +519,12 @@ static void sg_deblur_child_loop(int doorbellFd) {
                     LOGI("  %s: non provata (la cascata si e' fermata prima)", nome);
                 }
             }
-            if (ok && cfgOk == 2) {
-                LOGI("4x isolato DIAGNOSI: il fp32 col tile PICCOLO va e quello col tile %d muore: il problema e' il PICCO DI MEMORIA del tile grande, non la via fp32", tilesize);
-            } else if (ok && (cfgOk == 1 || cfgOk == 3)) {
-                LOGI("4x isolato DIAGNOSI: il fp16 va e OGNI fp32 e' morta: la via fp32 del driver e' ROTTA su questo telefono (guarda il rc del fp32 qui sopra: -4 = il driver resetta la GPU sotto il carico fp32). Da indagare coi log di ncnn");
+            if (ok && cfgOk == 1) {
+                LOGI("4x isolato DIAGNOSI: il fp32 PURO col tile PICCOLO va e quello col tile %d muore: il problema e' il PICCO DI MEMORIA del tile grande, non la via fp32: da qui in poi il 32 gira cosi'", tilesize);
+            } else if (ok && cfgOk == 4) {
+                LOGI("4x isolato DIAGNOSI: il fp32 puro muore a OGNI taglia ma la IBRIDA (storage fp16, aritmetica fp32) VA: il problema e' il PICCO DI MEMORIA (i blob fp32 del tile ammazzano il driver Adreno): il 32 gira con la matematica piena e la memoria leggera");
+            } else if (ok && (cfgOk == 2 || cfgOk == 3)) {
+                LOGI("4x isolato DIAGNOSI: il fp16 va e OGNI fp32 (pura e ibrida) e' morta: non e' solo la memoria: la via fp32 del driver e' ROTTA su questo telefono (guarda il rc del fp32 qui sopra: -4 = il driver resetta la GPU sotto il carico fp32). Da indagare coi log di ncnn");
             }
             if (!ok) {
                 char prev[192];
@@ -1525,16 +1558,24 @@ static void sg_up_unload() {
 // niente CPU). Allocator dedicati come sempre. Qui e' sicuro anche senza
 // guardie: un crash ammazza solo il figlio, il padre lo vede con waitpid e
 // lo racconta nel log.
-static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16) {
+static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16, bool storageFp16) {
     g_phase = "load 4x";
-    const char* nome = vulkan ? (fp16 ? "vulkan+fp16" : "vulkan+fp32") : "cpu";
+    // v1.2.22: storageFp16 separato dall'aritmetica: la config IBRIDA della
+    // cascata tiene i blob in fp16 (picco di memoria dimezzato) ma calcola
+    // in fp32 pieno. nome distinto nel log cosi' si vede quale gira.
+    char nomeBuf[96];
+    if (!vulkan) snprintf(nomeBuf, sizeof(nomeBuf), "cpu");
+    else if (fp16) snprintf(nomeBuf, sizeof(nomeBuf), "vulkan+fp16");
+    else if (storageFp16) snprintf(nomeBuf, sizeof(nomeBuf), "vulkan+fp32aritm(storage fp16)");
+    else snprintf(nomeBuf, sizeof(nomeBuf), "vulkan+fp32");
+    const char* nome = nomeBuf;
     LOGI("4x isolato: provo il caricamento %s", nome);
     snprintf(g_upFail, sizeof(g_upFail), "caricamento %s non riuscito", nome);
     ncnn::Net* net = new ncnn::Net();
     net->opt.use_vulkan_compute = vulkan;
-    net->opt.use_fp16_packed = fp16;      // v1.2.12 diceva "mai fp16": resta
-    net->opt.use_fp16_storage = fp16;     // una config della cascata, non
-    net->opt.use_fp16_arithmetic = fp16;  // la prima ne l'ultima spiaggia
+    net->opt.use_fp16_packed = storageFp16;   // v1.2.12 diceva "mai fp16": resta
+    net->opt.use_fp16_storage = storageFp16;  // una config della cascata, non
+    net->opt.use_fp16_arithmetic = fp16;      // la prima ne l'ultima spiaggia
     net->opt.use_int8_storage = false;    // mai int8 (v1.2.7: colori sfasati)
     net->opt.use_int8_arithmetic = false;
     ncnn::VkAllocator* blobAlloc = nullptr;

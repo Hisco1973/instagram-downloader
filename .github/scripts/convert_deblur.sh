@@ -44,200 +44,38 @@ pip install --quiet onnx onnx2torch onnxruntime onnxsim onnxscript
 pip install --quiet "pnnx==20250430" || pip install --quiet pnnx
 progress "1/5 pip ok"
 
-echo "== [2/5] scarico il modello ONNX (opencv/deblurring_nafnet) =="
+echo "== [2/5] scarico il modello ONNX (NAFNet-GoPro-width64, pesi ufficiali megvii) =="
+# v1.2.22: via il NAFNet lightweight quantizzato di opencv_zoo (facce di
+# plastica sul telefono di Ale): al suo posto il width64 VERO del paper
+# (33.69dB PSNR su GoPro), esportato ONNX fp32 opset 17 con pesi invariati.
 curl -sSL -o /tmp/nafnet.onnx \
-  "https://huggingface.co/opencv/deblurring_nafnet/resolve/main/deblurring_nafnet_2025may.onnx"
+  "https://huggingface.co/kurzemnieks/nafnet-gopro-onnx/resolve/main/nafnet_gopro_width64.onnx"
 ls -la /tmp/nafnet.onnx
+echo "86d9f6a652d1172c7930bd94c90e9dd43bb12aa8d65fbb38cd722443e69532fb  /tmp/nafnet.onnx" | sha256sum -c -
 test -s /tmp/nafnet.onnx
 progress "2/5 modello scaricato"
 
-echo "== [3/5] ONNX: dequantizzazione via ONNX Runtime -> fp32 pulito =="
+echo "== [3/5] ONNX gia' fp32 puro opset 17 (width64): niente dequant, solo probe tile =="
 timeout 600 python3 - <<'PYEOF'
-import copy
 import os
 import onnx
 import numpy as np
 import onnxruntime as ort
-from onnx import numpy_helper, helper
 from collections import Counter
 
 m = onnx.load("/tmp/nafnet.onnx")
 g = m.graph
-print("operatori prima:", dict(Counter(n.op_type for n in g.node)))
-init_names = set(i.name for i in g.initializer)
-inits_arr = {i.name: numpy_helper.to_array(i) for i in g.initializer}
-const_arr = {}
-for n in g.node:
-    if n.op_type == "Constant":
-        for a in n.attribute:
-            if a.name == "value":
-                const_arr[n.output[0]] = numpy_helper.to_array(a.t)
-src_arr = dict(inits_arr)
-src_arr.update(const_arr)
-
-def numpy_fold(n):
-    # fallback: interpretazioni standard, in ordine di sicurezza
-    x = n.input[0]
-    if x not in src_arr:
-        return None
-    w = src_arr[x].astype(np.float32)
-    scale = src_arr[n.input[1]].astype(np.float32) if len(n.input) > 1 and n.input[1] in src_arr else np.float32(1.0)
-    zp = src_arr[n.input[2]].astype(np.float32) if len(n.input) > 2 and n.input[2] in src_arr else np.float32(0.0)
-    axis = 1
-    for a in n.attribute:
-        if a.name == "axis":
-            axis = a.i
-    if scale.ndim == 0:
-        return (w - zp) * scale
-    C = int(scale.size)
-    ax = -1
-    if 0 <= axis < w.ndim and w.shape[axis] == C:
-        ax = axis
-    elif C in list(w.shape):
-        ax = list(w.shape).index(C)
-    if ax >= 0:
-        sh = [1] * w.ndim
-        sh[ax] = C
-        return (w - zp.reshape(sh)) * scale.reshape(sh)
-    if w.size == C:
-        return (w - zp) * scale
-    if w.size % C == 0:
-        k = w.size // C
-        wr = w.reshape(C, k)
-        print("  [fold] layout insolito: w", w.shape, "scale", scale.shape, "-> row-major (" + str(C) + "," + str(k) + ")")
-        out = (wr - zp.reshape(C, 1)) * scale.reshape(C, 1)
-        return out.reshape(w.shape)
-    return None
-
-# --- 3a: grafo sonda con TUTTI i DequantizeLinear su initializer ---
-# i DQ sono indipendenti: un solo run di ORT li dequantizza tutti con la
-# semantica ESATTA (per-tensor, per-axis, layout insoliti: zero guess)
-dq_nodes = [n for n in g.node if n.op_type == "DequantizeLinear" and n.input[0] in init_names]
-print("DequantizeLinear su initializer:", len(dq_nodes))
-folded = {}
-if dq_nodes:
-    const_out = {}
-    for n in g.node:
-        if n.op_type == "Constant":
-            const_out[n.output[0]] = n
-    need_const = set()
-    for n in dq_nodes:
-        for inp in n.input:
-            if inp in const_out:
-                need_const.add(inp)
-    probe = [copy.deepcopy(const_out[o]) for o in sorted(need_const)]
-    probe += [copy.deepcopy(n) for n in dq_nodes]
-    outs = [helper.make_tensor_value_info(n.output[0], onnx.TensorProto.FLOAT, None) for n in dq_nodes]
-    g2 = helper.make_graph(probe, "probe", [], outs)
-    m2 = helper.make_model(g2, opset_imports=[copy.deepcopy(oi) for oi in m.opset_import])
-    m2.ir_version = m.ir_version
-    used = set()
-    for n in dq_nodes:
-        for inp in n.input:
-            if inp:
-                used.add(inp)
-    for i in g.initializer:
-        if i.name in used:
-            m2.graph.initializer.append(copy.deepcopy(i))
-    onnx.save(m2, "/tmp/probe.onnx")
-    try:
-        sess = ort.InferenceSession("/tmp/probe.onnx", providers=["CPUExecutionProvider"])
-        for n, r in zip(dq_nodes, sess.run(None, {})):
-            folded[n.output[0]] = np.asarray(r, dtype=np.float32)
-        print("dequantizzati con ORT:", len(folded), "tensori")
-    except Exception as ex:
-        print("probe ORT fallita:", ex)
-        print("fallback: fold numpy su tutti i nodi")
-        failed = []
-        for n in dq_nodes:
-            f = numpy_fold(n)
-            if f is None:
-                failed.append(n.output[0])
-            else:
-                folded[n.output[0]] = f.astype(np.float32)
-        if failed:
-            raise SystemExit("nodi DQ non piegabili: " + ", ".join(failed))
-
-# --- 3b: togli i DQ piegati, bypassa le coppie Q->DQ sulle attivazioni ---
-step1 = [n for n in g.node if not (n.op_type == "DequantizeLinear" and n.output[0] in folded)]
-prod = {}
-for n in step1:
-    for o in n.output:
-        prod[o] = n
-init_float = set(i.name for i in g.initializer if i.data_type == onnx.TensorProto.FLOAT)
-rewire = {}
-step2 = []
-for n in step1:
-    if (n.op_type == "DequantizeLinear" and n.input[0] in prod
-            and prod[n.input[0]].op_type == "QuantizeLinear"):
-        src = prod[n.input[0]].input[0]
-        # la sorgente deve essere float (round-trip fp32 su costante o attivazione)
-        if src not in init_names or src in init_float:
-            rewire[n.output[0]] = src
-            continue
-    step2.append(n)
-
-def resolve(name):
-    seen = 0
-    while name in rewire and seen < 10:
-        name = rewire[name]
-        seen += 1
-    return name
-
-for n in step2:
-    for i in range(len(n.input)):
-        n.input[i] = resolve(n.input[i])
-for o in g.output:
-    o.name = resolve(o.name)
-
-# --- 3c: dead code elimination (Q orfani rimasti senza consumatori) ---
-changed = True
-while changed:
-    changed = False
-    used = set()
-    for n in step2:
-        for inp in n.input:
-            if inp:
-                used.add(inp)
-    for o in g.output:
-        used.add(o.name)
-    kept = []
-    for n in step2:
-        if all((not o) or o not in used for o in n.output):
-            changed = True
-            continue
-        kept.append(n)
-    step2 = kept
-
-# --- 3d: ricompila il grafo fp32 ---
-used = set()
-for n in step2:
-    for inp in n.input:
-        if inp:
-            used.add(inp)
-for o in g.output:
-    used.add(o.name)
-keep_inits = [i for i in g.initializer if i.name in used]
-del g.node[:]
-g.node.extend(step2)
-del g.initializer[:]
-g.initializer.extend(keep_inits)
-for name, arr in folded.items():
-    g.initializer.append(numpy_helper.from_array(arr, name))
-del g.value_info[:]
-print("operatori dopo:", dict(Counter(n.op_type for n in g.node)))
+print("operatori:", dict(Counter(n.op_type for n in g.node)))
 left = sorted(set(n.op_type for n in g.node if n.op_type in (
     "QuantizeLinear", "DequantizeLinear", "DynamicQuantizeLinear",
     "MatMulInteger", "QLinearMatMul", "QLinearConv", "ConvInteger")))
 if left:
-    raise SystemExit("operatori quantizzati rimasti: " + ",".join(left))
+    raise SystemExit("operatori quantizzati inattesi: " + ",".join(left))
 onnx.save(m, "/tmp/nafnet_fp32.onnx")
 print("salvato /tmp/nafnet_fp32.onnx:", os.path.getsize("/tmp/nafnet_fp32.onnx"), "byte")
 
-# --- 3e: scelta della dimensione del tile + verifica numerica ---
-# il NAFNet di opencv lavora a finestre (TLSC): sotto la finestra il Pad
-# dell'attenzione esplode con tensori a shape 0. Provo le dimensioni e
-# scelgo la prima che il modello accetta: sara' il TS dell'app (256+64=384)
+# probe tile: il width64 accetta input multipli di 16: 384 deve passare
+# (384 = tile 256 + prepad 64 dell'app: il codice dell'app NON cambia)
 S = None
 sf = ort.InferenceSession("/tmp/nafnet_fp32.onnx", providers=["CPUExecutionProvider"])
 iname = sf.get_inputs()[0].name
@@ -251,27 +89,12 @@ for cand in (384, 512, 256):
     except Exception as ex:
         print("input", cand, "rifiutato:", str(ex)[-140:])
 if S is None:
-    raise SystemExit("nessuna dimensione accettata dal modello (Pad TLSC?)")
+    raise SystemExit("nessuna dimensione accettata dal modello")
 with open("/tmp/tilesize.txt", "w") as f:
     f.write(str(S))
-# verifica numerica contro il modello originale (se ORT riesce a girarlo)
-try:
-    sq = ort.InferenceSession("/tmp/nafnet.onnx", providers=["CPUExecutionProvider"])
-    x = np.random.RandomState(0).rand(1, 3, S, S).astype(np.float32)
-    oq = sq.run(None, {sq.get_inputs()[0].name: x})[0]
-    of = sf.run(None, {iname: x})[0]
-    d = float(np.abs(oq - of).mean())
-    print("verifica numerica: diff media =", format(d, ".6f"), "(valori in [0,1])")
-    if d > 0.05:
-        raise SystemExit("folding troppo diverso dall'originale (diff " + format(d, ".4f") + ")")
-    print("verifica OK: il modello fp32 replica l'originale")
-except SystemExit:
-    raise
-except Exception as ex:
-    print("ATTENZIONE: verifica contro l'originale saltata:", str(ex)[-140:])
 PYEOF
 
-progress "3/5 dequant ok"
+progress "3/5 modello fp32 pronto"
 
 echo "== [3f] chirurgia CumSum -> conv-ones: fase A (probe shape + assi) =="
 timeout 600 python3 - <<'PYEOF'

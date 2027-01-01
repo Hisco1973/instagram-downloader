@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -102,7 +103,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import com.socialgrab.app.core.AppLogger
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -233,37 +233,10 @@ fun MediaViewerDialog(
         // colpevole era il bug dei tile nel C++, non l'effetto visivo).
         // shader AGSL dell'onda (API 33+); sui telefoni vecchi resta il
         // fallback a pulsazione di scala
-        val waveShader = remember {
-            if (Build.VERSION.SDK_INT >= 33) {
-                try {
-                    val s = android.graphics.RuntimeShader(WAVE_AGSL)
-                    AppLogger.log("VIEWER", "onda AGSL: shader compilata, deformazione attiva")
-                    s
-                } catch (t: Throwable) {
-                    AppLogger.log("VIEWER", "onda AGSL: compilazione FALLITA (" + t.message + "), resta la pulsazione di scala")
-                    null
-                }
-            } else {
-                AppLogger.log("VIEWER", "onda AGSL: API < 33, resta la pulsazione di scala")
-                null
-            }
-        }
-        // FIX v1.2.2: il RenderEffect dell'onda si crea UNA volta sola (prima
-        // ne nasceva uno nuovo a OGNI frame: allocazioni a raffica mentre
-        // l'onda girava)
-        val waveRenderEffect = remember(waveShader) {
-            if (waveShader != null) {
-                runCatching {
-                    android.graphics.RenderEffect
-                        .createRuntimeShaderEffect(waveShader, "content")
-                        .asComposeRenderEffect()
-                }.onFailure {
-                    AppLogger.log("VIEWER", "onda AGSL: RenderEffect FALLITO (" + it.message + "), resta la pulsazione di scala")
-                }.getOrNull()
-            } else {
-                null
-            }
-        }
+        // v1.2.22: VIA la AGSL (ordine di Ale: torna l'onda BIANCA): niente
+        // piu' RuntimeShader ne' RenderEffect: le 3 bande bianche sono
+        // disegnate a mano nel drawWithContent dell'overlay: si vedono
+        // SEMPRE, nessuna shader da compilare, nessun gate.
         // schermo sempre acceso mentre elabora
         DisposableEffect(upBusy) {
             if (upBusy) upView.keepScreenOn = true
@@ -685,7 +658,8 @@ fun MediaViewerDialog(
                     controlsVisible = controlsVisible,
                     onToggleControls = { controlsVisible = !controlsVisible },
                     onControlsAlive = { controlsAliveTick++ },
-                    onHold2x = { videoHold2x = it }
+                    onHold2x = { videoHold2x = it },
+                    isCurrent = page == pagerState.currentPage
                 )
             }
 
@@ -801,90 +775,78 @@ fun MediaViewerDialog(
                             .drawWithContent {
                                 val scope = this
                                 if (!upBusy && upResult != null && revealT >= 0.999f) {
-                                    // v1.2.12 (fix foto spostate nello zoom):
-                                    // il taglio vive nello spazio della FOTO
-                                    // (prima di zoom/pan) e ANCHE la barra
-                                    // bianca ora vive nel riquadro della foto
-                                    // (il Box del confronto e' photo-sized):
-                                    // stessa frazione, stesso spazio, il taglio
-                                    // resta esattamente sotto la barra SEMPRE
-                                    val w = size.width
-                                    val clipRight = (w * compareFraction - w / 2f - cmpOffX) / cmpScale + w / 2f
-                                    clipRect(right = clipRight) { scope.drawContent() }
+                                    // v1.2.22 (bug di Ale: "spostandola a destra
+                                    // e sinistra non confronta un cazzo, e'
+                                    // tutto sballato"): questo drawWithContent
+                                    // sta FUORI dal graphicsLayer nella catena
+                                    // dei modifier, quindi il clipRect agisce
+                                    // in SPAZIO SCHERMO, lo stesso della
+                                    // linea. La formula vecchia (spazio
+                                    // contenuto) senza zoom coincideva, con lo
+                                    // zoom faceva la doppia conversione e il
+                                    // taglio finiva altrove. Ora il taglio sta
+                                    // SEMPRE esattamente sotto la linea.
+                                    clipRect(right = size.width * compareFraction) { scope.drawContent() }
                                 } else {
                                     drawContent()
                                 }
                             }
                             .graphicsLayer {
-                                // v1.2.16 (Ale: "l'onda non parte non si
-                                // vede", ENNESIMA volta): due colpi d'ascia
-                                // sul layer che disegna l'onda.
-                                // 1) CompositingStrategy.Offscreen: il layer
-                                // vive in un buffer dedicato e il RenderEffect
-                                // AGSL non puo' essere scartato
-                                // dall'ottimizzatore di composizione.
-                                // 2) Il layer si ri-registra a OGNI tick:
-                                // le uniform dello shader mutano 30 volte al
-                                // secondo ma le proprieta' del layer restano
-                                // identiche, e Compose NON ridisegna un layer
-                                // le cui proprieta' non cambiano: l'onda
-                                // restava congelata al primo fotogramma (e
-                                // il primo fotogramma era spesso VUOTO, la
-                                // foto non era ancora caricata: per questo
-                                // non si vedeva MAI NIENTE). Il micro-toggle
-                                // di rotationX (0.0001 gradi, invisibile)
-                                // forza il re-record del layer a ogni tick
-                                // e la shader riparte con le uniform fresche.
-                                compositingStrategy = CompositingStrategy.Offscreen
+                                // v1.2.22 (ordine di Ale: "sto fatto di
+                                // deformare la foto non lo sai fare... torna
+                                // alla roba onda bianca che si muove in
+                                // orizzontale, mettine 3 molto marcate"):
+                                // VIA tutta la deformazione AGSL (shader,
+                                // renderEffect, re-record forzato: il
+                                // macchinario che non si vedeva comunque):
+                                // l'onda ora sono 3 BANDE BIANCHE disegnate
+                                // a mano nel drawWithContent qui sotto: si
+                                // vedono SEMPRE, su qualsiasi API.
                                 scaleX = cmpScale
                                 scaleY = cmpScale
                                 translationX = cmpOffX
                                 translationY = cmpOffY
                                 alpha = if (upBusy) 1f else revealT
-                                if (Build.VERSION.SDK_INT >= 33 && waveShader != null && waveRenderEffect != null) {
-                                    // v1.2.14 (Ale, 01/01/2027: "la foto si deve
-                                    // DEFORMARE, NON 1 onda sola"): ampiezza al
-                                    // 7% della larghezza FOTO, la shader muove i
-                                    // pixel con 5 ONDE SOVRAPPOSTE (niente piu'
-                                    // banda bianca: la deformazione si vede da
-                                    // sola). Il costo resta a 30fps gia' dal
-                                    // driver qui sopra: la GPU del 4K non si tocca
-                                    val ampBase = size.width * 0.07f
-                                    val amp = if (upBusy) ampBase else ampBase * (1f - revealT)
-                                    waveShader.setFloatUniform("time", waveTime)
-                                    waveShader.setFloatUniform("amp", amp)
-                                    waveShader.setFloatUniform("w", size.width.coerceAtLeast(1f))
-                                    waveShader.setFloatUniform("h", size.height.coerceAtLeast(1f))
-                                    // v1.2.16: re-record forzato del layer (il
-                                    // toggle invisibile di rotationX): senza
-                                    // questo la shader girava UNA volta sola
-                                    rotationX = if ((waveTime * 30f).toInt() % 2 == 0) 0.0001f else 0.0002f
-                                    if (!waveLogged[0]) {
-                                        waveLogged[0] = true
-                                        AppLogger.log(
-                                            "VIEWER",
-                                            "onda AGSL ACCESA: 5 onde deformanti, amp=" + amp.toInt() + "px sulla foto " +
-                                                size.width.toInt() + "x" + size.height.toInt()
-                                        )
-                                    }
-                                    // v1.2.21: il gate e' la NOSTRA bitmap,
-                                    // disegnata da noi DENTRO il layer: mai un
-                                    // renderEffect su un layer vuoto
-                                    renderEffect = if (amp > 0.5f && showBmp != null) waveRenderEffect else null
-                                    if (!waveLogged[1] && showBmp != null) {
-                                        waveLogged[1] = true
-                                        AppLogger.log("VIEWER", "onda AGSL: foto DENTRO il layer, deformazione VIVA")
-                                    }
-                                } else {
-                                    // fallback (API < 33): pulsazione di scala
-                                    val pulse = 1f + 0.012f * kotlin.math.sin(waveTime * 3f)
-                                    scaleX = pulse
-                                    scaleY = pulse
-                                }
                             }
                             .drawWithContent {
                                 drawContent()
                                 drawFit(showBmp)
+                                // v1.2.22: le 3 ONDE BIANCHE di Ale: bande
+                                // verticali luminose che attraversano la foto
+                                // in ORIZZONTALE (da sinistra a destra),
+                                // sfalsate di 1/3, MOLTO MARCATE, visibili
+                                // dall'inizio dell'elaborazione fino a quando
+                                // parte il confronto (fade col reveal)
+                                if (upBusy || (upResult != null && revealT < 0.999f)) {
+                                    val bandAlpha = if (upBusy) 0.45f else 0.45f * (1f - revealT)
+                                    val w = size.width
+                                    val bw = w * 0.16f
+                                    for (i in 0 until 3) {
+                                        val phase = (((waveTime * 0.35f + i / 3f) % 1f) + 1f) % 1f
+                                        val bx = phase * (w + bw) - bw
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color.White.copy(alpha = 0f),
+                                                    Color.White.copy(alpha = bandAlpha),
+                                                    Color.White.copy(alpha = 0f)
+                                                ),
+                                                startX = bx,
+                                                endX = bx + bw
+                                            ),
+                                            topLeft = Offset(bx, 0f),
+                                            size = Size(bw, size.height)
+                                        )
+                                    }
+                                    if (!waveLogged[0]) {
+                                        waveLogged[0] = true
+                                        AppLogger.log(
+                                            "VIEWER",
+                                            "onda: 3 bande bianche orizzontali ACCESSE su " +
+                                                w.toInt() + "x" + size.height.toInt()
+                                        )
+                                    }
+                                }
                             }
                     )
                     // v1.2.14 (ordine di Ale, 01/01/2027: "NON una cosa
@@ -996,47 +958,56 @@ fun MediaViewerDialog(
                                 }
                         ) {
                             Canvas(Modifier.fillMaxSize()) {
+                                // v1.2.22 (ordine di Ale: "quando zoommo la
+                                // barra RESTA PICCOLA come la foto non
+                                // zoomata: deve ALLARGARSI e RIMPICCIOLIRSI in
+                                // base a dove stanno le due foto azzeccate
+                                // una sopra l'altra"): la linea e' LUNGA
+                                // QUANTO LA FOTO ZOOMMATA: il layer scala il
+                                // contenuto attorno al centro e lo trasla di
+                                // cmpOffY, quindi i bordi verticali della
+                                // foto zoommata stanno a y1/y2 (spazio
+                                // schermo). Senza zoom coincidono col
+                                // riquadro, con lo zoom la linea copre TUTTA
+                                // la foto visibile.
                                 val x = size.width * compareFraction
+                                val y1 = size.height / 2f - size.height / 2f * cmpScale + cmpOffY
+                                val y2 = size.height / 2f + size.height / 2f * cmpScale + cmpOffY
                                 drawLine(
                                     Color.White,
-                                    Offset(x, 0f),
-                                    Offset(x, size.height),
+                                    Offset(x, y1),
+                                    Offset(x, y2),
                                     strokeWidth = 3.dp.toPx(),
                                     cap = StrokeCap.Round
                                 )
                                 drawCircle(
                                     Color.White,
                                     radius = 22.dp.toPx() / 2f,
-                                    center = Offset(x, size.height / 2f)
+                                    center = Offset(x, ((y1 + y2) / 2f).coerceIn(0f, size.height))
                                 )
                             }
-                            TextButton(
-                                onClick = {
-                                    // v1.2.12 (richiesta di Ale): la 4K sta
-                                    // SUBITO DOPO l'originale tra le foto del
-                                    // post: "Fine confronto" ci SALTA SOPRA,
-                                    // non sostituisce piu' l'originale
-                                    val p = upResult
-                                    if (p != null) {
-                                        val idx = pagePaths.indexOf(p)
-                                        if (idx >= 0) {
-                                            upScope.launch {
-                                                pagerState.scrollToPage(idx)
-                                            }
-                                        }
-                                    }
-                                    upResult = null
-                                    cmpScale = 1f
-                                    cmpOffX = 0f
-                                    cmpOffY = 0f
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 40.dp, end = 12.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x88000000))
-                            ) { Text("Fine confronto", color = Color.White) }
                         }
+                        // v1.2.22 (bug di Ale: "il pulsante Fine confronto
+                        // non funziona piu', devo chiudere l'app"): il
+                        // bottone era DENTRO il Box del confronto, e il
+                        // gesto della barra consuma OGNI movimento del dito
+                        // (anche mezzo pixel): il click del bottone muore al
+                        // primo cambio consumato. Ora e' FUORI dal Box dei
+                        // gesti: il click arriva SEMPRE, il confronto si
+                        // chiude sempre.
+                        TextButton(
+                            onClick = {
+                                upResult = null
+                                cmpScale = 1f
+                                cmpOffX = 0f
+                                cmpOffY = 0f
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 40.dp, end = 12.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x88000000))
+                        ) { Text("Fine confronto", color = Color.White) }
                     }
                 }
             }
@@ -1095,7 +1066,12 @@ private fun ViewerPage(
     controlsVisible: Boolean,
     onToggleControls: () -> Unit,
     onControlsAlive: () -> Unit,
-    onHold2x: (Boolean) -> Unit = {}
+    onHold2x: (Boolean) -> Unit = {},
+    // v1.2.22 (bug di Ale: "il video e' in posizione 4/7, l'audio si sente
+    // gia' in 3/7"): true SOLO se questa pagina e' quella sullo schermo: il
+    // player non parte (e non si sente) quando il pager compone la pagina
+    // vicina per lo swipe
+    isCurrent: Boolean = true
 ) {
     val isVideo = path.endsWith(".mp4", true) || path.endsWith(".webm", true) ||
         path.endsWith(".mkv", true) || path.endsWith(".3gp", true)
@@ -1139,6 +1115,10 @@ private fun ViewerPage(
     // (e se il video finisce ricomincia da capo SEMPRE a 2x), indietro 2x che
     // si FERMA a 0 secondi, al rilascio si torna a 1x.
     var playerRef by remember(path) { mutableStateOf<MediaPlayer?>(null) }
+    // v1.2.22: copia "viva" di isCurrent leggibile DALLA factory dell'AndroidView
+    // (la factory gira una volta sola: il parametro diretto diventerebbe stale)
+    val isCurrentNow = remember(path) { mutableStateOf(isCurrent) }
+    LaunchedEffect(isCurrent) { isCurrentNow.value = isCurrent }
     var holdSide by remember(path) { mutableStateOf(0) }
     LaunchedEffect(holdSide, path) {
         if (!isVideo) return@LaunchedEffect
@@ -1384,7 +1364,11 @@ private fun ViewerPage(
                                 }
                             }
                             player.prepareAsync()
-                            player.setOnPreparedListener { it.start() }
+                            // v1.2.22: il player parte SOLO se questa pagina e'
+                            // quella sullo schermo: prima partiva appena il
+                            // pager componeva la pagina vicina (audio in
+                            // anticipo di una pagina)
+                            player.setOnPreparedListener { if (isCurrentNow.value) it.start() }
                         }
                         // v1.1.70: il tap che mostra/nasconde la barra del
                         // player ora e' un detectTapGestures di Compose (nella
@@ -1409,6 +1393,21 @@ private fun ViewerPage(
                             runCatching { mp.stop() }
                             runCatching { mp.release() }
                         }.start()
+                    }
+                }
+            }
+            // v1.2.22: cambio pagina = start/pause: il video riparte quando
+            // DIVENTA la pagina corrente e si mette in pausa appena la swipi
+            // via (comportamento v1.1.26, ora senza audio in anticipo)
+            LaunchedEffect(isCurrent) {
+                val mp = playerRef
+                if (mp != null) {
+                    runCatching {
+                        if (isCurrent) {
+                            if (!mp.isPlaying) mp.start()
+                        } else {
+                            mp.pause()
+                        }
                     }
                 }
             }
@@ -1680,69 +1679,6 @@ private fun formatMs(ms: Int): String {
     val s = totSec % 60
     return m.toString() + ":" + s.toString().padStart(2, '0')
 }
-
-/**
- * v1.2.0: shader AGSL dell'onda del Rendi 4K (API 33+). Sposta i pixel con
- * due sinusoidi incrociate che pulsano nel tempo, con una leggera pulsazione
- * di luminosita': l'effetto "ondulato" delle app che ritoccano le foto.
- * v1.2.12 (richiesta di Ale URLATA: "si deve vedere MOLTO piu' marcato"):
- * onda potenziata: banda luminosa che attraversa la foto (come le app
- * di ritocco), tre strati di sinusoidi, ampiezza che sale quando la
- * banda passa, sheen di luminosita'. Molto piu' visibile di prima.
- */
-private const val WAVE_AGSL = """
-uniform shader content;
-uniform float time;
-uniform float amp;
-uniform float w;
-uniform float h;
-half4 main(float2 coord) {
-    // v1.2.14 (Ale, 01/01/2027: "NON una cosa bianca che passa in
-    // diagonale sopra la foto... si deve vedere la FOTO che si deforma...
-    // NON 1 onda sola"): NIENTE banda luminosa, NIENTE sheen, NIENTE
-    // shimmer: solo lo SPOSTAMENTO dei pixel della foto. 5 ONDE
-    // SOVRAPPOSTE che la deformano contemporaneamente in piu'
-    // direzioni: sembra liquida che prende vita. A prova di NaN: mai
-    // divisioni per zero, i pixel campionati restano DENTRO la foto.
-    float wv = max(w, 1.0);
-    float hv = max(h, 1.0);
-    float2 uv = coord / float2(wv, hv);
-    float t = time;
-
-    float dx = 0.0;
-    float dy = 0.0;
-
-    // ONDA 1: orizzontale ampia, attraversa la foto in verticale
-    dx += sin(uv.y * 6.2831 * 1.5 + t * 2.4) * amp;
-    dy += cos(uv.y * 6.2831 * 1.0 + t * 1.8) * amp * 0.35;
-
-    // ONDA 2: verticale ampia, attraversa la foto in orizzontale
-    dy += sin(uv.x * 6.2831 * 1.8 + t * 2.1 + 1.3) * amp * 0.85;
-    dx += cos(uv.x * 6.2831 * 1.2 + t * 2.7 + 0.6) * amp * 0.30;
-
-    // ONDA 3: diagonale, incrocia le prime due
-    float d = (uv.x + uv.y) * 0.7071;
-    dx += sin(d * 6.2831 * 1.6 + t * 1.9 + 2.8) * amp * 0.65;
-    dy += sin(d * 6.2831 * 1.4 + t * 2.3 + 0.4) * amp * 0.65;
-
-    // ONDA 4: radiale dal centro, la foto RESPIRA
-    float2 c = uv - float2(0.5, 0.5);
-    float r = max(length(c), 0.0001);
-    float ripple = sin(r * 6.2831 * 2.5 - t * 3.2) * amp * 0.55;
-    dx += ripple * (c.x / r);
-    dy += ripple * (c.y / r);
-
-    // ONDA 5: turbolenza fine, il materiale sembra vivo
-    dx += sin(uv.y * 6.2831 * 5.0 + t * 4.6 + uv.x * 3.0) * amp * 0.30;
-    dy += sin(uv.x * 6.2831 * 4.2 + t * 3.9 + uv.y * 2.4) * amp * 0.30;
-
-    // i pixel campionati restano DENTRO la foto: mai trasparenza
-    float2 p = coord + float2(dx, dy);
-    p.x = clamp(p.x, 0.0, wv - 1.0);
-    p.y = clamp(p.y, 0.0, hv - 1.0);
-    return content.eval(p);
-}
-"""
 
 /**
  * v1.2.21: disegna una bitmap NOSTRA con la matematica Fit (la stessa di

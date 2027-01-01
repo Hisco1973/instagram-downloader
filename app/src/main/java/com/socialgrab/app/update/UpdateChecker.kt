@@ -5,7 +5,9 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.socialgrab.app.core.AppLogger
 import com.socialgrab.app.net.StealthHttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +16,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /**
  * Aggiornamento in-app: controlla la Release piu' recente su GitHub e
@@ -142,11 +147,15 @@ object UpdateChecker {
     }
 
     /**
-     * v1.2.3 (richiesta di Ale): scarica SOLO l'APK nella cache e torna il
-     * File (null se il download fallisce). L'installazione la lancia il
-     * UpdateService: il download sopravvive al background e la notifica
-     * mostra la percentuale, mentre nell'app resta solo la barra in alto.
+     * v1.2.22 (bug di Ale: "il download dell'aggiornamento fallisce quando
+     * cambio rete"): la vecchia era UNA richiesta OkHttp nuda col catch che
+     * tornava null: il cambio wifi<->dati ammazzava il socket a meta' dei
+     * 165 MB e il download moriva. Ora: retry SOLO sugli errori di
+     * trasporto (il cambio rete), con RIPRESA Range "bytes=<gia'>-" cosi'
+     * la barra NON riparte da zero, marker dell'URL per non impastare APK
+     * di versioni diverse e gestione del 416 (APK gia' intero in cache).
      */
+    @Suppress("UNREACHABLE_CODE")
     suspend fun downloadApkToCache(
         context: Context,
         url: String,
@@ -155,32 +164,108 @@ object UpdateChecker {
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, "socialgrab_update.apk")
-            if (file.exists()) file.delete()
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "SocialGrab-Android")
-                .build()
-            StealthHttpClient.client().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body ?: return@withContext null
-                val total = body.contentLength()
-                file.outputStream().use { out ->
-                    val input = body.byteStream()
-                    val buffer = ByteArray(64 * 1024)
-                    var done = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        out.write(buffer, 0, read)
-                        done += read
-                        if (total > 0) onProgress(((done * 100) / total).toInt())
+            val marker = File(dir, "socialgrab_update.url")
+            // Se l'URL e' cambiato (versione diversa) l'APK in cache e'
+            // di un'altra versione: via tutto, si riparte da zero.
+            if (!file.exists() || !marker.exists() || marker.readText() != url) {
+                if (file.exists()) file.delete()
+                marker.writeText(url)
+            }
+            val netDelaysMs = longArrayOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L)
+            var netAttempt = 0
+            var total = -1L
+            var downloaded = if (file.exists()) file.length() else 0L
+            while (true) {
+                try {
+                    val rb = Request.Builder().url(url)
+                        .header("User-Agent", "SocialGrab-Android")
+                    if (downloaded > 0L) rb.header("Range", "bytes=$downloaded-")
+                    StealthHttpClient.client().newCall(rb.build()).execute().use { response ->
+                        if (response.code == 416) {
+                            // Range oltre la fine: l'APK in cache e' gia'
+                            // INTERO. Lo riuso cosi' il download non riparte.
+                            return@withContext file
+                        }
+                        if (!response.isSuccessful) return@withContext null
+                        val body = response.body ?: return@withContext null
+                        if (response.code == 200 && downloaded > 0L) {
+                            // Il server ha ignorato il Range: file intero,
+                            // la cache monca si butta e si riparte da zero.
+                            file.delete()
+                            downloaded = 0L
+                            total = body.contentLength()
+                        } else if (response.code == 206) {
+                            // Ripresa ok: totale dal Content-Range
+                            // ("bytes start-end/total").
+                            val cr = response.header("Content-Range")
+                            total = cr?.substringAfterLast('/')?.toLongOrNull()
+                                ?: body.contentLength()
+                        } else {
+                            total = body.contentLength()
+                        }
+                        if (total > 0L && downloaded > total) {
+                            // Cache piu' lunga del totale (residuo di un APK
+                            // diverso): tronco al totale esatto.
+                            RandomAccessFile(file, "rw").use { it.setLength(total) }
+                            downloaded = total
+                        }
+                        if (total > 0L && downloaded >= total) return@withContext file
+                        var truncated = false
+                        FileOutputStream(file, downloaded > 0L).use { out ->
+                            val input = body.byteStream()
+                            val buffer = ByteArray(64 * 1024)
+                            var done = downloaded
+                            if (downloaded > 0L && netAttempt > 0) {
+                                val pct = if (total > 0L) (downloaded * 100 / total) else 0L
+                                AppLogger.d("UPDATE", "RETE RIPRESA: continuo da $downloaded byte ($pct%)")
+                            }
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                out.write(buffer, 0, read)
+                                done += read
+                                if (total > 0L) onProgress(((done * 100) / total).toInt())
+                            }
+                            if (total > 0L && done < total) truncated = true
+                            downloaded = done
+                        }
+                        if (truncated) throw IOException("corpo troncato senza errore")
+                        return@withContext file
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Si riprova SOLO se la rete e' caduta (cambio
+                    // wifi<->dati, socket ammazzato a meta'): gli errori
+                    // HTTP o di disco ritornano null subito.
+                    if (!isTransportError(e)) return@withContext null
+                    if (netAttempt >= netDelaysMs.size) return@withContext null
+                    AppLogger.d("UPDATE", "RETE CADUTA (${e.javaClass.simpleName}): RIPRENDO da dove ero")
+                    delay(netDelaysMs[netAttempt])
+                    netAttempt++
+                    if (file.exists()) downloaded = file.length()
                 }
             }
-            file
+            null
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * v1.2.22: errori di TRASPORTO (rete caduta, socket chiuso, cambio
+     * wifi<->dati): solo questi valgono un retry. Tutto il resto (404,
+     * disco pieno, JSON rotto...) ritorna null senza riprovare.
+     */
+    private fun isTransportError(e: Throwable): Boolean {
+        if (e is IOException) return true
+        val s = (e.message ?: "") + " " + e.javaClass.simpleName
+        return s.contains("network changed", true) ||
+            s.contains("connection closed", true) ||
+            s.contains("connection reset", true) ||
+            s.contains("broken pipe", true) ||
+            s.contains("timed out", true) ||
+            s.contains("failed to connect", true)
     }
 
     fun launchInstaller(context: Context, file: File) {
