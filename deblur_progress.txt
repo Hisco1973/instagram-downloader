@@ -1,37 +1,4 @@
-== build 2027-01-01T10:05:52Z ==
-start 10:05:52Z
+== build 2027-01-01T10:12:56Z ==
+start 10:12:56Z
                total        used        free      shared  buff/cache   available
-Mem:           15983        1329       13071          46        1933       14653
-1/5 pip ok 10:06:24Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1027       11612          48        3735       14955
-2/5 modello scaricato 10:06:26Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983         975       11575          48        3824       15007
-3/5 dequant ok 10:06:33Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1294       10901          48        4180       14688
-3f-A probe+assi ok 10:06:38Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1360       10567          48        4447       14622
-3f-B riferimento ok 10:06:41Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1698       10226          48        4450       14284
-3f-C conv-ones ok 10:06:43Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        2056        9594          48        4724       13926
-3f-D verifica ok 10:06:50Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1752        9890          48        4732       14230
-3g simplify ok 10:06:59Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1409       10238          48        4728       14573
-4/5 pnnx ok 10:07:51Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1679        9871          48        4825       14303
-5/5 assets ok 10:07:52Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1645        9767          48        4964       14337
-6/6 verifica ncnn SUPERATA 10:08:09Z
-               total        used        free      shared  buff/cache   available
-Mem:           15983        1320        9511          48        5544       14662
+Mem:           15700        1460       12662          45        1916       14239
