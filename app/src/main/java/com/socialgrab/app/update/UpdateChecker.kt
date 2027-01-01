@@ -217,7 +217,7 @@ object UpdateChecker {
                             var done = downloaded
                             if (downloaded > 0L && netAttempt > 0) {
                                 val pct = if (total > 0L) (downloaded * 100 / total) else 0L
-                                AppLogger.d("UPDATE", "RETE RIPRESA: continuo da $downloaded byte ($pct%)")
+                                AppLogger.log("UPDATE", "RETE RIPRESA: continuo da $downloaded byte ($pct%)")
                             }
                             while (true) {
                                 val read = input.read(buffer)
@@ -240,7 +240,7 @@ object UpdateChecker {
                     // HTTP o di disco ritornano null subito.
                     if (!isTransportError(e)) return@withContext null
                     if (netAttempt >= netDelaysMs.size) return@withContext null
-                    AppLogger.d("UPDATE", "RETE CADUTA (${e.javaClass.simpleName}): RIPRENDO da dove ero")
+                    AppLogger.log("UPDATE", "RETE CADUTA (${e.javaClass.simpleName}): RIPRENDO da dove ero")
                     delay(netDelaysMs[netAttempt])
                     netAttempt++
                     if (file.exists()) downloaded = file.length()
