@@ -11,3 +11,6 @@ Mem:           15983         968       11281          48        4125       15014
 3/5 modello fp32 pronto 12:29:37Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1264       10720          48        4392       14718
+3f-A probe+assi ok 12:29:39Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1660       10323          49        4392       14322
