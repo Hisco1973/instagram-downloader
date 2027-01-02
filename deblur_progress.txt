@@ -29,3 +29,6 @@ Mem:           15983        1386       10328          48        4661       14596
 4/5 pnnx ok 14:12:35Z
                total        used        free      shared  buff/cache   available
 Mem:           15983        1733        9182          48        5460       14249
+5/5 assets ok 14:12:36Z
+               total        used        free      shared  buff/cache   available
+Mem:           15983        1689        9092          48        5593       14293
