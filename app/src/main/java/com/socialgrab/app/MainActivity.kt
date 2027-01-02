@@ -421,7 +421,12 @@ private fun SocialGrabApp(onThemeChanged: (ThemeMode) -> Unit) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Aggiornamento in download... ${download.progress}%",
+                            // v1.2.26 (richiesta di Ale): "10% di 300 MB",
+                            // percentuale + MB totali e MB scaricati
+                            if (download.totalBytes > 0L)
+                                "Aggiornamento in download... ${download.progress}% di ${download.totalBytes / 1048576L} MB (${download.doneBytes / 1048576L} MB scaricati)"
+                            else
+                                "Aggiornamento in download... ${download.progress}%",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         LinearProgressIndicator(

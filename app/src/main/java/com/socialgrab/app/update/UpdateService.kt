@@ -78,9 +78,9 @@ class UpdateService : Service() {
         }
         AppLogger.log("UPDATE", "Download aggiornamento partito (foreground service)")
         scope.launch {
-            val file = UpdateChecker.downloadApkToCache(applicationContext, url) { pct ->
-                UpdateBus.download.value = UpdateBus.DownloadState(pct)
-                runCatching { notificaAggiornata(pct) }
+            val file = UpdateChecker.downloadApkToCache(applicationContext, url) { pct, done, total ->
+                UpdateBus.download.value = UpdateBus.DownloadState(pct, done, total)
+                runCatching { notificaAggiornata(pct, done, total) }
             }
             if (file == null) {
                 AppLogger.log("UPDATE", "Download aggiornamento NON riuscito")
@@ -107,7 +107,7 @@ class UpdateService : Service() {
         super.onDestroy()
     }
 
-    private fun notifica(progress: Int): android.app.Notification {
+    private fun notifica(progress: Int, doneBytes: Long = 0L, totalBytes: Long = 0L): android.app.Notification {
         val pi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -115,7 +115,12 @@ class UpdateService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_UPDATES)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Aggiornamento SocialGrab")
-            .setContentText("Scarico l'aggiornamento... " + progress + "%")
+            // v1.2.26 (richiesta di Ale): "10% di 300 MB", non solo la
+            // percentuale
+            .setContentText(
+                if (totalBytes > 0L) "Scarico l'aggiornamento... $progress% di ${totalBytes / 1048576L} MB"
+                else "Scarico l'aggiornamento... $progress%"
+            )
             .setProgress(100, progress, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -123,8 +128,8 @@ class UpdateService : Service() {
             .build()
     }
 
-    private fun notificaAggiornata(progress: Int) {
+    private fun notificaAggiornata(progress: Int, doneBytes: Long, totalBytes: Long) {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, notifica(progress))
+        nm.notify(NOTIF_ID, notifica(progress, doneBytes, totalBytes))
     }
 }

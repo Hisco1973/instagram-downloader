@@ -783,16 +783,24 @@ fun MediaViewerDialog(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(upBusy) {
-                            // v1.2.25 (bug di Ale: "annulla non funzika, ho
-                            // dovuto chiudere l'app"): questo box mangiava
-                            // TUTTI i gesti anche durante lo STOP, ammazzando
-                            // zoom, barra e bottoni della decisione. Ora
-                            // mangia SOLO durante l'elaborazione (upBusy,
-                            // come v1.2.23): durante lo STOP il pager e'
-                            // gia' bloccato da userScrollEnabled e i gesti
-                            // puliti arrivano a zoom/barra/bottoni.
-                            if (!upBusy) return@pointerInput
+                        .pointerInput(upBusy, midShow != null) {
+                            // v1.2.26 (bug di Ale: "i bottoni continua /
+                            // salva qui / annulla non funzionano nessuno"):
+                            // durante lo STOP upBusy resta TRUE perche' la
+                            // coroutine dell'engine e' sospesa dentro rendi4k
+                            // (il finally non e' ancora girato), quindi il
+                            // gate v1.2.25 non spegneva MAI questo box durante
+                            // lo STOP e i click dei bottoni morivano mangiati
+                            // (il tap del clickable vuole l'up NON consumato;
+                            // lo zoom invece ignora i consumi, per questo
+                            // zoomava mentre i bottoni no). Ora il box mangia
+                            // SOLO durante l'elaborazione VERA (upBusy E
+                            // niente STOP in corso): durante lo STOP si
+                            // spegne e i gesti puliti arrivano a bottoni,
+                            // barra e doppio tap, identico al confronto
+                            // finale v1.2.23. Il pager resta bloccato da
+                            // userScrollEnabled.
+                            if (!upBusy || midShow != null) return@pointerInput
                             awaitEachGesture {
                                 while (true) {
                                     val e = awaitPointerEvent()
@@ -863,12 +871,26 @@ fun MediaViewerDialog(
                                     // sta FUORI dal graphicsLayer nella catena
                                     // dei modifier, quindi il clipRect agisce
                                     // in SPAZIO SCHERMO, lo stesso della
-                                    // linea. La formula vecchia (spazio
-                                    // contenuto) senza zoom coincideva, con lo
-                                    // zoom faceva la doppia conversione e il
-                                    // taglio finiva altrove. Ora il taglio sta
-                                    // SEMPRE esattamente sotto la linea.
-                                    clipRect(right = size.width * compareFraction) { scope.drawContent() }
+                                    // linea.
+                                    // v1.2.26 (bug di Ale: "il riquadro della
+                                    // foto nitida non zoomma, sopra e sotto
+                                    // vedo solo la sfocata"): il clip stava a
+                                    // bordi FISSI del riquadro (left=0, top=0,
+                                    // bottom=h), quindi zoommando lo sharp
+                                    // oltre il riquadro veniva nascosto
+                                    // mentre l'originale (Box senza clip)
+                                    // zoomava libero oltre i bordi. Ora il
+                                    // clip segue i bordi della foto ZOOMMATA,
+                                    // stessa formula della linea: sharp e
+                                    // originale occupano lo STESSO rettangolo
+                                    // zoomato tagliati dalla linea, tutt'uno a
+                                    // qualsiasi zoom, in ogni confronto (STOP
+                                    // e finale). A zoom 1 xLeft=0, yTop=0,
+                                    // yBottom=h: identico a prima.
+                                    val xLeft = size.width / 2f - size.width / 2f * cmpScale + cmpOffX
+                                    val yTop = size.height / 2f - size.height / 2f * cmpScale + cmpOffY
+                                    val yBottom = size.height / 2f + size.height / 2f * cmpScale + cmpOffY
+                                    clipRect(xLeft, yTop, size.width * compareFraction, yBottom) { scope.drawContent() }
                                 } else {
                                     drawContent()
                                 }

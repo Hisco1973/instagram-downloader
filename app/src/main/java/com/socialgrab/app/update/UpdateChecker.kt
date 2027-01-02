@@ -159,7 +159,9 @@ object UpdateChecker {
     suspend fun downloadApkToCache(
         context: Context,
         url: String,
-        onProgress: (Int) -> Unit = {}
+        // v1.2.26 (richiesta di Ale): oltre alla percentuale anche i BYTE
+        // scaricati e totali, per la barra "10% di 300 MB"
+        onProgress: (pct: Int, doneBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> }
     ): File? = withContext(Dispatchers.IO) {
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -224,7 +226,7 @@ object UpdateChecker {
                                 if (read == -1) break
                                 out.write(buffer, 0, read)
                                 done += read
-                                if (total > 0L) onProgress(((done * 100) / total).toInt())
+                                if (total > 0L) onProgress(((done * 100) / total).toInt(), done, total)
                             }
                             if (total > 0L && done < total) truncated = true
                             downloaded = done
@@ -346,8 +348,12 @@ object UpdateBus {
         }
     }
 
-    /** v1.2.3: download dell'aggiornamento in corso nel UpdateService. */
-    data class DownloadState(val progress: Int)
+    /**
+     * v1.2.3: download dell'aggiornamento in corso nel UpdateService.
+     * v1.2.26 (richiesta di Ale): anche i byte scaricati e totali, per la
+     * barra in alto "10% di 300 MB"
+     */
+    data class DownloadState(val progress: Int, val doneBytes: Long = 0L, val totalBytes: Long = 0L)
 
     val download = MutableStateFlow<DownloadState?>(null)
 }

@@ -53,7 +53,7 @@ object UpscaleEngine {
         val prepad: Int
     ) {
         NAFNET("deblur", "Deblur classico (NAFNet)", "1x: recupera lo sfocato, poi upscale 4x", false, "deblur.param", "deblur.bin", 256, 64),
-        FATALITY("fatality", "Nitidezza + denoise (Fatality)", "1x: sharpen & denoise, poi upscale 4x", false, "fatality.param", "fatality.bin", 256, 16),
+        FATALITY("fatality", "Nitidezza + denoise (Fatality)", "1x: sharpen & denoise, poi upscale 4x", false, "fatality.param", "fatality.bin", 64, 16),
         DF2K_JPEG("df2kjpeg", "Anti-JPEG (DF2K)", "4x diretto: ripulisce la compressione, niente UltraSharp", true, "df2kjpeg.param", "df2kjpeg.bin", 128, 10),
         NOMOS("nomos", "Foto realistica (Nomos8kSC)", "4x diretto: foto e pelli naturali, niente UltraSharp", true, "nomos.param", "nomos.bin", 128, 10),
         REALV3("realv3", "Bilanciato (RealSR v3)", "4x diretto: generale e veloce, niente UltraSharp", true, "realv3.param", "realv3.bin", 128, 10)
