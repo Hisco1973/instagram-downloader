@@ -363,6 +363,7 @@ static uint64_t sg_monotonic_ms() {
 }
 
 static bool sg_deblur_load(const char* param, const char* bin);
+static bool sg_deblur_load_cfg(const char* param, const char* bin, bool storageFp16);
 static bool sg_deblur_pixels(const uint8_t* inPix, uint32_t inStride, uint8_t* outPix, uint32_t outStride, int w, int h, int tilesize, int prepad);
 static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool fp16, bool storageFp16);
 static void sg_up_unload();
@@ -438,12 +439,17 @@ static void sg_deblur_child_loop(int doorbellFd) {
             // del vkQueueSubmit -4: il driver Adreno resetta sotto il picco
             // del primo submit) ma ARITMETICA fp32 piena: se QUESTA va e il
             // fp32 puro no, la prova e' la MEMORIA e il 32 gira comunque.
+            // v1.2.25 (log del 02/01: DF2K_JPEG VERDE e Nomos SFOCATO hanno
+            // VINTO entrambi col "vulkan+fp32 tile 64" sputando spazzatura):
+            // la IBRIDA sale PRIMA delle fp16 piene (REGOLA DI ALE: il fp32
+            // non si toglie dalla cascata, ci si ferma alla prima config che
+            // funziona). Ordine nuovo: fp32 puro -> IBRIDA -> fp16 piene.
             const UpCfg cfgs[] = {
                 { false, tilesize, prepad, false },  // 0: fp32 puro, tile richiesto (128/10)
                 { false, 64, 10, false },             // 1: fp32 puro, tile piccolo
-                { true,  tilesize, prepad, true },    // 2: fp16, tile richiesto
-                { true,  64, 10, true },              // 3: fp16, tile piccolo
-                { false, tilesize, prepad, true },    // 4: IBRIDA: storage fp16, aritmetica fp32
+                { false, tilesize, prepad, true },    // 2: IBRIDA: storage fp16, aritmetica fp32
+                { true,  tilesize, prepad, true },    // 3: fp16, tile richiesto
+                { true,  64, 10, true },              // 4: fp16, tile piccolo
             };
             const int nCfg = (int) (sizeof(cfgs) / sizeof(cfgs[0]));
             static int cfgOk = -1;   // vive nel FIGLIO: muore con l'app
@@ -539,9 +545,9 @@ static void sg_deblur_child_loop(int doorbellFd) {
             }
             if (ok && cfgOk == 1) {
                 LOGI("4x isolato DIAGNOSI: il fp32 PURO col tile PICCOLO va e quello col tile %d muore: il problema e' il PICCO DI MEMORIA del tile grande, non la via fp32: da qui in poi il 32 gira cosi'", tilesize);
-            } else if (ok && cfgOk == 4) {
+            } else if (ok && cfgOk == 2) {
                 LOGI("4x isolato DIAGNOSI: il fp32 puro muore a OGNI taglia ma la IBRIDA (storage fp16, aritmetica fp32) VA: il problema e' il PICCO DI MEMORIA (i blob fp32 del tile ammazzano il driver Adreno): il 32 gira con la matematica piena e la memoria leggera");
-            } else if (ok && (cfgOk == 2 || cfgOk == 3)) {
+            } else if (ok && (cfgOk == 3 || cfgOk == 4)) {
                 LOGI("4x isolato DIAGNOSI: il fp16 va e OGNI fp32 (pura e ibrida) e' morta: non e' solo la memoria: la via fp32 del driver e' ROTTA su questo telefono (guarda il rc del fp32 qui sopra: -4 = il driver resetta la GPU sotto il carico fp32). Da indagare coi log di ncnn");
             }
             if (!ok) {
@@ -556,8 +562,29 @@ static void sg_deblur_child_loop(int doorbellFd) {
             sg_up_unload();
         } else {
             LOGI("deblur isolato: job %u su %dx%d (%d px, prepad %d)", (unsigned) a->jobSeq, w, h, tilesize, prepad);
-            if (sg_deblur_load(a->paramPath, a->binPath)) {
+            // v1.2.25 (log del 02/01: Fatality crasha con vkQueueSubmit -4 al
+            // PRIMO tile in fp32 PURO, tile 256+16 = input 288x288, RRDB 995
+            // layer): qui non c'e' mai stata una cascata, solo fp32 (e un
+            // fallback cpu che NON si usa mai, REGOLA DI ALE). Ora: fp32 puro
+            // -> pulizia Net/allocator + device Vulkan fresco -> IBRIDA
+            // (storage fp16, aritmetica fp32). SEMPRE su GPU.
+            if (sg_deblur_load_cfg(a->paramPath, a->binPath, false)) {
                 ok = sg_deblur_pixels(g_dbArenaIn, (uint32_t) (w * 4), g_dbArenaOut, (uint32_t) (w * 4), w, h, tilesize, prepad);
+            }
+            if (!ok) {
+                LOGE("deblur isolato: fp32 puro fallito (%s), provo la IBRIDA (storage fp16, aritmetica fp32)", g_debFail);
+                delete g_debNet;
+                g_debNet = nullptr;
+                delete g_debBlobAlloc;
+                g_debBlobAlloc = nullptr;
+                delete g_debStagingAlloc;
+                g_debStagingAlloc = nullptr;
+                g_debLoaded = false;
+                ncnn::destroy_gpu_instance();
+                ncnn::create_gpu_instance();
+                if (sg_deblur_load_cfg(a->paramPath, a->binPath, true)) {
+                    ok = sg_deblur_pixels(g_dbArenaIn, (uint32_t) (w * 4), g_dbArenaOut, (uint32_t) (w * 4), w, h, tilesize, prepad);
+                }
             }
             // memoria restituita SUBITO dopo ogni job (ordine di Ale)
             delete g_debNet;
@@ -1517,61 +1544,95 @@ Java_com_socialgrab_app_upscale_UpscaleNative_deblurBitmap(
 // waitpid e lo racconta nel log (isolamento totale, meglio di ogni
 // guardia). Stesse opzioni di sempre: vulkan TUTTO fp32 (mai fp16,
 // v1.2.12), allocator dedicati (v1.2.16), cpu solo come ultima spiaggia.
+// v1.2.25: caricamento del deblur a configurazione ESPLICITA (stessa
+// struttura di sg_up_load_cfg). storageFp16 = IBRIDA: blob/storage in fp16
+// (picco di memoria dimezzato: e' il sospetto del vkQueueSubmit -4 di
+// Fatality col tile 256) ma ARITMETICA fp32 piena. Qui dentro e' SEMPRE
+// vulkan (REGOLA DI ALE: mai CPU come fix).
+static bool sg_deblur_load_cfg(const char* param, const char* bin, bool storageFp16) {
+    g_phase = "load deblur";
+    char nomeBuf[96];
+    if (storageFp16) snprintf(nomeBuf, sizeof(nomeBuf), "vulkan+fp32aritm(storage fp16)");
+    else snprintf(nomeBuf, sizeof(nomeBuf), "vulkan+fp32");
+    const char* nome = nomeBuf;
+    LOGI("deblur: provo il caricamento %s", nome);
+    snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", nome);
+    ncnn::Net* net = new ncnn::Net();
+    net->opt.use_vulkan_compute = true;
+    net->opt.use_fp16_packed = storageFp16;   // v1.2.12: mai fp16 pieno; IBRIDA = solo storage
+    net->opt.use_fp16_storage = storageFp16;
+    net->opt.use_fp16_arithmetic = false;
+    net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
+    net->opt.use_int8_arithmetic = false;
+    // v1.2.16: allocator DEDICATI: i tensori intermedi si buttano con
+    // l'allocator DOPO la corsa, non restano appesi al device
+    ncnn::VkAllocator* blobAlloc = nullptr;
+    ncnn::VkAllocator* stagingAlloc = nullptr;
+    ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
+    if (vkdev != nullptr) {
+        blobAlloc = new ncnn::VkBlobAllocator(vkdev);
+        stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
+        net->opt.blob_vkallocator = blobAlloc;
+        net->opt.workspace_vkallocator = blobAlloc;
+        net->opt.staging_vkallocator = stagingAlloc;
+    }
+    const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
+    if (loaded) {
+        delete g_debNet;
+        g_debNet = net;
+        delete g_debBlobAlloc;
+        g_debBlobAlloc = blobAlloc;
+        delete g_debStagingAlloc;
+        g_debStagingAlloc = stagingAlloc;
+        g_debLoaded = true;
+        g_debFail[0] = '\0';
+        LOGI("modello deblur caricato (%s)", nome);
+        return true;
+    }
+    LOGE("deblur: caricamento %s rifiutato da ncnn", nome);
+    int shown = 0;
+    for (const auto& blob : net->blobs()) {
+        if (shown++ >= 10) break;
+        LOGE("  blob: %s", blob.name.c_str());
+    }
+    delete net;
+    delete blobAlloc;
+    delete stagingAlloc;
+    return false;
+}
+
+// v1.2.25: sg_deblur_load e' ora un WRAPPER: prima il vulkan+fp32 di sempre
+// (sg_deblur_load_cfg), poi il fallback cpu SOLO qui (percorso preesistente
+// che NON passa dal processo figlio: nel figlio la mini-cascata chiama
+// direttamente la cfg, mai la cpu).
 static bool sg_deblur_load(const char* param, const char* bin) {
     if (g_debLoaded && g_debNet != nullptr) return true;
-    struct Cfg { bool vulkan; const char* name; };
-    const Cfg cfgs[2] = {
-        { true,  "vulkan+fp32" },
-        { false, "cpu" },
-    };
-    for (int i = 0; i < 2; i++) {
-        g_phase = "load deblur";
-        LOGI("deblur: provo il caricamento %s", cfgs[i].name);
-        snprintf(g_debFail, sizeof(g_debFail), "caricamento %s non riuscito", cfgs[i].name);
-        ncnn::Net* net = new ncnn::Net();
-        net->opt.use_vulkan_compute = cfgs[i].vulkan;
-        net->opt.use_fp16_packed = false;   // v1.2.12: mai fp16, nemmeno packed
-        net->opt.use_fp16_storage = false;
-        net->opt.use_fp16_arithmetic = false;
-        net->opt.use_int8_storage = false;   // v1.2.7: int8 storage = colori sfasati
-        net->opt.use_int8_arithmetic = false;
-        // v1.2.16: allocator DEDICATI: i tensori intermedi si buttano con
-        // l'allocator DOPO la corsa, non restano appesi al device
-        ncnn::VkAllocator* blobAlloc = nullptr;
-        ncnn::VkAllocator* stagingAlloc = nullptr;
-        if (cfgs[i].vulkan) {
-            ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device(ncnn::get_default_gpu_index());
-            if (vkdev != nullptr) {
-                blobAlloc = new ncnn::VkBlobAllocator(vkdev);
-                stagingAlloc = new ncnn::VkStagingAllocator(vkdev);
-                net->opt.blob_vkallocator = blobAlloc;
-                net->opt.workspace_vkallocator = blobAlloc;
-                net->opt.staging_vkallocator = stagingAlloc;
-            }
-        }
-        const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
-        if (loaded) {
-            delete g_debNet;
-            g_debNet = net;
-            delete g_debBlobAlloc;
-            g_debBlobAlloc = blobAlloc;
-            delete g_debStagingAlloc;
-            g_debStagingAlloc = stagingAlloc;
-            g_debLoaded = true;
-            g_debFail[0] = '\0';
-            LOGI("modello deblur NAFNet caricato (%s)", cfgs[i].name);
-            return true;
-        }
-        LOGE("deblur: caricamento %s rifiutato da ncnn", cfgs[i].name);
-        int shown = 0;
-        for (const auto& blob : net->blobs()) {
-            if (shown++ >= 10) break;
-            LOGE("  blob: %s", blob.name.c_str());
-        }
-        delete net;
-        delete blobAlloc;
-        delete stagingAlloc;
+    if (sg_deblur_load_cfg(param, bin, false)) return true;
+    g_phase = "load deblur";
+    LOGI("deblur: provo il caricamento cpu");
+    snprintf(g_debFail, sizeof(g_debFail), "caricamento cpu non riuscito");
+    ncnn::Net* net = new ncnn::Net();
+    net->opt.use_vulkan_compute = false;
+    net->opt.use_fp16_packed = false;
+    net->opt.use_fp16_storage = false;
+    net->opt.use_fp16_arithmetic = false;
+    net->opt.use_int8_storage = false;
+    net->opt.use_int8_arithmetic = false;
+    const bool loaded = net->load_param(param) == 0 && net->load_model(bin) == 0;
+    if (loaded) {
+        delete g_debNet;
+        g_debNet = net;
+        delete g_debBlobAlloc;
+        g_debBlobAlloc = nullptr;
+        delete g_debStagingAlloc;
+        g_debStagingAlloc = nullptr;
+        g_debLoaded = true;
+        g_debFail[0] = '\0';
+        LOGI("modello deblur caricato (cpu)");
+        return true;
     }
+    LOGE("deblur: caricamento cpu rifiutato da ncnn");
+    delete net;
     LOGE("deblur non caricabile in nessuna configurazione: %s", g_debFail);
     return false;
 }
@@ -1634,7 +1695,7 @@ static bool sg_up_load_cfg(const char* param, const char* bin, bool vulkan, bool
         g_upStagingAlloc = stagingAlloc;
         g_loaded = true;
         g_upFail[0] = '\0';
-        LOGI("modello 4x-UltraSharp caricato nel processo isolato (%s)", nome);
+        LOGI("modello 4x caricato nel processo isolato (%s)", nome);
         return true;
     }
     LOGE("4x isolato: caricamento %s rifiutato da ncnn", nome);
@@ -1734,6 +1795,15 @@ static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int 
             g_tileY = ty;
             ncnn::Mat in = ncnn::Mat::from_pixels_roi(
                 pad.data(), ncnn::Mat::PIXEL_RGB, PW, PH, tx, ty, tw + 2 * p, th + 2 * p);
+            // v1.2.25 (LA CAUSA RADICE del verde/sfocato): i modelli 4x
+            // (nihui realsr, tumuyan2, e UltraSharp stesso) vogliono
+            // l'input in [0,1], NON [0,255]: realsr_preproc.comp fa
+            // v * 1/255.f e il postproc rimoltiplica per 255. Il percorso
+            // deblur lo faceva gia', il 4x no: le attivazioni partivano
+            // gonfie di 255x e DF2K/Nomos sputavano spazzatura (verde /
+            // sfocata) che passava l'unico check della forma.
+            const float norm[3] = {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f};
+            in.substract_mean_normalize(nullptr, norm);
             ncnn::Mat outm;
             {
                 if (g_upNet == nullptr) {
@@ -1765,12 +1835,47 @@ static bool sg_upscale_pixels_file(const uint8_t* inPix, uint32_t inStride, int 
                 okAll = false;
                 break;
             }
+            // v1.2.25: check di SANITA' dell'output: la forma giusta non
+            // basta (DF2K/Nomos sputavano spazzatura VERDE che passava il
+            // check della forma). Campiono un pixel ogni 7 su due canali:
+            // NaN (v != v) o fuori [-1,2] = spazzatura = config morta, la
+            // cascata prova la prossima invece di salvare la foto rovinata.
+            {
+                bool trash = false;
+                for (int y = 0; y < outm.h && !trash; y += 7) {
+                    const float* row0 = outm.channel(0).row(y);
+                    const float* row2 = outm.channel(2).row(y);
+                    for (int x = 0; x < outm.w; x += 7) {
+                        const float v0 = row0[x];
+                        const float v2 = row2[x];
+                        if (v0 != v0 || v2 != v2 || v0 < -1.0f || v0 > 2.0f || v2 < -1.0f || v2 > 2.0f) {
+                            trash = true;
+                            break;
+                        }
+                    }
+                }
+                if (trash) {
+                    LOGE("output fuori scala (NaN o fuori [0,1]) al tile %d,%d: config morta", tx, ty);
+                    snprintf(g_upFail, sizeof(g_upFail),
+                             "il modello 4x ha risposto con valori fuori scala (spazzatura)");
+                    okAll = false;
+                    break;
+                }
+            }
             ncnn::Mat center(ow, oh, 3, (size_t) 4);
+            // v1.2.25: l'output del modello e' in [0,1] (input normalizzato):
+            // lo riporto in [0,255] con clamp, come il postproc dei realsr
+            // (v * 255.f). Prima si copiavano i float GREZZI col memcpy.
             for (int c = 0; c < 3; c++) {
                 const float* srow = outm.channel(c).row(p * 4) + (size_t) p * 4;
                 float* drow = center.channel(c).row(0);
                 for (int y = 0; y < oh; y++) {
-                    memcpy(drow + (size_t) y * ow, srow + (size_t) y * outm.w, (size_t) ow * sizeof(float));
+                    const float* s = srow + (size_t) y * outm.w;
+                    float* d = drow + (size_t) y * ow;
+                    for (int x = 0; x < ow; x++) {
+                        float v = s[x] * 255.0f;
+                        d[x] = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+                    }
                 }
             }
             std::vector<uint8_t> rgba((size_t) ow * oh * 4);

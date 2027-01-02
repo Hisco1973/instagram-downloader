@@ -681,6 +681,10 @@ fun MediaViewerDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
+                // v1.2.25 (bug di Ale: zoom e bottoni MORTI nello STOP del
+                // primo passaggio): il pager si blocca da QUI, cosi' il box
+                // che mangiava i gesti non serve piu' durante lo STOP
+                userScrollEnabled = !upBusy && midShow == null,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 ViewerPage(
@@ -779,12 +783,16 @@ fun MediaViewerDialog(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(upBusy, midShow != null) {
-                            // v1.2.24: anche durante lo STOP il pager resta
-                            // bloccato (la barra del confronto sta piu' in
-                            // profondita' e consuma i SUOI gesti prima di
-                            // qui: barra e zoom continuano a funzionare)
-                            if (!upBusy && midShow == null) return@pointerInput
+                        .pointerInput(upBusy) {
+                            // v1.2.25 (bug di Ale: "annulla non funzika, ho
+                            // dovuto chiudere l'app"): questo box mangiava
+                            // TUTTI i gesti anche durante lo STOP, ammazzando
+                            // zoom, barra e bottoni della decisione. Ora
+                            // mangia SOLO durante l'elaborazione (upBusy,
+                            // come v1.2.23): durante lo STOP il pager e'
+                            // gia' bloccato da userScrollEnabled e i gesti
+                            // puliti arrivano a zoom/barra/bottoni.
+                            if (!upBusy) return@pointerInput
                             awaitEachGesture {
                                 while (true) {
                                     val e = awaitPointerEvent()
