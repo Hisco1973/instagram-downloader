@@ -60,6 +60,47 @@ jobs:
           test $(stat -c%s app/src/main/assets/models/4k/ultrasharp-4x.bin) -gt 30000000 || { echo "bin troppo piccolo"; exit 1; }
           echo "modello impacchettato: $(du -h app/src/main/assets/models/4k/ultrasharp-4x.bin)"
 
+      # v1.2.24 (richiesta di Ale): i modelli del CHOOSER di nitidezza.
+      # Arrivano GIÀ in formato ncnn da tumuyan2/realsr-models: niente
+      # conversioni, si scaricano e si impacchettano negli assets.
+      # Fatality 1x (sharpen & denoise), DF2K_JPEG 4x (anti-JPEG),
+      # Nomos8kSC 4x (foto reali), RealSR-general-v3 4x (bilanciato).
+      # La cache evita di riscaricare ~103 MB a ogni build.
+      - name: Cache modelli chooser (v1.2.24)
+        id: modcache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/models/fatality
+            app/src/main/assets/models/df2kjpeg
+            app/src/main/assets/models/nomos
+            app/src/main/assets/models/realv3
+          key: sg-chooser-models-v1
+
+      - name: Scarica i modelli del chooser (v1.2.24)
+        run: |
+          set -e
+          HF=https://huggingface.co/tumuyan2/realsr-models/resolve/main
+          A=app/src/main/assets/models
+          if [ -f $A/fatality/fatality.bin ] && [ -f $A/df2kjpeg/df2kjpeg.bin ] && [ -f $A/nomos/nomos.bin ] && [ -f $A/realv3/realv3.bin ]; then
+            echo "modelli del chooser gia' in cache"
+          else
+            mkdir -p $A/fatality $A/df2kjpeg $A/nomos $A/realv3
+            curl -sSL -o $A/fatality/fatality.param "$HF/models-ESRGAN-1x_Fatality_NoiseToner-sharpen_denoise/x1.param"
+            curl -sSL -o $A/fatality/fatality.bin   "$HF/models-ESRGAN-1x_Fatality_NoiseToner-sharpen_denoise/x1.bin"
+            curl -sSL -o $A/df2kjpeg/df2kjpeg.param "$HF/models-DF2K_JPEG/x4.param"
+            curl -sSL -o $A/df2kjpeg/df2kjpeg.bin   "$HF/models-DF2K_JPEG/x4.bin"
+            curl -sSL -o $A/nomos/nomos.param       "$HF/models-ESRGAN-Nomos8kSC/x4.param"
+            curl -sSL -o $A/nomos/nomos.bin         "$HF/models-ESRGAN-Nomos8kSC/x4.bin"
+            curl -sSL -o $A/realv3/realv3.param     "$HF/models-RealeSR-general-v3/x4.param"
+            curl -sSL -o $A/realv3/realv3.bin       "$HF/models-RealeSR-general-v3/x4.bin"
+          fi
+          for d in fatality df2kjpeg nomos realv3; do
+            test -s $A/$d/$d.param || { echo "param $d mancante"; exit 1; }
+            test $(stat -c%s $A/$d/$d.bin) -gt 2000000 || { echo "bin $d troppo piccolo"; exit 1; }
+            echo "$d: $(du -h $A/$d/$d.bin | cut -f1)"
+          done
+
       # v1.2.6: il runner ha Python 3.14 di default e la combo torch/torchvision
       # e' rotta li' (torchvision::nms does not exist): si usa Python 3.12
       - name: Python 3.12 per la conversione deblur

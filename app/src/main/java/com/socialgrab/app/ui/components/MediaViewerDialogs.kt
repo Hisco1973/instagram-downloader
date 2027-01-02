@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -203,22 +205,32 @@ fun MediaViewerDialog(
                 }
             }
         }
-        // v1.2.12 (richiesta di Ale): la dialog del deblur esce SEMPRE, a
-        // prescindere. Quando il deblur CARICA: "Deblur pronto" con Tutto
-        // compreso o Solo 4K. Quando CRASHA: la dialog di prima, uguale
-        var deblurReadyAsk by remember { mutableStateOf(false) }
-        var deblurReadyResume by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-        val chiediConDeblur: suspend () -> Boolean = {
+        // v1.2.24 (richiesta di Ale): il CHOOSER dei modelli di nitidezza
+        // SOSTITUISCE il vecchio dialog "Deblur pronto / Tutto compreso /
+        // Solo 4K". Al click su Rendi 4K non parte NIENTE finche' Ale non
+        // sceglie il modello: le onde si accendono SOLO dopo, quando la
+        // catena gira davvero (prima partivano col dialog ancora aperto)
+        var modelAsk by remember { mutableStateOf(false) }
+        // v1.2.24 (richiesta di Ale, URLATA): lo STOP dopo il primo
+        // passaggio. La bitmap VERA a piena risoluzione finisce nello
+        // STESSO confronto di sempre (barra e zoom NON si toccano), con
+        // sotto i bottoni della decisione. La bitmap resta dell'engine:
+        // qui NON si ricicla MAI
+        var midShow by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var midIs4x by remember { mutableStateOf(false) }
+        var midAskResume by remember { mutableStateOf<((UpscaleEngine.MidDecision) -> Unit)?>(null) }
+        val mostraIntermedio: suspend (android.graphics.Bitmap, Boolean) -> UpscaleEngine.MidDecision = { bmp, is4x ->
             suspendCancellableCoroutine { cont ->
-                deblurReadyAsk = true
-                deblurReadyResume = { risposta ->
-                    deblurReadyAsk = false
-                    deblurReadyResume = null
-                    if (cont.isActive) cont.resume(risposta) {}
+                midShow = bmp
+                midIs4x = is4x
+                midAskResume = { d ->
+                    midShow = null
+                    midAskResume = null
+                    if (cont.isActive) cont.resume(d) {}
                 }
                 cont.invokeOnCancellation {
-                    deblurReadyAsk = false
-                    deblurReadyResume = null
+                    midShow = null
+                    midAskResume = null
                 }
             }
         }
@@ -280,8 +292,9 @@ fun MediaViewerDialog(
         }
         // a fine elaborazione: la foto NITIDA compare sopra l'originale con
         // un'onda che si spegne (reveal in fade), poi resta il confronto
-        LaunchedEffect(upResult) {
-            if (upResult != null) {
+        // v1.2.24: stesso reveal anche per lo STOP del primo passaggio
+        LaunchedEffect(upResult, midShow) {
+            if (upResult != null || midShow != null) {
                 revealT = 0f
                 animate(initialValue = 0f, targetValue = 1f, animationSpec = tween(1200)) { v, _ ->
                     revealT = v
@@ -437,6 +450,10 @@ fun MediaViewerDialog(
         // diventa "c'e' la bitmap?", vero appena la decode finisce (~1s).
         var waveBmp by remember(currentPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
         var resultBmp by remember(upResult) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        // v1.2.24 (richiesta di Ale: "il risultato che vedo deve essere
+        // quello REALE non una roba grezza"): nel confronto del primo
+        // passaggio anche l'ORIGINALE va decodificato a PIENA risoluzione
+        var origFullBmp by remember(currentPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
         LaunchedEffect(currentPath) {
             waveBmp = withContext(Dispatchers.IO) { decodeSampled(currentPath, 1080) }
             AppLogger.log(
@@ -446,7 +463,19 @@ fun MediaViewerDialog(
         }
         LaunchedEffect(upResult) {
             val p = upResult
-            resultBmp = if (p != null) withContext(Dispatchers.IO) { decodeSampled(p, 1080) } else null
+            // v1.2.24: anche il risultato del 4K finito si decodifica a
+            // PIENA risoluzione (prima maxSide 1080: allo zoom la foto
+            // sembrava GREZZA coi gradini mentre il file salvato era morbido)
+            resultBmp = if (p != null) withContext(Dispatchers.IO) { decodeSampled(p, 16384) } else null
+        }
+        LaunchedEffect(midShow) {
+            if (midShow != null && origFullBmp == null) {
+                origFullBmp = withContext(Dispatchers.IO) { decodeSampled(currentPath, 16384) }
+                AppLogger.log(
+                    "VIEWER",
+                    "confronto reale: originale a piena risoluzione " + (origFullBmp?.width ?: 0) + "x" + (origFullBmp?.height ?: 0)
+                )
+            }
         }
         // v1.2.0: il pulsante Rendi 4K c'e' solo sulle FOTO e solo se il
         // telefono passa il controllo (arm64 + RAM + Vulkan)
@@ -456,19 +485,22 @@ fun MediaViewerDialog(
         // come nome_d.png). Prima il bottone spariva e non si poteva
         // rifare il 4K su una foto gia' processata.
         val is4kCandidate = !currentIsVideo && upCompat?.compatible == true
-        val onRendi4k: () -> Unit = {
+        // v1.2.24: il click su Rendi 4K apre SOLO il chooser: niente
+        // elaborazione e niente onde prima della scelta di Ale
+        val avvia4k: (UpscaleEngine.SharpModel) -> Unit = { m ->
             if (!upBusy && !currentIsVideo) {
                 upBusy = true
                 upStatus = "Preparo..."
                 upFraction = 0f
                 upResult = null
+                midShow = null
                 compareFraction = 0.5f
                 cmpScale = 1f
                 cmpOffX = 0f
                 cmpOffY = 0f
                 upScope.launch {
                     try {
-                        val res = UpscaleEngine.rendi4k(context, currentPath, { s -> upStatus = s }, chiediSenzaDeblur, chiediConDeblur)
+                        val res = UpscaleEngine.rendi4k(context, currentPath, m, { s -> upStatus = s }, chiediSenzaDeblur, mostraIntermedio)
                         if (res != null) {
                             upResult = res.absolutePath
                             onUpscaled?.invoke(currentPath, res.absolutePath)
@@ -488,6 +520,7 @@ fun MediaViewerDialog(
                 }
             }
         }
+        val onRendi4k: () -> Unit = { if (!upBusy && !currentIsVideo) modelAsk = true }
         // nuova pagina = barra visibile di nuovo
         LaunchedEffect(pagerState.currentPage) { controlsVisible = true }
         // timer: la barra si nasconde da sola dopo 3 secondi, MA ogni
@@ -708,8 +741,12 @@ fun MediaViewerDialog(
             // dal fondo la barra Scarica/Chiudi (altezza + padding): la
             // foto non scende mai sotto quella riga
             // v1.1.73: anche la barra Scarica/Chiudi va in fade col tap
+            // v1.2.24 (richiesta di Ale): durante il confronto i 3 bottoni
+            // sotto SPARISCONO (Scarica, Rendi 4K, Chiudi): resta SOLO il
+            // confronto col suo Fine confronto (o i bottoni della decisione
+            // del primo passaggio)
             AnimatedVisibility(
-                visible = controlsVisible,
+                visible = controlsVisible && upResult == null && midShow == null,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = fadeIn(),
                 exit = fadeOut()
@@ -732,14 +769,22 @@ fun MediaViewerDialog(
             // pulsa (stile ChatGPT) e lo stato al centro. A fine: la foto
             // nitida compare SOPRA l'originale con l'onda che si spegne in
             // fade, poi resta la linea verticale di confronto prima/dopo.
-            if (upBusy || upResult != null) {
+            // v1.2.24: il confronto attivo: quello finale del 4K salvato
+            // (come sempre) OPPURE lo STOP del primo passaggio (stessa
+            // barra, stesso zoom: NON si toccano)
+            val cmpActive = (midShow != null) || (!upBusy && upResult != null)
+            if (upBusy || upResult != null || midShow != null) {
                 // v1.2.0: mentre elabora questo box mangia TUTTI i gesti
                 // (swipe del pager, pizzico, tap): la pagina resta bloccata
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(upBusy) {
-                            if (!upBusy) return@pointerInput
+                        .pointerInput(upBusy, midShow != null) {
+                            // v1.2.24: anche durante lo STOP il pager resta
+                            // bloccato (la barra del confronto sta piu' in
+                            // profondita' e consuma i SUOI gesti prima di
+                            // qui: barra e zoom continuano a funzionare)
+                            if (!upBusy && midShow == null) return@pointerInput
                             awaitEachGesture {
                                 while (true) {
                                     val e = awaitPointerEvent()
@@ -751,7 +796,7 @@ fun MediaViewerDialog(
                 ) {
                     // nel confronto l'ORIGINALE sta sotto: si vede a destra
                     // della linea verticale
-                    if (!upBusy && upResult != null) {
+                    if (cmpActive) {
                         // v1.2.21: niente piu' Coil nemmeno qui: la bitmap
                         // originale la abbiamo NOI (waveBmp), si disegna con
                         // drawFit (stessa matematica Fit di prima)
@@ -773,7 +818,10 @@ fun MediaViewerDialog(
                                 }
                                 .drawWithContent {
                                     drawContent()
-                                    drawFit(waveBmp)
+                                    // v1.2.24: nello STOP del primo
+                                    // passaggio l'originale va a PIENA
+                                    // risoluzione (non la waveBmp a 1080)
+                                    drawFit(if (midShow != null) origFullBmp else waveBmp)
                                 }
                         )
                     }
@@ -784,7 +832,13 @@ fun MediaViewerDialog(
                     // graphicsLayer): il renderEffect dell'onda la deforma
                     // DAVVERO, e il gate e' "c'e' la bitmap?", non piu' lo
                     // stato di Coil.
-                    val showBmp = if (upResult != null) resultBmp else waveBmp
+                    // v1.2.24: nello STOP si mostra la bitmap VERA del
+                    // primo passaggio (piena risoluzione), non una preview
+                    val showBmp = when {
+                        midShow != null -> midShow
+                        upResult != null -> resultBmp
+                        else -> waveBmp
+                    }
                     Box(
                         Modifier
                             .then(
@@ -794,7 +848,7 @@ fun MediaViewerDialog(
                             .align(Alignment.Center)
                             .drawWithContent {
                                 val scope = this
-                                if (!upBusy && upResult != null && revealT >= 0.999f) {
+                                if (cmpActive && revealT >= 0.999f) {
                                     // v1.2.22 (bug di Ale: "spostandola a destra
                                     // e sinistra non confronta un cazzo, e'
                                     // tutto sballato"): questo drawWithContent
@@ -826,7 +880,7 @@ fun MediaViewerDialog(
                                 scaleY = cmpScale
                                 translationX = cmpOffX
                                 translationY = cmpOffY
-                                alpha = if (upBusy) 1f else revealT
+                                alpha = if (upBusy && midShow == null) 1f else revealT
                             }
                             .drawWithContent {
                                 drawContent()
@@ -838,39 +892,52 @@ fun MediaViewerDialog(
                                 // SFOCATI (gradiente a 5 fermate), sfalsate
                                 // di 1/3, visibili dall'inizio del 4K fino
                                 // a quando parte il confronto (fade col reveal)
-                                if (upBusy || (upResult != null && revealT < 0.999f)) {
+                                // v1.2.24 (fix ONDE, ordine di Ale): le bande
+                                // vivono SOLO dentro il riquadro della FOTO
+                                // (clipRect sul riquadro, FUORI dal rotate:
+                                // nemmeno un millimetro fuori), sono PIU'
+                                // LARGHE (40% della foto) e il giro e' corto
+                                // (span = w + bw): le 3 bande sfalsate di 1/3
+                                // si rincorrono in movimento CONTINUO, sempre
+                                // 2-3 visibili insieme, mai una sola
+                                // bacchetta sperduta. E girano SOLO quando
+                                // la catena elabora DAVVERO: mai durante lo
+                                // STOP del primo passaggio
+                                if ((upBusy && midShow == null) || (upResult != null && revealT < 0.999f)) {
                                     val bandAlpha = if (upBusy) 0.45f else 0.45f * (1f - revealT)
                                     val w = size.width
                                     val hh = size.height
-                                    val bw = w * 0.25f
-                                    val span = (w + hh) * 1.5f + bw
-                                    for (i in 0 until 3) {
-                                        val phase = (((waveTime * 0.35f + i / 3f) % 1f) + 1f) % 1f
-                                        val bx = phase * span - bw
-                                        rotate(25f, pivot = Offset(w / 2f, hh / 2f)) {
-                                            drawRect(
-                                                brush = Brush.horizontalGradient(
-                                                    colors = listOf(
-                                                        Color.White.copy(alpha = 0f),
-                                                        Color.White.copy(alpha = bandAlpha * 0.35f),
-                                                        Color.White.copy(alpha = bandAlpha),
-                                                        Color.White.copy(alpha = bandAlpha * 0.35f),
-                                                        Color.White.copy(alpha = 0f)
+                                    val bw = w * 0.40f
+                                    val span = w + bw
+                                    clipRect(0f, 0f, w, hh) {
+                                        for (i in 0 until 3) {
+                                            val phase = (((waveTime * 0.35f + i / 3f) % 1f) + 1f) % 1f
+                                            val bx = phase * span - bw
+                                            rotate(25f, pivot = Offset(w / 2f, hh / 2f)) {
+                                                drawRect(
+                                                    brush = Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            Color.White.copy(alpha = 0f),
+                                                            Color.White.copy(alpha = bandAlpha * 0.5f),
+                                                            Color.White.copy(alpha = bandAlpha),
+                                                            Color.White.copy(alpha = bandAlpha * 0.5f),
+                                                            Color.White.copy(alpha = 0f)
+                                                        ),
+                                                        startX = bx,
+                                                        endX = bx + bw
                                                     ),
-                                                    startX = bx,
-                                                    endX = bx + bw
-                                                ),
-                                                topLeft = Offset(bx, -w - hh),
-                                                size = Size(bw, hh + 2f * (w + hh))
-                                            )
+                                                    topLeft = Offset(bx, -hh),
+                                                    size = Size(bw, hh * 3f)
+                                                )
+                                            }
                                         }
                                     }
                                     if (!waveLogged[0]) {
                                         waveLogged[0] = true
                                         AppLogger.log(
                                             "VIEWER",
-                                            "onda: 3 bande bianche DIAGONALI ACCESSE su " +
-                                                w.toInt() + "x" + size.height.toInt()
+                                            "onda: 3 bande DIAGONALI larghe SOLO dentro la foto (" +
+                                                w.toInt() + "x" + size.height.toInt() + ")"
                                         )
                                     }
                                 }
@@ -882,8 +949,9 @@ fun MediaViewerDialog(
                     // Resta SOLO la deformazione AGSL della foto (e la
                     // pulsazione di scala come fallback su API < 33): la
                     // foto si muove da sola, niente piu' veli bianchi sopra.
-                    // stato durante l'elaborazione
-                    if (upBusy) {
+                    // stato durante l'elaborazione (NON durante lo STOP:
+                    // lì comanda il confronto del primo passaggio)
+                    if (upBusy && midShow == null) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -921,7 +989,9 @@ fun MediaViewerDialog(
                         }
                     }
                     // confronto prima/dopo: linea verticale trascinabile
-                    if (!upBusy && upResult != null && revealT >= 0.999f) {
+                    // v1.2.24: lo STESSO confronto (barra e zoom NON si
+                    // toccano) vale anche per lo STOP del primo passaggio
+                    if (cmpActive && revealT >= 0.999f) {
                         // v1.2.12 (Ale: "prende tutto lo schermo e non va
                         // bene"): la barra di confronto vive nel RIQUADRO
                         // DELLA FOTO: linea, drag e tap restano dentro la
@@ -1063,19 +1133,56 @@ fun MediaViewerDialog(
                         // primo cambio consumato. Ora e' FUORI dal Box dei
                         // gesti: il click arriva SEMPRE, il confronto si
                         // chiude sempre.
-                        TextButton(
-                            onClick = {
-                                upResult = null
-                                cmpScale = 1f
-                                cmpOffX = 0f
-                                cmpOffY = 0f
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 40.dp, end = 12.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x88000000))
-                        ) { Text("Fine confronto", color = Color.White) }
+                        if (midShow == null) {
+                            TextButton(
+                                onClick = {
+                                    upResult = null
+                                    cmpScale = 1f
+                                    cmpOffX = 0f
+                                    cmpOffY = 0f
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 40.dp, end = 12.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x88000000))
+                            ) { Text("Fine confronto", color = Color.White) }
+                        } else {
+                            // v1.2.24 (richiesta di Ale): davanti al
+                            // risultato VERO del primo passaggio la decisione
+                            // e' SOLO sua. Stesso posto dello "Fine confronto"
+                            // (fuori dai gesti della barra: il click arriva
+                            // sempre). Per i modelli 4x niente "Continua":
+                            // il 4x l'hanno gia' fatto loro
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 28.dp)
+                            ) {
+                                if (!midIs4x) {
+                                    TextButton(
+                                        onClick = { midAskResume?.invoke(UpscaleEngine.MidDecision.CONTINUA) },
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x88000000))
+                                    ) { Text("Continua col 4x", color = Color.White) }
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                TextButton(
+                                    onClick = { midAskResume?.invoke(UpscaleEngine.MidDecision.SALVA) },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0x88000000))
+                                ) { Text("Salva qui", color = Color.White) }
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = { midAskResume?.invoke(UpscaleEngine.MidDecision.ANNULLA) },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0x88000000))
+                                ) { Text("Annulla", color = Color.White) }
+                            }
+                        }
                     }
                 }
             }
@@ -1094,18 +1201,46 @@ fun MediaViewerDialog(
                     }
                 )
             }
-            // v1.2.12 (richiesta di Ale): il deblur e' PRONTO, ma la scelta
-            // e' sempre sua: catena completa o solo 4K
-            if (deblurReadyAsk && deblurReadyResume != null) {
+            // v1.2.24 (richiesta di Ale): il CHOOSER dei modelli di
+            // nitidezza al Rendi 4K. Sostituisce il vecchio dialog "Deblur
+            // pronto / Tutto compreso / Solo 4K": la scelta del modello E'
+            // la scelta sulla catena. I 4x fanno tutto loro (dopo lo stop
+            // si decide solo salva o annulla), gli 1x passano dallo stop e
+            // poi UltraSharp se Ale dice continua
+            if (modelAsk) {
                 AlertDialog(
-                    onDismissRequest = { deblurReadyResume?.invoke(false) },
-                    title = { Text("Deblur pronto") },
-                    text = { Text("Il deblur è caricato e pronto.\n\nCome procedo col 4K?") },
-                    confirmButton = {
-                        TextButton(onClick = { deblurReadyResume?.invoke(true) }) { Text("Tutto compreso") }
+                    onDismissRequest = { modelAsk = false },
+                    title = { Text("Quale nitidezza?") },
+                    text = {
+                        Column {
+                            UpscaleEngine.SharpModel.values().forEach { m ->
+                                TextButton(
+                                    onClick = {
+                                        modelAsk = false
+                                        avvia4k(m)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                        horizontalAlignment = Alignment.Start
+                                    ) {
+                                        Text(m.label)
+                                        Text(
+                                            m.sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     },
+                    confirmButton = {},
                     dismissButton = {
-                        TextButton(onClick = { deblurReadyResume?.invoke(false) }) { Text("Solo 4K") }
+                        TextButton(onClick = { modelAsk = false }) { Text("Annulla") }
                     }
                 )
             }
